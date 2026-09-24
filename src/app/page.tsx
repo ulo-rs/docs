@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { Mark } from "@/components/brand/mark";
+import { LogoRevealHero } from "@/components/brand/logo-reveal-hero";
 
 const DECLARE = `#[injectable]
 pub struct UserService;
@@ -125,7 +127,8 @@ export default function Home() {
   return (
     <main className="mx-auto w-full max-w-4xl px-6 pb-24">
       <header className="flex items-center justify-between py-6">
-        <span className="font-semibold tracking-tight text-brand">ulo</span>
+        {/* The hero below is the logo; the header only needs the mark. */}
+        <Mark title="ulo" className="h-6 w-6 text-fd-foreground" />
         <nav className="flex items-center gap-5 text-sm text-fd-muted-foreground">
           <Link className="transition-colors hover:text-fd-foreground" href="/docs">
             Docs
@@ -145,7 +148,13 @@ export default function Home() {
         </nav>
       </header>
 
-      <section className="flex flex-col gap-7 py-14">
+      <section className="flex flex-col gap-7 pb-14 pt-10">
+        <div className="flex flex-col gap-4">
+          <LogoRevealHero className="w-full max-w-[360px] text-fd-foreground" />
+          <p className="font-mono text-xs tracking-wide text-fd-muted-foreground">
+            ụlọ is Igbo for house. Its modules are rooms.
+          </p>
+        </div>
         <h1 className="max-w-[18ch] text-4xl font-semibold leading-[1.08] tracking-tight text-balance sm:text-5xl">
           Structure for Rust services.
         </h1>
