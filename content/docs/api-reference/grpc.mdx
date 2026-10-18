@@ -133,7 +133,7 @@ pub fn shapes_in_file(path: impl AsRef<Path>) -> Result<(), Error>
 pub fn companion(source: &str) -> Result<String, Error>
 ```
 
-`shapes` takes the string `tonic::include_proto!` takes, finds `$OUT_DIR/{package}.rs`, and rewrites it in place with a `{service}_toni` module of `MethodShape` markers beside the `{service}_server` module tonic wrote. `shapes_in_file` takes the path directly, for a trait tonic did not write — hand-written, or built through `tonic_build::manual`. `companion` returns the modules as a string and touches no file.
+`shapes` takes the string `tonic::include_proto!` takes, finds `$OUT_DIR/{package}.rs`, and rewrites it in place with a `{service}_ulo` module of `MethodShape` markers beside the `{service}_server` module tonic wrote. `shapes_in_file` takes the path directly, for a trait tonic did not write — hand-written, or built through `tonic_build::manual`. `companion` returns the modules as a string and touches no file.
 
 A second run replaces its own section rather than appending another, so a rebuild is idempotent. `Error` is `NoOutDir` (not running under cargo), `Io`, `Parse` (the file is not Rust tonic wrote), or `NoService` (nothing in the file declares a trait whose methods take a `Request<_>` — usually the step ran before tonic's).
 
