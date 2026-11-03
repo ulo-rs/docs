@@ -1,274 +1,225 @@
 ---
 title: Coming from NestJS
-description: The decorator-to-macro map, a small NestJS application ported line by line, and the places where Ulo diverges.
+description: A mapping from NestJS constructs to Ulo's, a small NestJS controller ported, and the differences that change how code is written.
 ---
 
-Ulo takes its architecture from NestJS: modules own controllers and providers, dependencies arrive through a container, and every request passes through guards and interceptors on its way to a handler. If you know that model, you already know how a Ulo application is laid out.
+Ulo takes its architecture from NestJS: modules own controllers and providers, dependencies arrive through a container, and a request passes guards and interceptors on its way to a handler. A NestJS developer already knows how an Ulo application is laid out.
 
-What changes is the language. TypeScript decorators become Rust attribute macros, classes become structs, and a handful of NestJS constructs turn out to be unnecessary once types survive to runtime. This page covers all three: the map, a full port, and the divergences.
+What changes is the language and what the compiler can check. Decorators become attribute macros, classes become structs, injection tokens become types, and the whole module graph is validated before the first instance exists. This page has the map, a port of one controller, and the differences that produce wrong code when a NestJS habit is carried over.
 
 ## The map
 
 ### Declarations
 
 | NestJS | Ulo |
-|--------|------|
-| `@Module({ ... })` | `#[module(...)]` on a unit struct or an `impl` block |
-| `imports` / `controllers` / `providers` / `exports` | same four keys, same meaning |
-| `@Global()` | `global: true`, or `.global()` on a `DynamicModule` |
-| `@Injectable()` | `#[injectable]` on the struct |
-| `@Controller('users')` | `#[controller("/users")]` on the struct; handlers in a `#[routes]` impl |
-| `@Get()` `@Post()` `@Put()` `@Delete()` | `#[get]` `#[post]` `#[put]` `#[delete]` |
-| `@Patch()` `@Head()` `@Options()` | no verb macro |
-| `@Sse()` | `#[sse("/path")]` |
-| `@WebSocketGateway()` | `#[websocket_gateway("/path")]`; handlers in a `#[subscriptions]` impl |
-| `@SubscribeMessage('event')` | `#[subscribe_message("event")]` |
-| `@MessagePattern()` | `#[message_pattern]` in a `#[patterns]` impl on a `#[controller]` struct |
-| `@EventPattern()` | `#[event_pattern]` |
-| `@GrpcMethod()` | `#[grpc_method]` in a `#[grpc_methods(proto::Trait)]` inherent impl on a `#[controller]` struct |
-| `@SetMetadata()` | `#[set_metadata]` |
+| --- | --- |
+| `@Module({ ... })` | `#[module(...)]` on a unit struct, or `impl Module for X` with a `register(&self, m: &mut ModuleDef)` method |
+| `imports` / `controllers` / `providers` / `exports` | The same four keys, with the same meaning |
+| `@Global()` | `#[module(global, ...)]` |
+| `@Injectable()` | `#[injectable]` on a struct (its fields are injected), or on an `impl` whose `new` takes the dependencies and may be `async` and fallible |
+| `Scope.DEFAULT`, `Scope.REQUEST`, `Scope.TRANSIENT` | `#[injectable]` (a singleton unless it reads per-execution data), `#[injectable(execution)]`, `#[injectable(transient)]` |
+| `@Controller('users')` | `#[injectable]` on the struct and `#[routes]` on its `impl`; each route carries its full path |
+| `@Get()` `@Post()` `@Put()` `@Delete()` `@Patch()` `@Head()` `@Options()` | `#[ulo_http::get("/users/{id}")]` and `post`, `put`, `delete`, `patch`, `head`, `options` |
+| `@Sse()` | A `#[ulo_http::get]` handler returning `Sse<..>` |
+| `@WebSocketGateway()` / `@SubscribeMessage('say')` | `#[ulo_ws::gateway(path = "/chat")]` on the `#[routes]` impl, and `#[ulo_ws::message("say")]` on the handler |
+| `@MessagePattern()` / `@EventPattern()` | `#[ulo_rpc::message("calc.divide")]` / `#[ulo_rpc::event("calc.note")]` |
+| `@GrpcMethod()` | `#[ulo_grpc::method(pb::catalog::GetItem)]` |
+| `@SetMetadata()` + `Reflector` | `#[meta(RequiresRole("admin"))]`, read in an enhancer with `cx.exec().handler().and_then(\|h\| h.meta::<RequiresRole>())` |
 
-The verb macros stop at `#[get]`, `#[post]`, `#[put]`, `#[delete]`, and `#[sse]`. Answer a `PATCH`, `HEAD`, or `OPTIONS` request from global middleware instead — it runs before routing and can return a response without reaching a handler.
+Route parameters are spelled `{id}`. A route prefix is set at registration, in a hand-written module: `m.controller::<UsersController>().at("/api")`. Sources: examples `02-providers`, `15-http-requests`, `16-http-enhancers`, `18-http-streaming`, `23-ws-gateway`, `25-rpc-basics`, `29-grpc-service`.
 
-### The enhancer chain
+### Enhancers
 
 | NestJS | Ulo |
-|--------|------|
-| `CanActivate` | `Guard<C>` |
-| `NestInterceptor` | `Interceptor<C, R>` |
-| `ExceptionFilter` + `@Catch(T)` | `ErrorHandler<C, R>`, usually written as `#[catch(T)]` |
-| `NestMiddleware` | `Middleware` |
-| `@UseGuards()` `@UseInterceptors()` `@UseFilters()` | `#[use_guards]` `#[use_interceptors]` `#[use_error_handlers]` |
-| `useGlobalGuards()` | `use_global_http_guards()`, and one per transport |
-| `HttpException` | `HttpError` |
-| `RpcException` | `RpcError` |
+| --- | --- |
+| `CanActivate` | `Guard<T>`: `async fn can_activate(&self, cx: &HttpCx) -> Result<bool, BoxError>` |
+| `NestInterceptor` | `Interceptor<T>`: `intercept(&self, cx, next)`, which calls `next.run().await` |
+| `ExceptionFilter` + `@Catch()` | `ErrorHandler<T>`: `handle(&self, err: BoxError, cx)`, which downcasts and returns `Err(err)` to pass the error on |
+| `NestMiddleware` | `Middleware`, declared in module metadata (see below) |
+| `@UseGuards()` `@UseInterceptors()` `@UseFilters()` | `#[guards(..)]` `#[interceptors(..)]` `#[error_handlers(..)]` on the `#[routes]` impl or on one method |
+| `useGlobalGuards()`, `APP_GUARD` | A contribution in a module's `providers`: `into AnyGuard<Http>: [AuthGuard]` |
+| `HttpException` | `CallError::new(ErrorKind::NotFound, "..")`, or a domain error implementing `Classify` |
+| `ValidationPipe` | `Valid<Json<T>>` with `#[derive(Validate)]` on `T`; a failure is a `422` |
 
-Ulo auto-detects the role from the trait you implement — there is no marker attribute corresponding to a class implementing `CanActivate`.
+A guard, interceptor or error handler is a type implementing the trait, and the role is read from the trait, so there is no marker attribute. An enhancer is written by type (`#[guards(AuthGuard)]`), by value (`value = RateLimit::per_second(100)`), or by closure (`with = |t: Dep<Trace>| Stamp::new(t)`). The stack order is global, then controller, then method. The same `impl<T: Transport> Guard<T>` can guard an HTTP route and an RPC message (example `41-one-guard-two-transports`).
 
 ### Reading the request
 
 | NestJS | Ulo |
-|--------|------|
-| `@Param('id')` | a `Path<T>` parameter; the route spells it `{id}` |
+| --- | --- |
+| `@Param('id')` | `Path(id): Path<u32>` |
 | `@Query()` | `Query<T>` |
-| `@Body()` | `Json<T>`, or `Body<T>` to accept JSON or form encoding |
-| `@Body()` + `ValidationPipe` | `Validated<Json<T>>` |
-| `@UploadedFile()` / `@UploadedFiles()` | `Multipart` |
-| `@Req()` | `HttpRequest`, or `&HttpContext` as an ordinary parameter |
-| `createParamDecorator()` | an `impl FromContext<C> for YourType` |
+| `@Body()` | `Json<T>`, or `Form<T>` |
+| `@Body()` + `ValidationPipe` | `Valid<Json<T>>` |
+| `@Headers()` | `Header<H>` for a typed header, `HeaderMap` for all |
+| `@UploadedFile()` | `Multipart` |
+| Per-request data set by a guard | `Ext<T>`, read in a handler or an execution-scoped service |
 
-Extractors are handler parameters, matched by type. There is also a marker form — `#[param]`, `#[query]`, `#[body]` — that reads more like NestJS but carries [its own gotchas](/docs/extractors/markers).
+Extractors are handler parameters, matched by type. See [Extractors](/docs/extractors).
 
 ### Custom providers
 
 | NestJS | Ulo |
-|--------|------|
-| `{ provide: 'TOKEN', useValue: value }` | `provider_value!("TOKEN", value)` |
-| `{ provide: 'TOKEN', useFactory: () => fn() }` | `provider_factory!("TOKEN", \|\| fn())` |
-| `{ provide: 'TOKEN', useFactory: async (dep) => fn(dep), inject: [Dep] }` | `provider_factory!("TOKEN", async \|dep: Dep\| fn(dep))` |
-| `{ provide: 'TOKEN', useExisting: ExistingService }` | `provider_alias!("TOKEN", ExistingService)` |
-| `{ provide: TOKEN, useClass: ServiceClass }` | `provider_token!("TOKEN", ServiceClass)` |
+| --- | --- |
+| `{ provide: Cfg, useValue: v }` | A value in `providers`: `Settings { salutation: "Hello" }` |
+| `{ provide: 'Repo', useClass: PgRepo }` | `PgUserRepo as dyn UserRepo` in `providers`; injected as `Dep<dyn UserRepo>` |
+| `{ provide: 'DB', useFactory: async (cfg) => .., inject: [Cfg] }` | `with = \|cfg: Dep<Cfg>\| async move { .. }`; the closure's parameters are the dependency list |
+| `@Inject('PRIMARY')` | A qualifier type: `Db("primary") @ Primary` in `providers`, `Dep<Db, Primary>` at the injection point |
+| `multi: true` providers | `into dyn Plugin: [MetricsPlugin, TracingPlugin]`, injected as `Many<dyn Plugin>` |
+| `DynamicModule`, `forRoot()` | A module that is a value: `StoreModule::for_root(url)`. Equal values are one module; `.keyed::<Q>()` imports one module twice under two qualifiers |
 
-The `inject: [...]` array has no counterpart: the factory closure's parameter types are the dependency list.
+Sources: examples `02-providers`, `03-traits-and-qualifiers`, `04-collections-and-optional`, `07-configured-modules`.
 
 ### Lifecycle hooks
 
-| NestJS interface | Ulo attribute |
-|-----------------|----------------|
-| `OnModuleInit` | `#[on_module_init]` |
-| `OnApplicationBootstrap` | `#[on_application_bootstrap]` |
-| `OnModuleDestroy` | `#[on_module_destroy]` |
-| `BeforeApplicationShutdown` | `#[before_application_shutdown]` |
-| `OnApplicationShutdown` | `#[on_application_shutdown]` |
+| NestJS | Ulo |
+| --- | --- |
+| `OnModuleInit` | `OnModuleInit`: `async fn on_module_init(&self) -> Result<(), BoxError>` |
+| `OnApplicationBootstrap` | `OnApplicationBootstrap` |
+| `OnModuleDestroy` | `OnModuleDestroy` |
+| `BeforeApplicationShutdown` | `BeforeApplicationShutdown`, receiving `&Signal` |
+| `OnApplicationShutdown` | `OnApplicationShutdown`, receiving `&Signal` |
+| `app.enableShutdownHooks()` | Passing a signal future to `serve`: `app.serve(shutdown_signal())` |
 
-### Platforms and transports
+A hook is a trait implemented on a singleton provider, and `#[injectable]` registers whichever are implemented. A readiness check with retries is written against `ModuleDef` (example `09-lifecycle`). A hook on an `execution` or `transient` type is a compile error. The shutdown order is on [Production](/docs/deployment/production#graceful-shutdown).
+
+### Platforms, transports and integrations
 
 | NestJS | Ulo |
-|--------|------|
-| `@nestjs/platform-express`, `-fastify` | `ulo-http-axum`, `ulo-http-actix`, `ulo-http-salvo`, `ulo-http-poem`, `ulo-http-rocket` |
-| `Transport.TCP` | `ulo-rpc-tcp` |
-| `Transport.NATS` | `ulo-rpc-nats` |
-| `Transport.REDIS` | `ulo-rpc-redis` |
-| `Transport.RMQ` | `ulo-rpc-rabbitmq` |
-| `Transport.MQTT` | `ulo-rpc-mqtt` |
-| `Transport.KAFKA` | `ulo-rpc-kafka` |
+| --- | --- |
+| `@nestjs/platform-express`, `-fastify` | `ulo-http-hyper`, `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket`, `ulo-http-salvo` |
+| `Transport.TCP` / `NATS` / `REDIS` / `RMQ` / `MQTT` / `KAFKA` | `ulo-rpc-tcp` / `-nats` / `-redis` / `-rabbitmq` / `-mqtt` / `-kafka` (and `ulo-rpc-udp`) |
 | `Transport.GRPC` | `ulo-grpc` |
+| `@nestjs/typeorm`, `@nestjs/mongoose` | `ulo-db-sqlx`, `ulo-db-seaorm`, `ulo-db-diesel`, `ulo-db-mongodb`, `ulo-db-redis` |
+| `@nestjs/config` | `ulo-config` |
+| `@nestjs/terminus` | `ulo-health` with `ulo-health-http` or `ulo-health-grpc` |
+| `@nestjs/graphql` | `ulo-graphql` with `ulo-graphql-async-graphql` or `ulo-graphql-juniper` |
+| `Test.createTestingModule()` + `overrideProvider()` | `TestApp::of(AppModule).override_value::<dyn Mailer>(Arc::new(fake))` |
 
-An adapter is registered at runtime and held as a boxed trait object, so application code never names the concrete adapter type — the same property that makes swapping Express for Fastify a one-line change in NestJS.
+## A controller, ported
 
-### Integrations
-
-| NestJS | Ulo |
-|--------|------|
-| `TypeOrmModule.forRoot()` | `SeaOrmModule::for_root()`, or `SqlxModule::postgres()` for raw SQL |
-| `MongooseModule.forRoot()` | `MongoModule::for_root(uri, db)` |
-| `PrismaModule` | `PrismaModule::for_root(client)` |
-| `ConfigModule.forRoot()` | `ConfigModule::<T>::new()` |
-| `@nestjs/terminus` | `ulo-health` |
-| `@nestjs/graphql` | `ulo-graphql-async-graphql`, `ulo-graphql-juniper` |
-| `@nestjs/testing` | construct the struct directly, or `create_application_context` |
-
-`forRoot()` carries over as `for_root`, and returns a `DynamicModule` you list under `imports:`.
-
-## A NestJS application, ported
-
-The same user resource, written twice. This is the whole of it — service, controller, module, bootstrap.
-
-### The service
+A NestJS controller with a service, validation and a typed 404:
 
 ```ts
-// NestJS
-@Injectable()
-export class UserService {
-  findAll(): User[] { /* ... */ }
-  findOne(id: number): User | undefined { /* ... */ }
-}
-```
-
-```rust
-// Ulo
-#[injectable]
-pub struct UserService;
-
-impl UserService {
-    pub fn find_all(&self) -> Vec<User> { /* ... */ }
-    pub fn find_one(&self, id: u32) -> Option<User> { /* ... */ }
-}
-```
-
-`#[injectable]` goes on the struct definition. The `impl` block stays an ordinary Rust `impl` — the framework does not scan it.
-
-### The controller
-
-```ts
-// NestJS
-@Controller('users')
-export class UserController {
-  constructor(private readonly service: UserService) {}
-
-  @Get()
-  findAll() { return this.service.findAll(); }
-
-  @Get(':id')
-  findOne(@Param('id') id: string) { /* ... */ }
+@Controller('notes')
+export class NotesController {
+  constructor(private readonly notes: NotesService) {}
 
   @Post()
-  create(@Body() dto: CreateUserDto) { /* ... */ }
+  create(@Body() dto: CreateNoteDto) { return this.notes.add(dto.title); }
+
+  @Get(':id')
+  find(@Param('id', ParseIntPipe) id: number) {
+    const note = this.notes.find(id);
+    if (!note) throw new NotFoundException(`no note ${id}`);
+    return note;
+  }
 }
 ```
 
+The same controller in Ulo, from `examples/15-http-requests`:
+
 ```rust
-// Ulo
-#[controller("/users")]
-pub struct UserController {
-    #[inject]
-    service: UserService,
+#[derive(Deserialize, Validate)]
+pub struct NewNote {
+    #[validate(length(min = 1, max = 20))]
+    pub title: String,
+}
+
+/// `#[classify(not_found)]` is the whole mapping: the answer is a 404 problem document.
+#[derive(Debug, Classify)]
+#[classify(not_found)]
+pub struct NoteNotFound(pub u32);
+
+impl fmt::Display for NoteNotFound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "no note {}", self.0)
+    }
+}
+
+impl std::error::Error for NoteNotFound {}
+
+#[injectable]
+pub struct NotesController {
+    notes: Dep<Notes>,
 }
 
 #[routes]
-impl UserController {
-    #[get("/")]
-    fn find_all(&self) -> Body {
-        Body::json(serde_json::json!(self.service.find_all()))
+impl NotesController {
+    #[ulo_http::post("/notes")]
+    fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> {
+        let note = self.notes.add(new.title);
+        Created::at(format!("/notes/{}", note.id), Json(note))
     }
 
-    #[get("/{id}")]
-    fn find_one(&self, Path(id): Path<u32>) -> HttpResponse { /* ... */ }
-
-    #[post("/")]
-    fn create(&self, Json(dto): Json<CreateUserDto>) -> HttpResponse { /* ... */ }
+    #[ulo_http::get("/notes/{id}")]
+    fn find(&self, Path(id): Path<u32>) -> Result<Json<Note>, NoteNotFound> {
+        let all = self.notes.all.lock().unwrap();
+        all.iter().find(|note| note.id == id).cloned().map(Json).ok_or(NoteNotFound(id))
+    }
 }
+
+#[module(providers = [Notes], controllers = [NotesController])]
+pub struct AppModule;
 ```
 
-Three things move. Constructor injection becomes `#[inject]` fields on the struct. The handlers move out of the type declaration and into a second `impl` block marked `#[routes]` — that block is what gets scanned, and a `#[get]` outside it never registers a route. And the path parameter is `{id}`, not `:id`.
+- The constructor parameter becomes a `Dep<Notes>` field. `Dep<T>` is a shared `Arc<T>`, not a copy.
+- `ParseIntPipe` has no counterpart: `Path<u32>` parses, and a segment that does not parse is a client error before the handler runs.
+- The DTO class and `ValidationPipe` become a struct with `#[derive(Validate)]`, wrapped in `Valid<..>` at the parameter.
+- `throw new NotFoundException` becomes returning the error. `Classify` maps a domain error to an `ErrorKind`, and the transport renders it (a 404 `application/problem+json` on HTTP).
+- The bootstrap, `NestFactory.create(AppModule)` and `app.listen(3000)`, is the sequence on [Quick Start](/docs/getting-started/quick-start).
 
-### The module
+## Where Ulo differs
 
-```ts
-// NestJS
-@Module({
-  controllers: [UserController],
-  providers: [UserService],
-})
-export class AppModule {}
-```
+### The graph is validated before anything is built
 
-```rust
-// Ulo
-#[module(
-  imports: [],
-  controllers: [UserController],
-  providers: [UserService],
-  exports: []
-)]
-impl AppModule {}
-```
-
-A direct mapping. `#[module]` sits on an empty `impl` block, as the CLI generates it, or on a unit struct — `#[module(...)] pub struct AppModule;` is the same thing.
-
-### Bootstrap
-
-```ts
-// NestJS
-const app = await NestFactory.create(AppModule);
-await app.listen(3000);
-```
-
-```rust
-// Ulo
-let mut app = UloFactory::create(AppModule).await.unwrap();
-app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-app.start().await.unwrap();
-```
-
-`create` takes the root module the way `NestFactory.create` does. There is no `app.listen`: the HTTP server is a separate choice, and `use_http_adapter` is the call that registers every route from the module tree with it.
-
-## Where Ulo diverges
-
-These are the places the map above does not reach — where a NestJS habit produces code that is wrong rather than merely spelled differently.
+`wire()` checks the whole module graph and reports every problem together: a provider that is not bound, a binding another module cannot see because it was not exported, an `export` of something the module does not bind, an import cycle, a dependency cycle, a scope mismatch, a duplicate binding. No instance exists yet and no I/O has happened. NestJS reports the first failure during bootstrap.
 
 ### There is no `forwardRef`
 
-`forwardRef` defers a class reference that is `undefined` at module-evaluation time. Ulo identifies providers by string token and resolves them at runtime, so a reference is never undefined and there is nothing to defer. A reported cycle is a real construction cycle; break it.
+Import cycles and dependency cycles are wiring errors that print the path, such as `A → B → C → A`. A cycle is a real construction cycle; break it.
 
-### Guards cannot throw
+### Types are the tokens
 
-`can_activate` returns `bool`. There is no `UnauthorizedException` to raise from inside a guard, and `false` produces a 403. To answer with anything else, register a `#[catch(GuardRejection)]` error handler. In exchange, `can_activate` is async — JWT verification and database lookups run inline.
+An injection point is its type: `Dep<T>`, `Dep<dyn Trait>`, `Option<Dep<T>>`, `Many<dyn Trait>`. There is no `@Inject()`. Two instances of one type are told apart by a qualifier type, `Dep<Db, Primary>`. Visibility is the module's `exports`: a binding another module does not export is invisible to it, even if it imports the module.
 
-### There is no `ValidationPipe`
+### Guards return a `Result`, and a refusal is not an exception
 
-NestJS leans on a global `ValidationPipe` because TypeScript types are erased at runtime. In Ulo, `Path<i32>` parses and `Validated<Json<T>>` validates, both declared in the handler signature and enforced by the compiler. `Validated<E>` validates whatever extractor `E` wraps, on any transport — `Validated<Payload<T>>` checks an RPC message or a WebSocket frame the same way. A check that needs a dependency, or one spanning several extracted values, belongs in a guard or in a custom `FromContext` extractor.
+`can_activate` returns `Ok(true)` to admit and `Ok(false)` to refuse. A refusal reaches the error handlers as a `GuardRejected` and renders `403` on HTTP when no handler claims it. A guard that wants another status returns its own error: `Err(CallError::unauthorized("Bearer").into())` is a `401` with a `WWW-Authenticate` challenge. `can_activate` is `async`, so verification and lookups run inline.
 
-### Error handlers are the override, not the default
+### Errors are values, and the error handlers see all of them
 
-A `#[derive(ulo::Error)]` type carries an `ErrorKind` and renders itself — return it with `?` and the response is already correct. `#[catch(T)]` is how you override that rendering for one type, not how errors normally become responses.
+A handler returns `Result<T, E>` where `E` implements `Classify` or is a `CallError`. The error goes through the error handlers, method tier first, then controller, then global, before the transport renders it. `ErrorHandler` is the override, not the default path: an error that no handler claims renders from its `ErrorKind`. A panic in a guard, interceptor or handler is caught and becomes an `Internal` error through the same handlers.
 
-### Globals are registered per transport
+### Middleware is one stage, declared in module metadata
 
-`useGlobalGuards` has no single counterpart. Each transport registers its own: `use_global_http_guards`, `use_global_ws_guards`, `use_global_rpc_guards`, `use_global_grpc_guards` — and the same four-way split for interceptors and error handlers. `use_global_middleware` is the one call without a transport in its name, and it applies to HTTP only.
+HTTP middleware is not a role. It is declared in a module's metadata, in a hand-written `Module` because `#[module]` has no slot for it (example `17-http-pre-dispatch`):
 
-### The global middleware chain runs before routing
+```rust
+m.meta::<PreDispatch>()
+    .layer(served_by())
+    .apply_value(TagTenant)
+    .apply_value(Cors::new().allow_origin("https://app.example").allow_methods([Method::GET]))
+    .apply_for::<ApiKey>(["/admin/*"])
+    .exclude(["/admin/health"]);
+```
 
-Middleware registered on the factory runs before route resolution on all five HTTP adapters, so it observes 404s, 405s, and same-port WebSocket upgrades, and a URI rewrite inside it changes which route matches. Module-scoped middleware — the `configure_middleware` form that mirrors `NestModule.configure` — stays post-routing, on the matched route only.
+Unscoped entries run before routing, see misses, and can answer without calling `next`, which is how a CORS preflight is answered. Entries scoped with `apply_for` run after the route is matched and before the guards. There is no per-module middleware: auth for a group of routes is a pattern-scoped entry.
 
-### Request scope means one execution, not one HTTP request
+### Request scope means one execution
 
-A request-scoped provider is built once per *execution*: one HTTP request, one WebSocket message, one RPC or gRPC call, or one standalone execution opened with `ProviderContext::standalone()`. For a WebSocket gateway that means per message, not per connection — per-connection state belongs in the [session](/docs/websocket/gateways).
+An `execution`-scoped provider is built once per execution: one HTTP request, one WebSocket message, one RPC or gRPC call, or one standalone `execute`. A WebSocket connection is not an execution, so per-connection state belongs in `Session<T>`. A singleton cannot depend on an execution-scoped provider, and `wire()` reports the dependency path. A type with no scope written (`Auto`) becomes per-execution when it reads per-execution data such as `Ext<T>`.
 
-### Nothing handles signals for you
+### Startup is phases, and shutdown needs a signal
 
-NestJS starts running shutdown hooks on SIGTERM once `enableShutdownHooks()` is called. Ulo installs no signal handlers. Wire SIGTERM and SIGINT to a `ShutdownHandle` yourself, or the hooks never run — see [Graceful Shutdown](/docs/techniques/graceful-shutdown).
+There is no `app.listen(port)`. The application is built, wired, connected, bound to servers, listened and served in separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` finishes, and `serve` finishes on the signal future it was given, so a binary that passes no signal future has nothing to drain on. See [Deployment](/docs/deployment).
 
-### Startup has three phases, and each can fail
+### Macros are optional
 
-`create` resolves the dependency graph and runs init hooks. `bind` acquires sockets. `run` serves. All four constructors return `Result`, and `bind` is refuse-or-none: a transport that fails takes the whole application down and closes whatever was already acquired. Registration precedes acquisition for HTTP, WebSocket, and gRPC, so a misconfiguration on those reports before a port conflict does; `ulo-rpc-tcp` and `ulo-rpc-udp` take their socket while registering, and can report a conflict first. Nothing calls `process::exit`.
-
-### The application is `!Send`
-
-The container is `Rc<RefCell<_>>`, so the app cannot cross threads. `main` can still `await` it on any runtime — that is what the quick start does, and `block_on` accepts a `!Send` future. A `tokio::task::LocalSet` and `spawn_local` are needed only when the application is *spawned* rather than awaited: a gRPC server, or several applications sharing one thread. Handlers and providers are unaffected; this constrains only how you start the process.
+Every macro expands to calls on a public value API (`impl Module for X`, `ModuleDef::provide`, `Mount::handler`). The lifecycle readiness checks, pre-dispatch metadata and keyed imports have no macro spelling and use it directly. Example `14-without-macros` is example 06 written that way.
 
 ## Next
 
-- [Quick Start](/docs/getting-started/quick-start) — the same user resource, built from scratch in Ulo
-- [Core Concepts](/docs/core-concepts/modules) — modules, controllers, services, and the container
-- [Request Lifecycle](/docs/request-lifecycle) — the full order, and what each layer can do
+- [Quick Start](/docs/getting-started/quick-start): a route, served.
+- [Core Concepts](/docs/core-concepts): modules, providers, scopes.
+- [Request Lifecycle](/docs/request-lifecycle): the order of middleware, guards, interceptors, handler and error handlers.

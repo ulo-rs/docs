@@ -2,7 +2,8 @@
   "title": "Testing",
   "pages": [
     "index",
-    "unit",
-    "integration"
+    "test-app",
+    "clocks",
+    "asserting-failures"
   ]
 }

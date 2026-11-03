@@ -1,96 +1,84 @@
 ---
-title: Clients
-description: Calling another gRPC service from inside a Ulo application — the tonic-generated client as a provider, lazy connection, and header propagation.
+title: Client
+description: A tonic-generated client registered as an ordinary provider, a lazily connected channel, and deadlines forwarded with each call.
 ---
 
-There is no client module and no client adapter. The tonic-generated client is a provider: registered under its own type with `provider_factory!`, resolved with a bare `#[inject]`, dropped by the container when the module goes.
+There is no ulo client type for gRPC. `ulo-build` generates a tonic client per service and implements `ulo_grpc::GrpcClient` for it. `GrpcClientModule` binds that client under its own type, and a service injects it like any other dependency. This page follows `examples/30-grpc-client`: `Front` is a gRPC service that calls `Clock` and forwards its own deadline.
 
-An integration earns a module when something has to own a lifetime the container cannot infer from a constructor expression — a pool with configuration beyond a URL, a startup check, a shutdown hook with work to do, a health indicator sharing the connection. A gRPC client owns none of those. It is one expression, and dropping the channel is closing it.
+## Registering a client
 
-## Registering one
+```rust title="src/lib.rs"
+use pb::clock_client::ClockClient;
 
-```rust
-use ulo::{module, provider_factory};
-use tonic::transport::Channel;
-
-use orders_pb::orders_client::OrdersClient;
-
-#[module(
-    controllers: [OrdersGateway],
-    providers: [provider_factory!(OrdersClient<Channel>, || {
-        let channel = Channel::from_static("http://orders:50051").connect_lazy();
-        OrdersClient::new(channel)
-    })]
-)]
-impl AppModule {}
-```
-
-`connect_lazy` dials on the first call rather than inside the factory. That is the whole reason startup does not depend on the peer: a service whose upstream is not up yet still boots, and reaching a dead peer is an ordinary handler error rather than a boot failure. It also matches how the [RPC client transports](/docs/microservices/rpc-controllers) behave — no I/O in a constructor.
-
-The token is the type, so the spelling in the attribute does not matter: `OrdersClient<Channel>` and `OrdersClient<tonic::transport::Channel>` name the same provider.
-
-## Injecting one
-
-```rust
-#[controller("/orders")]
-pub struct OrdersGateway {
-    #[inject]
-    orders: OrdersClient<Channel>,
+#[injectable]
+pub struct Front {
+    clock: Dep<ClockClient<Channel>>,
 }
 
-#[routes]
-impl OrdersGateway {
-    #[get("/place")]
-    async fn place(&self) -> Body {
-        // The client is cheap to clone and the clone shares the connection,
-        // so a handler clones it to get the `&mut` tonic asks for.
-        let mut orders = self.orders.clone();
-        match orders
-            .create(orders_pb::CreateOrderRequest {
-                item: "keyboard".to_string(),
-                qty: 1,
-            })
-            .await
-        {
-            Ok(reply) => Body::json(serde_json::json!({
-                "id": reply.into_inner().id,
-            })),
-            Err(status) => Body::json(serde_json::json!({
-                "error": status.code().to_string(),
-                "message": status.message(),
-            })),
-        }
+impl Module for FrontModule {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_type::<Self>()
+    }
+
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        m.import(GrpcClientModule::<ClockClient<Channel>>::for_root(GrpcEndpoint::new(self.callee.clone())));
+        m.controller::<Front>();
     }
 }
 ```
 
-Nothing about the caller has to be gRPC. The controller above serves HTTP and calls gRPC; a `#[grpc_methods]` service, a `#[patterns]` RPC controller, or a WebSocket gateway injects the same client the same way.
+The URI is parsed when the app wires, and a bad one is reported with the other wiring errors. The channel is built when the app connects and opens its connection on the first call, so the app starts whether or not the callee is up. A callee that is down fails the first call with `UNAVAILABLE`; `examples/30-grpc-client/tests/client.rs` pins this.
 
-Two clients of the same generated type — the same service in two regions, say — need a token each: `provider_factory!("orders-eu", || …)` registers under a string token, and `#[inject("orders-eu")]` asks for it. See [provider patterns](/docs/core-concepts/provider-patterns).
-
-## Passing something along
-
-Nothing rides along on its own. There is no ambient per-call state in the framework, so an outbound call carries what the handler puts on it — a decision made with the context the handler already holds:
+Two endpoints of one service coexist by keying the module with a marker type, as with RPC clients:
 
 ```rust
-#[grpc_method]
-async fn create(
-    &self,
-    Payload(req): Payload<orders_pb::CreateOrderRequest>,
-    ctx: &GrpcContext,
-) -> Result<orders_pb::CreateOrderResponse, OrderError> {
-    let mut request = tonic::Request::new(orders_pb::ReserveRequest { item: req.item });
-    if let Some(value) = ctx.header("x-request-id").and_then(|id| id.parse().ok()) {
-        request.metadata_mut().insert("x-request-id", value);
-    }
-    let mut stock = self.stock.clone();
-    let reserved = stock.reserve(request).await;
-    // ...
+m.import(GrpcClientModule::<KnownGrpc>::for_root(GrpcEndpoint::new(primary)).keyed::<Primary>());
+m.import(GrpcClientModule::<KnownGrpc>::for_root(GrpcEndpoint::new(secondary)).keyed::<Secondary>());
+```
+
+The injected client is then `Dep<KnownGrpc, Primary>`. This form is from `crates/ulo-codegen-tests/tests/clients.rs`.
+
+## TLS
+
+An `https` URI trusts the platform's root certificates. `GrpcEndpoint::tls(ClientTls)` chooses the roots:
+
+```rust
+GrpcEndpoint::new("https://users:443").tls(ClientTls::system_roots())
+```
+
+{/* unverified: from the module's doc comment in crates/ulo-grpc/src/client.rs */}
+
+`ClientTls::ca_pem(pem)` trusts the CA certificates in `pem`, for a service whose certificate a private CA signed.
+
+## Forwarding the deadline
+
+Nothing forwards a deadline on its own: there is no ambient execution. `ulo_grpc::outgoing(&exec, request)` sets `grpc-timeout` from the execution's remaining time and writes its trace context as `traceparent` and `tracestate`.
+
+```rust title="src/lib.rs"
+pub async fn remaining(&self, exec: &ExecutionRef) -> Result<pb::Left, Status> {
+    let request = ulo_grpc::outgoing(exec, Request::new(pb::Probe {}))?;
+    let mut clock = (*self.clock).clone();
+    Ok(clock.remaining(request).await?.into_inner())
 }
 ```
 
-`ctx.deadline()` is worth reading here too: it says when the caller stops waiting, which is the budget an outbound call has to fit inside.
+The callee opens its execution with that much time left, so it stops when its caller gives up. `examples/30-grpc-client/tests/client.rs` calls `Front` with deadlines of 5 s and 2 s and checks the callee sees the matching time left. A caller with no deadline gives the callee none.
 
-## A runnable version
+A deadline that has already passed is refused in `outgoing` with `DEADLINE_EXCEEDED` and the message "the calling execution's deadline has passed". No request is built and nothing reaches the callee. `outgoing` returns a `tonic::Status`, the type the call itself fails with, so `outgoing(..)?` and the call's own `?` are one error type in a handler.
 
-`examples/grpc_client.rs` in the repository serves an HTTP route that calls a gRPC service in the same process — one command, no second terminal (`cargo run --example grpc_client`). Point the endpoint at another host and nothing else changes.
+A deadline further off than `99999999H`, the longest the `grpc-timeout` grammar holds, is sent as that. The value is truncated to the finest unit whose amount fits eight digits, so the callee's deadline is up to one unit before the caller's. The remaining time is read on tokio's clock.
+
+A request that sets `traceparent` itself on an execution that carries a trace context fails in `outgoing` as `INVALID_ARGUMENT` with an `ErrorInfo` detail, domain `ulo.grpc`, reason `reserved_header`.
+
+## From a test or a script
+
+A generated client also works on its own, with any tonic channel:
+
+```rust
+let channel = Endpoint::from_shared(format!("http://{}", served.addr))?.connect().await?;
+let mut client = CatalogClient::new(channel);
+```
+
+as in `examples/29-grpc-service/tests/service.rs`.
+
+The RPC counterpart is [Deadlines](/docs/microservices/deadlines).

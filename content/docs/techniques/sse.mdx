@@ -1,198 +1,91 @@
 ---
-title: Server-Sent Events
-description: Stream events from server to client over a persistent HTTP connection.
+title: Streaming and SSE
+description: Server-Sent Events and streamed response bodies, resumption, keep-alive, and ending with the drain.
 ---
 
-Server-Sent Events (SSE) push a stream of events to the browser over a single long-lived HTTP response. Ulo provides the `#[sse]` route attribute for declaring SSE handlers, `SseEvent` for building individual events, and lower-level `sse()` / `Sse::new()` helpers for wrapping a stream manually.
+A handler can answer with a stream: Server-Sent Events for a long-lived feed, or a streamed body for a large or paced download. Both are written to the client while the handler's stream is polled. The example is `examples/18-http-streaming`.
 
-## The #[sse] attribute
+## Server-Sent Events
 
-`#[sse("/path")]` declares an SSE handler. It always routes as GET, and the handler returns a bare stream of events — no response wrapping:
+`Sse::new(stream)` answers `200` with `content-type: text/event-stream; charset=utf-8` and `cache-control: no-cache`. The stream's items are `Event` values, or `Result<Event, E>`.
 
 ```rust
-use futures::{stream, Stream};
-use ulo::SseEvent;
-
-#[sse("/events")]
-async fn events(&self) -> impl Stream<Item = SseEvent> {
-    stream::iter([
-        SseEvent::data("hello"),
-        SseEvent::data("world"),
-    ])
+#[ulo_http::get("/events")]
+fn events(&self, last: LastEventId, exec: ExecutionRef) -> Sse<BoxStream<'static, Event>> {
+    let after = last.0.and_then(|id| id.parse().ok()).unwrap_or(0);
+    Sse::new(Feed::since(self.feed.clone(), after).take_until(exec.draining()).boxed()).keep_alive(KEEP_ALIVE)
 }
 ```
 
-When individual events may fail, return a stream of `Result` — the macro detects which variant from the return type:
+An `Event` carries `data`, `id`, `event` and `retry`, built with a chain:
 
 ```rust
-#[sse("/events")]
-async fn events(&self) -> impl Stream<Item = Result<SseEvent, std::io::Error>> {
-    stream::iter([Ok(SseEvent::data("ok-event"))])
-}
+let id = EventId::new((next + 1).to_string()).expect("digits are a valid id");
+Event::default().id(id).data(text)
 ```
 
-Ulo sets `Content-Type: text/event-stream`, `Cache-Control: no-cache`, and `X-Accel-Buffering: no` (tells nginx/caddy not to buffer) on the response.
+`Event::json(&value)` serializes a value into `data` and returns an error for a value that does not serialize. `Event::comment(text)` writes a comment-only frame, which a reader raises no event for. `data` is split into `data:` lines at CR, LF and CRLF alike. `EventId::new` and `EventName::new` refuse line terminators, and the id refuses U+0000, so a bad value fails where it is built and never in the middle of a stream.
 
-For setup that can fail *before* streaming starts — validating a subscription token, say — use a guard, or a `#[get]` handler returning `Result<impl IntoResponse, E>` with an explicit `sse(stream)` call (see [below](#the-lower-level-helpers)).
+### Resuming after a disconnect
 
-## Building events
+A reconnecting client sends the last id it saw in `Last-Event-ID`. The `LastEventId` extractor hands the value to the handler as `Option<String>`; the handler decides where to resume. The example numbers messages from 1 and starts after the id the client names:
+
+```text
+GET /events                       -> id: 1 / data: a, id: 2 / data: b, ...
+GET /events, Last-Event-ID: 2     -> id: 3 / data: c, ...
+```
+
+`tests/streaming.rs` asserts that ids 1 and 2 are not sent again, and that a request with no header starts at the beginning.
+
+### Keep-alive
+
+`.keep_alive(period)` writes a `: keepalive` comment after at least `period` of idleness, so a proxy does not close the stream as idle. The period is timed by the app's `Timer`. The guarantee is a comment after at least the period, sometimes a little later, never sooner. Choose a period comfortably below the shortest proxy idle timeout in the deployment. `Duration::ZERO` turns it off.
+
+### Ending with the drain
+
+An open stream would hold the shutdown until the drain window ends. `take_until(exec.draining())` ends it cleanly when the drain starts: the stream finishes with its chunked terminator and no error event, and the shutdown report counts nothing abandoned. See [Graceful Shutdown](/docs/techniques/graceful-shutdown).
+
+`Sse::end_event(name)` writes a final event named `name` with empty data when the stream returns `None`. SSE has no end marker, so a client cannot tell a clean end from a cut-off without one. It is off by default.
+
+### Errors in the middle of a stream
+
+The status is sent before the first item is polled, so an `Err` item cannot change it. It goes to the [error handlers](/docs/request-lifecycle/error-handling#errors-after-a-stream-has-started), which may reshape it or end the stream. An error that is written reaches the client as an event named `error` with `{"kind", "message", "details"}` as its data, and the stream ends.
+
+## A streamed body
+
+`Body::stream(stream)` takes a stream of `Result<Bytes, E>`. The body is written in chunked encoding on HTTP/1.1 and as data frames on HTTP/2, with no `content-length`.
 
 ```rust
-SseEvent::data("the payload")       // required
-    .event("named-event")           // optional — client listens with addEventListener
-    .id("42")                       // optional — browser sends back as Last-Event-ID on reconnect
-    .retry_ms(3000)                 // optional — reconnect delay hint in milliseconds
-```
-
-Only `data` is required. Multi-line data is split into multiple `data:` lines per the SSE spec.
-
-## Live counter example
-
-```rust
-use std::time::Duration;
-use futures::{stream, Stream};
-use ulo::SseEvent;
-
-#[sse("/counter")]
-async fn counter(&self) -> impl Stream<Item = SseEvent> {
-    stream::unfold(0u32, |n| async move {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        Some((SseEvent::data(format!("count: {n}")).id(n.to_string()), n + 1))
-    })
-}
-```
-
-Test with `curl -N http://127.0.0.1:3000/sse/counter`, or in a browser:
-
-```js
-const es = new EventSource("http://127.0.0.1:3000/sse/counter");
-es.onmessage = (e) => console.log(e.data);
-```
-
-## Service-level broadcaster
-
-A service holding a `broadcast::Sender` fans out to every connected client — the Rust equivalent of NestJS's `Subject` + `asObservable` pattern:
-
-```rust
-use std::pin::Pin;
-use futures::{stream, Stream};
-use tokio::sync::broadcast;
-use ulo::extractors::Bytes;
-use ulo::*;
-
-#[injectable]
-pub struct EventsService {
-    tx: broadcast::Sender<String>,
-}
-impl EventsService {
-    #[new]
-    pub fn new() -> Self {
-        // The initial receiver is discarded; senders still accept messages
-        // and each connection creates its own receiver via `subscribe()`.
-        let (tx, _) = broadcast::channel(64);
-        Self { tx }
-    }
-
-    /// Push a message to all connected subscribers.
-    pub fn emit(&self, data: String) {
-        let _ = self.tx.send(data);
-    }
-
-    /// Each call returns an independent stream that receives every message
-    /// emitted after the subscription point.
-    pub fn subscribe(&self) -> Pin<Box<dyn Stream<Item = SseEvent> + Send + 'static>> {
-        let rx = self.tx.subscribe();
-        Box::pin(stream::unfold(rx, |mut rx| async move {
-            loop {
-                match rx.recv().await {
-                    Ok(data) => return Some((SseEvent::data(data), rx)),
-                    // Slow consumer missed events — continue rather than disconnect
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => return None,
-                }
+#[ulo_http::get("/export")]
+fn export(&self) -> Body {
+    let pace = self.pace.clone();
+    Body::stream(stream::unfold(0, move |row| {
+        let pace = pace.clone();
+        async move {
+            if row == 3 {
+                return None;
             }
-        }))
-    }
+            if row > 0 {
+                pace.0.acquire().await.ok()?.forget();
+            }
+            Some((Ok::<_, Infallible>(Bytes::from(format!("row {}\n\n", row + 1))), row + 1))
+        }
+    }))
 }
-
-#[controller("/sse")]
-pub struct SseController {
-    #[inject]
-    events: EventsService,
-}
-
-#[routes]
-impl SseController {
-    /// Every connected client receives every emitted message.
-    #[get("/live")]
-    async fn live(&self) -> impl IntoResponse {
-        sse(self.events.subscribe())
-    }
-
-    /// Push a message to all current /sse/live subscribers.
-    #[post("/emit")]
-    async fn emit_event(&self, Bytes(data): Bytes) -> impl IntoResponse {
-        self.events
-            .emit(String::from_utf8_lossy(&data).into_owned());
-        HttpResponse::no_content().build()
-    }
-}
-
-#[module(controllers: [SseController], providers: [EventsService])]
-impl AppModule {}
 ```
 
-Open two terminals to watch the fan-out:
+The example paces rows with a semaphore so a test can read each frame as it is written: row 2 is written only after row 1 has been read and the pace allows it.
 
-```bash
-curl -N http://127.0.0.1:3000/sse/live
-curl -X POST http://127.0.0.1:3000/sse/emit -d 'hello everyone'
-```
+## Disconnects
 
-## The lower-level helpers
+When the client closes the connection or resets the stream before the response ends, the execution is cancelled with reason `Disconnected`. A handler watching `exec.cancelled()` stops its work, and a stream is dropped at the next poll.
 
-`#[sse]` is sugar over two helpers usable from any `#[get]` handler:
+## Streams that borrow the controller
 
-- `sse(stream)` — wraps an infallible `Stream<Item = SseEvent>` into an SSE response.
-- `Sse::new(stream)` — wraps a `Stream<Item = Result<SseEvent, E>>`; any `E: Into<Box<dyn Error + Send + Sync>>` works.
+A reply outlives the handler call. The handler attribute appends `use<>` to each opaque return type so the stream does not capture `&self`. A stream that needs the controller takes `self: Arc<Self>` as the receiver:
+
+{/* unverified */}
 
 ```rust
-use ulo::{sse, Sse, SseEvent};
-
-#[get("/events")]
-async fn events(&self) -> impl IntoResponse {
-    sse(stream::iter([
-        SseEvent::data("hello").event("greet"),
-        SseEvent::data("world").id("2"),
-    ]))
-}
-
-#[get("/feed")]
-async fn feed(&self) -> impl IntoResponse {
-    let s = some_fallible_stream(); // Stream<Item = Result<SseEvent, MyError>>
-    Sse::new(s)
-}
-```
-
-Reach for them when the handler must branch before streaming — return an error response on bad input, an SSE response otherwise.
-
-## API reference
-
-```rust
-// Route attribute — always GET; handler returns the stream directly
-#[sse("/path")]
-async fn handler(&self) -> impl Stream<Item = SseEvent>                // infallible
-async fn handler(&self) -> impl Stream<Item = Result<SseEvent, E>>    // per-event fallible
-
-// Build an event
-SseEvent::data(impl Into<String>) -> SseEvent
-    .event(impl Into<String>) -> Self      // named event type
-    .id(impl Into<String>) -> Self         // Last-Event-ID
-    .retry_ms(u64) -> Self                 // reconnect delay hint (ms)
-
-// Wrap a stream manually (from a #[get] handler)
-sse<S: Stream<Item = SseEvent>>(stream: S) -> impl IntoResponse
-
-// For fallible streams
-Sse::new<S: Stream<Item = Result<SseEvent, E>>>(stream: S) -> impl IntoResponse
+async fn watch(self: Arc<Self>, ..) -> impl Stream<Item = Event>
 ```

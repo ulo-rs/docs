@@ -1,17 +1,45 @@
 ---
 title: WebSocket
-description: Gateways, rooms, and broadcasting — with the same DI container and enhancer chain as HTTP.
+description: Gateways, connection hooks, message handlers, rooms and cross-process broadcast on ulo-ws.
 ---
 
-A gateway is the WebSocket counterpart of a controller: a struct with message handlers, resolved from the container, wrapped in the same guards and interceptors. Gateways run on the HTTP port by default, or on one of their own.
+`ulo-ws` is the WebSocket transport. A gateway is a struct with message handlers, written with the same `#[routes]`, `Dep<T>` and guard vocabulary as an HTTP controller. The crate knows the protocol and owns no socket: a server over a runtime's listener accepts the connections.
 
-Two kinds of state matter here and are easy to confuse. Per-connection state belongs in the **session**, which lives as long as the client. Per-message state belongs in the context extensions — WebSocket request scope is one message, not one connection.
+## What a gateway has
 
-<Cards>
-  <Card title="Gateways" href="/docs/websocket/gateways" description="Declaring a gateway, handling messages, and the connection hooks." />
-  <Card title="Broadcasting" href="/docs/websocket/broadcasting" description="Sending to every client, or a subset, from anywhere in the application." />
-  <Card title="Rooms" href="/docs/websocket/rooms" description="Named groups of clients, and addressing messages to them." />
-  <Card title="WebSocket + DI" href="/docs/websocket/with-di" description="Injecting services into gateways, and applying guards and interceptors." />
-  <Card title="Separate-Port Gateways" href="/docs/websocket/separate-port" description="Running a gateway on its own port with a dedicated adapter." />
-  <Card title="Redis Broadcast" href="/docs/websocket/redis-broadcast" description="Broadcasting across processes when one instance is no longer enough." />
-</Cards>
+- **Messages.** Each client message names an event and optionally an `id`. The reply carries the same `id`. Handlers take extractors (`Payload<T>`, `Dep<T>`, `Ext<T>`, `Session<T>`) and return a value, a `Result` or a stream.
+- **A connection phase.** Connect guards and an `OnConnect` hook can admit or refuse an upgrade. `OnDisconnect` runs once a connected client has gone.
+- **Sessions.** A typed store that lives as long as the connection.
+- **Rooms and broadcast.** `Dep<Rooms>` addresses every connection of every gateway, from a WebSocket handler or from an HTTP one.
+- **Limits.** Message size, connection count, in-flight messages and outbound queue are set per gateway.
+
+## Where the server comes from
+
+| Gateway declared | Served by | Crate |
+| --- | --- | --- |
+| default (`port = http`) | the HTTP server's port, through an upgrade hand-off | `WsModule`, with an HTTP server that supports upgrades |
+| `port = own` | a standalone WebSocket server on its own port | `ulo-ws-hyper` |
+
+Both run the same handshake and the same connection driver, so a gateway behaves the same on either. [Separate port](/docs/websocket/separate-port) covers the choice.
+
+## Pages
+
+- [Gateways](/docs/websocket/gateways): messages, the wire format, guards, sessions and the connection hooks. `examples/23-ws-gateway`.
+- [Message handlers with DI](/docs/websocket/with-di): what a handler can take and return.
+- [Rooms and broadcast](/docs/websocket/rooms): joining rooms, `Rooms`, pushing from HTTP. `examples/24-ws-rooms`.
+- [Redis broadcast](/docs/websocket/redis-broadcast): one broadcast reaching connections held by several processes.
+- [Separate port](/docs/websocket/separate-port): `port = own` and `ulo-ws-hyper`.
+- [Limits and shutdown](/docs/websocket/limits-and-shutdown): close codes, load shedding and the drain.
+
+## Setup
+
+An application imports `WsModule` once, next to its gateways. `examples/24-ws-rooms` binds the HTTP server beside it:
+
+```rust
+#[module(imports = [WsModule::for_root()], providers = [Journal], controllers = [Chat])]
+pub struct AppModule;
+```
+
+`WsModule::for_root()` registers the upgrade hand-off, binds `Rooms` and the in-memory broadcast adapter, and carries the defaults for every gateway on the HTTP port. Without it a gateway on the HTTP port is reachable by nothing, and `Dep<Rooms>` is a missing dependency at `wire()`.
+
+(The module line is from `examples/23-ws-gateway/src/lib.rs`.)

@@ -1,258 +1,74 @@
 ---
 title: Custom Extractors
-description: Implement FromContext to turn your own type into a handler parameter, on any transport.
+description: Implement FromCall to give handlers a parameter type of your own.
 ---
 
-When the built-in extractors don't cover your case, implement the extraction trait on your own type. The framework calls it automatically whenever the type appears in a handler signature.
-
-## One trait
-
-Every extractor — built-in or custom, on any transport — implements `FromContext`:
+An extractor is a type that implements `FromCall<T>` for a transport. Implement it and a handler can take the type. The example is `Caller` in `examples/15-http-requests/src/intake.rs`.
 
 ```rust
-pub trait FromContext<C: HandlerContext>: Sized {
-    type Error: fmt::Display;
+/// The caller named by `authorization: Bearer <name>`. `FromCall<Http>` is the whole contract: a
+/// missing header is `Missing`, which `Option<Caller>` turns into `None`, and any other scheme is
+/// `Malformed`, which it does not.
+pub struct Caller(pub String);
 
-    /// Whether extracting this consumes what it reads, leaving nothing for a
-    /// second extractor.
-    const CONSUMES: bool = false;
-
-    fn extract(ctx: &C) -> impl Future<Output = Result<Self, Self::Error>> + Send;
-}
-```
-
-`C` is the context the extractor reads from — `HttpContext` for HTTP handlers. An extractor names the contexts it is valid for by which impls it carries, so reaching for an HTTP extractor in a WebSocket handler is a trait-bound error, not a runtime surprise.
-
-`CONSUMES` is how a type declares that it takes the single-use request body. The handler macros read it off every parameter and reject two consumers at compile time, so an extractor that sets it is checked exactly like `Json<T>`. It defaults to `false`, which is right for everything that only reads metadata.
-
-On HTTP there are two shapes, and which one you write decides whether the extractor touches the body:
-
-- **Metadata** — headers, path params, query params, extensions. Borrow the request parts with `ctx.request()`, which returns `&RequestPart` and leaves the body alone. Any number of these can run on one handler. Leave `CONSUMES` at its default.
-- **The body** — call `take_body::<Self>(ctx)?`, which yields the owned `HttpRequest` exactly once, and declare `const CONSUMES: bool = true`. A second body read fails with `BodyAlreadyRead`.
-
-When an extractor returns `Err`, the handler never runs and the client receives an inline 400: `{"error": "Extraction failed", "details": "<your Error's Display output>"}`. Wrapping the parameter in `Option<T>` turns that failure into `None` instead.
-
-## Example: Bearer token
-
-A header extractor — metadata only, so it borrows `ctx.request()`:
-
-```rust
-use std::fmt;
-use ulo::{FromContext, HttpContext};
-
-#[derive(Debug, Clone)]
-pub struct BearerToken(pub String);
-
-#[derive(Debug)]
-pub enum TokenError {
-    Missing,
-    InvalidFormat,
-}
-
-impl fmt::Display for TokenError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            TokenError::Missing => write!(f, "Authorization header missing"),
-            TokenError::InvalidFormat => write!(f, "Authorization header must be 'Bearer <token>'"),
+impl FromCall<Http> for Caller {
+    async fn from_call(cx: &HttpCx) -> Result<Self, ExtractError> {
+        let param = "authorization";
+        let value = cx.headers().get(param).ok_or(ExtractError::Missing { param })?;
+        match value.to_str().ok().and_then(|text| text.strip_prefix("Bearer ")) {
+            Some(name) => Ok(Caller(name.to_owned())),
+            None => Err(ExtractError::Malformed { param, source: cx.app().redact(Box::new(NotBearer)) }),
         }
     }
 }
-
-impl FromContext<HttpContext> for BearerToken {
-    type Error = TokenError;
-
-    async fn extract(ctx: &HttpContext) -> Result<Self, Self::Error> {
-        let auth_header = ctx
-            .request()
-            .headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .ok_or(TokenError::Missing)?;
-
-        let token = auth_header
-            .strip_prefix("Bearer ")
-            .ok_or(TokenError::InvalidFormat)?
-            .to_string();
-
-        Ok(BearerToken(token))
-    }
-}
-
-// Use it exactly like any built-in extractor
-#[get("/token")]
-fn get_token(&self, BearerToken(token): BearerToken) -> Body {
-    Body::json(serde_json::json!({ "token": token, "length": token.len() }))
-}
 ```
-
-`ctx.request().headers` is an `http::HeaderMap` whose values are `HeaderValue` — read them with `.get(name).and_then(|v| v.to_str().ok())`.
-
-A metadata extractor's `extract` is `async` with nothing to await — the trait has one shape for every extractor, and only body extractors await anything.
-
-## Composing extractors
-
-A custom extractor can call other extractors on the same context. Built-ins like `Query` are metadata extractors, so a wrapper around them stays body-free:
 
 ```rust
-use serde::Deserialize;
-use ulo::{FromContext, HttpContext};
-use ulo::extractors::Query;
-
-pub struct Pagination {
-    pub page: u32,
-    pub per_page: u32,
-    pub offset: u32,
+#[ulo_http::get("/whoami")]
+fn whoami(&self, Caller(name): Caller) -> String {
+    name
 }
 
-impl FromContext<HttpContext> for Pagination {
-    type Error = String;
-
-    async fn extract(ctx: &HttpContext) -> Result<Self, Self::Error> {
-        #[derive(Deserialize, Default)]
-        struct RawPagination {
-            page: Option<u32>,
-            per_page: Option<u32>,
-        }
-
-        let Query(raw) = Query::<RawPagination>::extract(ctx)
-            .await
-            .map_err(|e| e.to_string())?;
-
-        let page = raw.page.unwrap_or(1).max(1);
-        let per_page = raw.per_page.unwrap_or(20).min(100);
-        let offset = (page - 1) * per_page;
-
-        Ok(Pagination { page, per_page, offset })
-    }
-}
-
-#[get("/")]
-fn list(&self, pagination: Pagination) -> Body {
-    let items = self.service.find_page(pagination.offset, pagination.per_page);
-    Body::json(serde_json::json!({
-        "items": items,
-        "page": pagination.page,
-        "per_page": pagination.per_page,
-    }))
+#[ulo_http::get("/whoami-or-guest")]
+fn whoami_or_guest(&self, caller: Option<Caller>) -> String {
+    caller.map_or_else(|| "guest".to_owned(), |Caller(name)| name)
 }
 ```
 
-The same composition builds aggregate extractors — an `AuthContext` combining a `BearerToken`, a client IP, and a user agent into one parameter is three `extract` calls on the same context.
+`tests/intake.rs` asserts the results:
 
-## Body extractors
+| Request | Answer |
+|---------|--------|
+| `/whoami` with `authorization: Bearer ann` | 200, `ann` |
+| `/whoami` with no header | 400, ``"`authorization` is missing"`` |
+| `/whoami` with `authorization: Basic YW5u` | 400, and the detail names `authorization` |
+| `/whoami-or-guest` with no header | 200, `guest` |
+| `/whoami-or-guest` with `Basic x` | 400 |
 
-An extractor that reads the body declares `CONSUMES` and starts with `take_body`. Its error type wraps your own in `BodyExtractionError` so the already-read case has somewhere to go:
+## The trait
 
 ```rust
-use std::fmt;
-use serde::de::DeserializeOwned;
-use ulo::{FromContext, HttpContext, take_body};
-use ulo::extractors::BodyExtractionError;
-
-/// Deserializes the body as YAML (via the `serde_yaml` crate).
-pub struct Yaml<T>(pub T);
-
-#[derive(Debug)]
-pub struct YamlError(String);
-
-impl fmt::Display for YamlError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl<T: DeserializeOwned + Send> FromContext<HttpContext> for Yaml<T> {
-    type Error = BodyExtractionError<YamlError>;
-
-    // Reads the body, so the one-body check counts this parameter.
-    const CONSUMES: bool = true;
-
-    async fn extract(ctx: &HttpContext) -> Result<Self, Self::Error> {
-        let req = take_body::<Self>(ctx)?;
-
-        let (_parts, body) = req.into_parts();
-        let bytes = body.collect().await.map_err(|e| {
-            BodyExtractionError::Extract(YamlError(format!("Failed to read body: {e}")))
-        })?;
-        let value = serde_yaml::from_slice(&bytes).map_err(|e| {
-            BodyExtractionError::Extract(YamlError(format!("Invalid YAML: {e}")))
-        })?;
-
-        Ok(Yaml(value))
-    }
+pub trait FromCall<T: Transport>: Sized + Send + 'static {
+    const CONSUMES_BODY: bool = false;
+    fn dependencies(_d: &mut Dependencies) {}
+    fn from_call(cx: &T::Cx) -> impl Future<Output = Result<Self, ExtractError>> + Send;
 }
 ```
 
-`take_body::<Self>(ctx)?` yields the owned `HttpRequest` — parts plus body — exactly once per request. When something earlier in the handler already took it, `take_body` returns a `BodyAlreadyRead` naming your extractor, which `?` lifts into `BodyExtractionError::AlreadyRead`. Your own failures go through `BodyExtractionError::Extract`.
+- `from_call` reads the transport's context. On HTTP it is `&HttpCx`, which gives headers, URI, route, path parameters, client address and the body slot.
+- `CONSUMES_BODY` is `true` for an extractor that takes the body through `cx.take_body()`. The macro then counts it against the one-body rule, and two readers fail to compile with both parameters named.
+- `dependencies` declares what the extractor reads from the container, so the wiring pass checks it like any constructor's.
 
-### Declaring CONSUMES buys the compile-time check
+## Failing
 
-The one-body rule is enforced off the const, not off a list of known types. With `const CONSUMES: bool = true` on the impl, `Yaml<T>` beside `Json<T>` — or beside a second custom body extractor — is rejected when the crate builds, with both parameters named, exactly as two built-ins would be.
+Return the `ExtractError` variant that says what went wrong. The variant decides the status ([the table](/docs/extractors/built-in#when-extraction-fails)), and each carries the parameter's name so the response names it.
 
-<Callout type="warn" title="An undeclared body read is only caught at request time">
-Omit the const and the extractor still takes the body, but nothing counts it. The handler compiles, and the second reader to run gets `BodyAlreadyRead`: the client receives the standard 400, and the error is logged at `error` level naming the extractor, because the request was well-formed and the fault is the handler's signature.
-</Callout>
+`Malformed` and `Mismatched` carry a `source` built through `cx.app().redact(..)`, which runs the application's redaction over the decoder's error, so a secret in a malformed value never reaches the response.
 
-That runtime path is not dead weight — it is what catches the body reads no signature can show, chiefly a guard that consumed the body before the handler ran.
+`Option<Caller>` is `None` for `Missing` and `HostMissing` only. A `Malformed` value still fails: present and wrong is not absent.
 
-A metadata extractor's body-freedom is likewise a claim the impl makes, not something the compiler derives: nothing stops one from calling `take_body` while presenting as a header reader. An extractor that reads the body says so with the const; keep body reads out of the ones that do not.
+## Other parameter types
 
-## Validation support
-
-`Validated<E>` works with any extractor `E: FromContext<C> + ValidatableExtractor`, for whichever context `C` that extractor reads — the wrapper is not HTTP-specific. It forwards what it wraps: `Validated<E>::CONSUMES` is `E::CONSUMES`, so `Validated<Yaml<T>>` is the handler's body reader and `Validated<Query<T>>` is not. `ValidatableExtractor` exposes the inner value for the `validator` crate:
-
-```rust
-pub trait ValidatableExtractor {
-    type Inner: validator::Validate;
-
-    fn get_inner(&self) -> &Self::Inner;
-}
-```
-
-Implement it on your extractor to opt in:
-
-```rust
-use ulo::extractors::ValidatableExtractor;
-
-impl<T: validator::Validate> ValidatableExtractor for Yaml<T> {
-    type Inner = T;
-
-    fn get_inner(&self) -> &Self::Inner {
-        &self.0
-    }
-}
-
-// Now this validates the deserialized value before the handler runs:
-// Validated(Yaml(dto)): Validated<Yaml<CreateUserDto>>
-```
-
-On failure, `Validated` produces `ValidationError` (exported alongside `ValidatableExtractor` from `ulo::extractors`): `ExtractionError` when the inner extractor failed, `ValidationFailed` carrying the `validator::ValidationErrors` when a rule was violated. Both surface as the standard 400 extraction response.
-
-## Other transports
-
-`FromContext` is one trait, and `C` picks the transport. Handlers are given a `HttpContext`, `WsContext`, `RpcContext`, or `GrpcContext` — `StandaloneContext` is the fifth, for an execution opened outside any transport — and an impl against one makes the type a valid parameter for that transport's handlers, and only there. Writing an extractor for a WebSocket gateway or an RPC controller is the same exercise as the ones above with a different `C` and a different source to read.
-
-Three of the framework's extractors are not tied to HTTP:
-
-| Extractor | Contexts | What it yields |
-| --- | --- | --- |
-| `Payload<T>` | `WsContext`, `RpcContext`, `GrpcContext` | the message, deserialized — a frame, a call's data, a proto request |
-| `Extensions` | every context | the per-execution typed bag, through one blanket impl |
-| `Validated<E>` | every context `E` reaches | `E`'s output, with its `#[validate]` rules already checked |
-
-`Inbound<T>` is gRPC-only: the caller's stream, for a client-streaming or bidirectional method. On HTTP there is no `Payload<T>` — the payload is the request body, and `Json<T>`, `Body<T>`, `Bytes`, and `BodyStream` name it more precisely.
-
-`CONSUMES` means something on gRPC too, where the request is taken from the execution once: `Payload<T>`, `Inbound<T>`, and `ulo_grpc::GrpcRequest<T>` each declare it, and two of them in one handler is the same compile error naming both parameters. A WebSocket frame and an RPC call's data are buffered and read freely, so nothing on those two transports consumes.
-
-The context itself is not extracted. A handler takes `&HttpContext`, `&WsContext`, `&RpcContext`, or `&GrpcContext` as an ordinary parameter and the framework passes it through, in any position.
-
-A parameter whose type carries no impl for that handler's context is a trait-bound error naming both:
-
-```
-error[E0277]: `Order` is not an extractor for `RpcContext`
-   = note: a handler parameter is read from the context it is handed. Take one of the
-           framework's extractors — `Payload<T>` for a message, `Json<T>` or `Query<T>`
-           on HTTP — or implement `FromContext<RpcContext>` for `Order`.
-```
-
-For what each transport's handlers can take, see [WebSocket gateways](/docs/websocket/gateways#handler-parameters), [RPC controllers](/docs/microservices/rpc-controllers), and [gRPC](/docs/grpc/quick-start).
+- `HttpCx` is itself a parameter: `fn handler(&self, cx: HttpCx)`.
+- Container types (`Dep<T>`, `Ext<T>`, `ExecutionRef`) are accepted on every transport and need no `FromCall`. `Ext<T>` reads a value an earlier stage wrote with `cx.extensions().insert(..)`, a guard for example.
+- A handler that wants the same extractor on another transport implements `FromCall` for that transport's marker as well. `FromCall` is generic over the transport; the HTTP, RPC, WebSocket and gRPC crates each define theirs.

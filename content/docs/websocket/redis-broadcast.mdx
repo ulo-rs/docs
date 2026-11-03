@@ -1,151 +1,85 @@
 ---
-title: Redis Broadcast
-description: Scale WebSocket broadcasts across multiple processes with ulo-ws-redis.
+title: Redis broadcast
+description: Carrying room and client broadcasts between processes with ulo-ws-redis.
 ---
 
-`ulo-ws-redis` replaces the in-process `BroadcastModule` with a Redis-backed broadcaster. Every `send()` call publishes to a Redis Pub/Sub channel; a background subscriber loop on each process delivers messages to locally connected clients.
+The in-memory adapter reaches the connections of one process. `ulo-ws-redis` carries a broadcast to the members held by every process on the same Redis. Handlers do not change between the two; only the module's adapter does.
 
-Use this when running multiple instances of the same service and needing clients on different processes to receive the same WebSocket messages.
+## Choosing the adapter
 
-## Installation
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-ws-redis = "0.1"
-```
-
-## Setup
-
-Replace `BroadcastModule::new()` with `RedisBroadcastModule::for_root(url)` in your module:
+`examples/24-ws-rooms` picks the adapter in its root module, from `REDIS_URL`:
 
 ```rust
-use ulo_ws_redis::RedisBroadcastModule;
+impl Module for Root {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_type::<Self>()
+    }
 
-#[module(
-    imports: [RedisBroadcastModule::for_root("redis://127.0.0.1:6379")],
-    providers: [ChatGateway, ChatService],
-)]
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        match &self.redis {
+            Some(url) => m.import(WsModule::for_root().broadcast(Redis::url(url))),
+            None => m.import(WsModule::for_root()),
+        };
+        m.controller::<Lobby>();
+        m.controller::<Notifier>();
+    }
+}
+```
+
+With a fixed Redis, the module is one line (from the `ulo-ws-redis` crate documentation):
+
+```rust
+#[module(imports = [ulo_ws::WsModule::for_root().broadcast(ulo_ws_redis::Redis::url("redis://cache:6379"))])]
 pub struct AppModule;
 ```
 
-`for_root` returns a **global** `DynamicModule`. It registers both `BroadcastService` (used internally by the gateway wiring) and `RedisBroadcastService` (your injectable for sending messages).
+The crate ships the adapter value and no module. A second module binding the broadcast adapter beside `WsModule` would be a `DuplicateBinding` at `wire()`.
 
-## Injecting RedisBroadcastService
+`redis://host:6379` is plain and `rediss://host:6380` selects TLS. The URL is parsed and the connection made lazily, at the first publish or subscribe.
 
-Inject `RedisBroadcastService` anywhere you need to push messages across processes:
+Run two processes on one Redis and a shout on either reaches both:
 
-```rust
-use ulo_ws_redis::RedisBroadcastService;
-use ulo::websocket::{WsClient, WsError, WsHandlerOutput, WsMessage};
-use ulo::WsHandlerResult;
-use ulo::{new, subscriptions, websocket_gateway};
-
-#[websocket_gateway("/chat")]
-pub struct ChatGateway {
-    #[inject]
-    broadcast: RedisBroadcastService,
-}
-
-#[subscriptions]
-impl ChatGateway {
-    #[new]
-    pub fn new(broadcast: RedisBroadcastService) -> Self {
-        Self { broadcast }
-    }
-
-    #[subscribe_message("message")]
-    async fn handle_message(
-        &self,
-        client: WsClient,
-        message: WsMessage,
-    ) -> WsHandlerResult {
-        // Publish to all clients across all processes
-        self.broadcast
-            .to_all()
-            .send(message)
-            .await
-            .ok();
-        Ok(WsHandlerOutput::Empty)
-    }
-}
+```
+REDIS_URL=redis://127.0.0.1:6379 PORT=3000 cargo run -p ex-24-ws-rooms
+REDIS_URL=redis://127.0.0.1:6379 PORT=3001 cargo run -p ex-24-ws-rooms
 ```
 
-## RedisBroadcastService API
+## How it works
 
-The API mirrors `BroadcastService` but all `join_room`, `leave_room`, and membership queries are async because they touch Redis:
+Each room and each client has a Pub/Sub channel:
 
-```rust
-// Targeting — returns RedisBroadcastTarget
-broadcast.to_all()                          // all connected clients (all processes)
-broadcast.to_room(room_name)                // clients in a named room (global via Redis sets)
-broadcast.to_client(client_id)              // a specific client (routed to its process)
-broadcast.except(client_id)                 // all clients except one
+| Channel | Carries |
+| --- | --- |
+| `ulo:ws:room:<room>` | a room's broadcasts |
+| `ulo:ws:node:<node>` | broadcasts to one client, addressed to the process its id names |
+| `ulo:ws:all` | broadcasts to everyone |
 
-// Target refinement
-.and_room(room)                             // add a room (to_room targets): union of members
-.in_namespace(ns)                           // keep only clients in this namespace
+A process subscribes to its own node channel and `ulo:ws:all`, and pattern-subscribes to `ulo:ws:room:*`. Membership stays local to each process: the adapter learns of no membership change, so each process filters room messages against its own members on delivery.
 
-// Sending (async, on the target builder)
-.send(WsMessage) -> Result<usize, BroadcastError>    // returns Ok(0) — count unknowable at publish time
-.send_event(event, data) -> Result<usize, BroadcastError>  // JSON: {"event": ..., "data": ...}
+The frame travels between processes as JSON, `{"event","data"}`, whatever the gateways' codecs. Each process re-encodes it per gateway on delivery, with that gateway's event field and codec. On a MessagePack gateway a byte string therefore arrives as an array of numbers.
 
-// Room membership (async — reads/writes Redis sets)
-broadcast.join_room(client_id, room_id) -> Result<(), BroadcastError>
-broadcast.leave_room(client_id, room_id) -> Result<(), BroadcastError>
-broadcast.get_room_clients(room_id) -> Vec<String>   // async, global view
-broadcast.get_client_rooms(client_id) -> Vec<String> // async, global view
+## Guarantees
+
+- Delivery is best effort, ordered per sender within one process.
+- A broadcast published before another process's subscription is in place is lost. `listen()` returns once Redis has confirmed this process's own subscription, so a broadcast published after `listen()` reaches this process's members as well as the others'.
+- A lost subscription reconnects after one second.
+
+## Startup
+
+A subscription Redis does not confirm within `Redis::connect_within(d)` (30 seconds unset) fails `listen()` as `StartupError::Bind`, with the last connection error as the cause. A zero bound is refused in `prepare`.
+
+The adapter's connections and its subscription task live on a tokio runtime that the adapter holds. `Redis::url(..)` captures the tokio runtime current where it is built; `with_handle(handle)` names another. An adapter built outside a tokio runtime and given none fails `connect`, naming `.with_handle(..)`. The app itself may run on another runtime.
+
+## Messages from a newer or older build
+
+A message the subscription cannot read is dropped with a `warn` and the subscription reads on. Messages in another wire version arise during a rolling deploy. The first of each version or unknown audience kind is logged at `warn`, later ones at `debug`.
+
+## Testing against Redis
+
+`examples/24-ws-rooms/tests/across_processes.rs` runs two processes of the binary on one Redis in a container:
+
+```
+cargo test -p ex-24-ws-rooms --features integration --test across_processes
 ```
 
-## Rooms
-
-Room membership is stored in Redis sets, so every process sees the same membership state. The keys and channels the module uses, for an operator reading the instance directly:
-
-| Key | Holds |
-|---|---|
-| `ulo:rooms:{room}` | the client ids in that room; a client's own id doubles as its auto-room |
-| `ulo:client:{id}:rooms` | the rooms one client is in |
-| `ulo:client:{id}:process` | which process that client is connected to |
-| `ulo:broadcast` | the Pub/Sub channel every process subscribes to — the fan-out path for `to_all`, `to_room` and `except` |
-| `ulo:broadcast:{process_id}` | one process's own Pub/Sub channel; `to_client` publishes straight here when the affinity key names the process, skipping the global fan-out |
-
-
-
-```rust
-#[subscribe_message("join")]
-async fn handle_join(
-    &self,
-    client: WsClient,
-    message: WsMessage,
-) -> WsHandlerResult {
-    // Frame: {"event": "join", "data": {"room": "lobby"}}
-    let text = message
-        .as_text()
-        .ok_or_else(|| WsError::InvalidMessage("Expected text message".into()))?;
-    let data: serde_json::Value = serde_json::from_str(text)
-        .map_err(|e| WsError::InvalidMessage(format!("Invalid JSON: {}", e)))?;
-    let room = data["data"]["room"]
-        .as_str()
-        .ok_or_else(|| WsError::InvalidMessage("Missing room field".into()))?;
-
-    self.broadcast.join_room(&client.id, room).await.ok();
-    self.broadcast
-        .to_room(room)
-        .send(WsMessage::text(format!("{} joined {room}", client.id)))
-        .await
-        .ok();
-    Ok(WsHandlerOutput::Empty)
-}
-```
-
-## Differences from BroadcastModule
-
-| | `BroadcastModule` | `RedisBroadcastModule` |
-|---|---|---|
-| Scope | Single process | All processes sharing a Redis instance |
-| Injectable | `BroadcastService` | `RedisBroadcastService` |
-| Room queries | Sync (`get_room_clients` → `Vec`) | Async (`get_room_clients` → `Vec`) |
-| Send return | `Result<usize>` (actual count) | `Result<usize>` (always `Ok(0)`) |
-| Dependency | None | Redis |
-
-`BroadcastService` is still registered internally — the gateway framework uses it for connection lifecycle hooks. You inject `RedisBroadcastService` for all cross-process sends.
+It needs a running Docker daemon.

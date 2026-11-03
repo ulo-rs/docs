@@ -1,56 +1,64 @@
 ---
 title: Docker
-description: Containerizing a Ulo application with Docker and docker-compose.
+description: A multi-stage image for an Ulo binary, the signals a container delivers, and compose for local dependencies.
 ---
 
 ## Dockerfile
 
-Multi-stage builds keep the final image small — the builder stage compiles everything, the runtime stage contains only the binary:
+A multi-stage build compiles in a builder image and ships only the binary and the files it reads at run time. This image is for a project made by `ulo new`, named `my-app`, which reads `config/app.toml` from its working directory.
 
 ```dockerfile
-# Builder stage — ulo declares a minimum of Rust 1.88
-FROM rust:1.88-alpine AS builder
-
-RUN apk add --no-cache musl-dev pkgconfig openssl-dev
-
+FROM rust:1.88-bookworm AS builder
 WORKDIR /app
 
-# Cache dependencies by copying manifests first
+# Build the dependencies first, so a source change does not rebuild them.
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs
 RUN cargo build --release
-RUN rm -f target/release/deps/my_app*
+RUN rm -rf src target/release/deps/my_app*
 
-# Build the actual application
 COPY src ./src
 RUN cargo build --release
 
-# Runtime stage
-FROM alpine:3.20
-
-RUN apk add --no-cache ca-certificates
-
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-
-COPY --from=builder /app/target/release/my_app ./my_app
-
+COPY --from=builder /app/target/release/my-app ./my-app
+COPY config ./config
 EXPOSE 8080
-
-ENV HOST=0.0.0.0
-ENV PORT=8080
-
-CMD ["./my_app"]
+ENV APP_SERVER__ADDRESS=0.0.0.0:8080
+CMD ["./my-app"]
 ```
 
-Build and run:
+- The builder's Rust version has to meet the highest floor among the crates used: 1.88 for the workspace, more for `ulo-http-salvo` (1.92), sqlx and SeaORM (1.94), diesel and async-graphql (1.89). See [Installation](/docs/getting-started/installation).
+- `Cargo.lock` is copied so the image builds the versions the project was tested with. A project whose dependencies are git tags needs no extra setup in the builder: cargo fetches them.
+- `APP_SERVER__ADDRESS` overrides `server.address` from `config/app.toml`, which holds `127.0.0.1:3000`. Inside a container the server has to bind `0.0.0.0`.
+- `ulo-rpc-kafka` builds librdkafka and needs a C toolchain in the builder; the `rust` image has one.
 
 ```bash
-docker build -t my-ulo-app .
-docker run -p 8080:8080 \
-  -e DATABASE_URL=postgresql://host.docker.internal:5432/myapp \
-  -e JWT_SECRET=your-secret-here \
-  my-ulo-app
+docker build -t my-app .
+docker run -p 8080:8080 my-app
 ```
+
+## Signals
+
+`docker stop` sends SIGTERM and kills the container after ten seconds (`--time` changes it). The binary's `serve(shutdown_signal())` resolves on SIGTERM, drains in-flight requests for up to `drain_timeout` (10 seconds unless set), and exits. Set `shutdown_timeout` below the stop timeout, as in [Production](/docs/deployment/production#sizing-the-timeouts).
+
+A container that runs `CMD ["./my-app"]` makes the binary process 1, which receives the signal directly. A shell-form `CMD ./my-app` puts a shell at process 1, which may not pass SIGTERM on.
+
+## Health check
+
+`ulo new` projects serve `/health/live`, `/health/ready` and `/health/started`. A compose or Kubernetes probe reads them:
+
+```yaml
+healthcheck:
+  test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
+  interval: 10s
+  timeout: 3s
+  start_period: 25s
+```
+
+`debian:bookworm-slim` has no `curl`; install it in the runtime stage, or probe from the orchestrator. Readiness answers `503` until the application's checks pass, and turns false at the start of a shutdown. A database module retries its connection before `connect` fails (see [Database](/docs/database)), and `start_period` should cover that.
 
 ## docker-compose
 
@@ -63,8 +71,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      DATABASE_URL: postgresql://postgres:password@db:5432/myapp
-      JWT_SECRET: dev-secret-at-least-32-chars-long
+      APP_DATABASE__URL: postgres://postgres:password@db:5432/app
       RUST_LOG: debug
     depends_on:
       db:
@@ -76,78 +83,33 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
-      POSTGRES_DB: myapp
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+      POSTGRES_DB: app
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 5s
       retries: 5
-
-volumes:
-  postgres_data:
 ```
 
-`depends_on: service_healthy` and `restart: unless-stopped` are load-bearing here: database [startup checks](/docs/database/seaorm#startup-check) are on by default, so an app whose database is not yet up fails `create` after ≈ 19 s worst case — the health gate starts the app only once Postgres answers, and the restart policy covers the remaining races.
-
-```bash
-docker compose up -d
-docker compose logs -f api
-```
-
-Logs appear without any setup: the framework installs a default `tracing` subscriber writing to stderr, which Docker captures. `RUST_LOG` controls the level (`info` when unset). See [Logging](/docs/techniques/logging).
-
-<Callout type="warn" title="A container with no signal wiring is killed, not drained">
-`docker stop` sends SIGTERM and kills the container after a timeout. Ulo installs no signal handlers, so wire SIGTERM to the application's shutdown handle yourself — see [Graceful shutdown](/docs/deployment/production#graceful-shutdown). Without it, in-flight requests are dropped and shutdown hooks never run.
-</Callout>
-
-## Health check endpoint
-
-Add a health check route that returns 200 when the application is ready:
-
-```rust
-use serde_json::json;
-use ulo::*;
-
-#[controller("/health")]
-pub struct HealthController;
-
-#[routes]
-impl HealthController {
-    #[get("/")]
-    fn health(&self) -> Body {
-        Body::json(json!({ "status": "ok" }))
-    }
-}
-```
-
-For real dependency checks (database pings, memory thresholds) behind liveness/readiness probes, see [Health Checks](/docs/techniques/health).
-
-Configure it in the Dockerfile:
-
-```dockerfile
-HEALTHCHECK --interval=30s --timeout=10s --start-period=25s --retries=3 \
-  CMD wget -q --spider http://localhost:8080/health || exit 1
-```
-
-The 25 s start period covers the default database startup check, whose worst case is ≈ 19 s before the app begins serving.
+`APP_DATABASE__URL` overrides `database.url`, the key `ulo new --db sqlx-postgres` writes. The `depends_on` condition starts the application once Postgres answers. A store module checks its server at `connect`, and an application whose database is not up fails to start; `restart: unless-stopped` covers the remaining races.
 
 ## Static binary with musl
 
-For a fully static binary (no shared library dependencies):
-
 ```bash
 rustup target add x86_64-unknown-linux-musl
+# the builder needs a musl C toolchain (musl-tools on Debian)
 cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-The resulting binary runs on any Linux system with no libc requirements, making the `scratch` or `distroless` Docker base images viable:
+A musl binary has no libc dependency, which makes `scratch` or a distroless base image viable:
 
 ```dockerfile
 FROM scratch
-COPY --from=builder /app/target/x86_64-unknown-linux-musl/release/my_app /app
+COPY --from=builder /app/target/x86_64-unknown-linux-musl/release/my-app /my-app
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY config /config
+WORKDIR /
 EXPOSE 8080
-CMD ["/app"]
+ENV APP_SERVER__ADDRESS=0.0.0.0:8080
+CMD ["/my-app"]
 ```

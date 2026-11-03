@@ -1,131 +1,73 @@
 ---
-title: Separate-Port Gateways
-description: Run WebSocket gateways on their own ports with a dedicated WebSocketAdapter.
+title: Separate port
+description: Serving a gateway on its own port with ulo-ws-hyper, and choosing between that and the HTTP server's port.
 ---
 
-By default a gateway shares the HTTP server's port — the HTTP adapter serves it as an upgrade route. A gateway can instead run on its own listener by declaring `port = N` in the macro. Separate-port gateways are routed to a `WebSocketAdapter` registered on the application, independent of the HTTP adapter.
+A gateway is served by one of two servers, and its attribute says which. `port = http` is the default. `port = own` selects a standalone WebSocket server on a port of its own.
 
-Use this to isolate WebSocket traffic from HTTP (separate load balancing, firewall rules, resource limits) or to run WebSocket-only services.
+Each server serves only the gateways naming it. No gateway is served on both: that would expose a gateway on a port its author did not choose.
 
-## Declaring a separate-port gateway
+## The HTTP port
 
-```rust
-use ulo::websocket::{WsClient, WsHandlerResult, WsMessage};
-use ulo::{module, new, subscriptions, websocket_gateway};
+A gateway without `port` is reached through the upgrade hand-off that `WsModule` registers. The HTTP server reads it before route matching on any request carrying `Upgrade`. It works with `ulo-http-hyper`, and with an embedding whose host supports upgrades (axum, poem, rocket and salvo; actix-web does not, see [Embedding](/docs/http-adapters/embedding)). `examples/24-ws-rooms` serves HTTP and a gateway on one `PORT`.
 
-#[websocket_gateway("/ws", port = 4000)]
-pub struct PingGateway {}
+Because the app's HTTP server answers first, its drain and load shedding apply before the hand-off sees the request: an upgrade arriving after the drain began, or over the HTTP server's `max_inflight`, gets the HTTP server's 503.
 
-#[subscriptions]
-impl PingGateway {
-    #[new]
-    pub fn new() -> Self {
-        Self {}
-    }
+## An own port
 
-    #[subscribe_message("ping")]
-    async fn on_ping(&self, _client: WsClient, _msg: WsMessage) -> WsHandlerResult {
-        Ok(WsMessage::text("pong").into())
-    }
-}
-
-#[module(providers: [PingGateway])]
-struct PingModule;
-```
-
-Port semantics:
-
-- **No `port`** — the gateway shares the HTTP listener (upgrade route).
-- **`port = N`** — the gateway gets its own listener on `N`, served by the registered `WebSocketAdapter`. Requires `use_websocket_adapter()`.
-- **`port = N` equal to the HTTP port** (non-zero) — treated as same-port; the HTTP adapter serves it.
-- **`port = 0`** — always a separate listener with an OS-assigned port, even when HTTP also requested `0`. Read the assigned address from `BoundAdapters`.
-
-The listener binds on the HTTP adapter's hostname (or `0.0.0.0` when no HTTP adapter is registered). A pre-bound HTTP `Listener` target carries no hostname, so the WebSocket side falls back to `0.0.0.0` then too.
-
-## Registering a WebSocket adapter
-
-`ulo-ws-tungstenite` provides `TungsteniteAdapter`, a raw-TCP WebSocket server built on tokio-tungstenite — purpose-built for separate-port deployment:
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-ws-tungstenite = "0.1"
-```
+`ulo-ws-hyper` is a standalone HTTP/1.1 server over hyper that answers each upgrade request with the same handshake decision and runs the same connection driver. `examples/23-ws-gateway` declares `port = own` and binds only this server:
 
 ```rust
-use ulo::UloFactory;
-use ulo_ws_tungstenite::TungsteniteAdapter;
+use ulo_runtime_tokio::{Tokio, shutdown_signal};
+use ulo_ws_hyper::Server;
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let mut app = UloFactory::create(PingModule).await?;
-
-    app.use_http_adapter(ulo_http_axum::AxumAdapter::new(), ("127.0.0.1", 3000))
-        .unwrap();
-    app.use_websocket_adapter(TungsteniteAdapter::new()).unwrap();
-
-    // Gateways with port = 4000 bind to 4000 via TungsteniteAdapter.
-    app.start().await?;
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
+    let app = ex_23_ws_gateway::builder()
+        .runtime(Tokio::current())
+        .wire()?
+        .connect()
+        .await?
+        .bind(Server::new(format!("127.0.0.1:{port}")))
+        .listen()
+        .await?;
+    for bound in app.addresses() {
+        println!("listening on http://{}", bound.addr);
+    }
+    let shutdown = app.serve(shutdown_signal()).await?;
+    println!("closed on {}", shutdown.signal);
     Ok(())
 }
 ```
 
-Multiple gateways on different ports each get their own listener from the same adapter registration. Adapters must be registered before `bind()`/`start()`.
+A request off the gateway paths is answered 404. An HTTP server and an own-port WebSocket server bind side by side, each with its own endpoint: `examples/39-one-app` calls `.bind(Http::new(..)).bind(Ws::new(..))` on one app.
 
-## OS-assigned ports
+Two refusals at `listen`:
 
-With `port = 0`, read the assigned address from the `BoundAdapters` returned by `app.bind()`. `BoundAdapters.websocket` holds one `SocketAddr` per separate-port listener:
+- A server with no `port = own` gateway among its mounted handlers is refused, since it would serve nothing.
+- A `port = own` gateway in an application that binds no `ulo_ws_hyper::Server` is reachable by nothing, and nothing reports it. Check that each declared `port = own` has a server.
 
-```rust
-let mut app = UloFactory::create(PingModule).await?;
-app.use_http_adapter(ulo_http_axum::AxumAdapter::new(), ("127.0.0.1", 0)).unwrap();
-app.use_websocket_adapter(TungsteniteAdapter::new()).unwrap();
+Rooms and broadcast are `WsModule`'s. An application that binds `ulo-ws-hyper` without importing `WsModule` gets an in-memory adapter of the server's own, which no `Dep<Rooms>` reaches. Import `WsModule::for_root()` as well when handlers broadcast.
 
-let bound = app.bind().await?;
-let ws_addr = bound.websocket.first().expect("WS adapter not bound");
-println!("WebSocket listening on ws://{}", ws_addr);
+## Server settings
 
-app.run().await;
-```
+`ulo_ws_hyper::Server` carries the connection-level settings of an HTTP server and the gateway defaults that `WsModule` carries for the HTTP port:
 
-`bind()` returns with sockets live; `run()` blocks until shutdown. `start()` is the combination of both when you don't need the addresses.
+| Method | Effect |
+| --- | --- |
+| `Server::new(endpoint)`, `.endpoint(..)` | where to listen: text, `SocketAddr` or an inherited socket |
+| `.tls(Tls)` | `wss`, ALPN `http/1.1`. See [TLS](/docs/http-adapters/tls) for loading. |
+| `.header_timeout(Bound)`, `.handshake_timeout(Bound)` | as on the HTTP server: 30 seconds unset |
+| `.message_limit`, `.max_connections`, `.max_inflight`, `.max_outbound`, `.ping_interval`, `.pong_timeout` | defaults for a gateway attribute that leaves the value unset |
+| `.server_max_inflight(Count)` | messages in flight across every connection of the server: 1,024 unset |
 
-## Supplying the listener
+A zero limit is refused in `prepare`, with every other configuration failure of the server.
 
-`app.use_websocket_listener(declared_port, listener)` hands a socket you already bound to the gateways declared with `port = declared_port`, instead of letting the adapter bind one:
+## Runtimes
 
-```rust
-let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-app.use_websocket_listener(4000, listener)?;
-```
+`Server` is `ServerOn` on tokio's listener, behind the default `tokio` feature. On smol, turn the feature off and name the listener: `ulo_ws_hyper::ServerOn::<ulo_listener_smol::SmolListener>::new(..)`. See [Runtimes](/docs/http-adapters/runtimes).
 
-The declared port is a key, not an address: it selects which gateway the socket serves, and the socket may listen on a different port entirely — `BoundAdapters.websocket` reports the address it listens on. A listener supplied for a port no gateway declares fails `bind()`, since nothing would ever accept on it.
+## Other stacks
 
-Same-port gateways ride the HTTP listener; hand their socket to `use_http_adapter` instead. See [Bind Targets](/docs/techniques/bind-targets) for the pre-bound-listener workflow — systemd socket activation, `listenfd`, zero-downtime restarts.
-
-## TungsteniteAdapter characteristics
-
-The adapter accepts raw TCP connections and performs the WebSocket handshake itself, without an HTTP server in front. That brings three quirks:
-
-- **No handshake data.** The upgrade request is not surfaced to the framework — `client.handshake.headers` and `client.handshake.query` are empty. Guards that read handshake headers always see none; authenticate separate-port clients through a first-message protocol instead. The result of that first-message auth belongs in `ctx.session()`, where every later message on the connection can read it — see [Session](/docs/websocket/gateways#session).
-- **One gateway per port.** Raw TCP routing has no path concept — all connections on a port go to the first registered path binding, regardless of the URL path the client used. Give each gateway its own `port` value.
-- **Ping and pong frames are dropped.** The read loop discards them before the gateway sees them. This is where the adapter differs from the same-port ones: there a ping reaches the gateway, fails event extraction, and draws an error frame back at the client — see [Message routing](/docs/websocket/gateways#message-routing).
-
-Everything else works as on the shared port: `#[subscribe_message]` routing, connection hooks, guards and interceptors, broadcasting, and `WsHandlerOutput::Stream`.
-
-## Using an HTTP adapter for separate-port WebSocket
-
-`AxumAdapter` also implements `WebSocketAdapter` (as do the salvo and poem adapters). Register a second instance to get separate-port listeners with a full HTTP upgrade — path routing and handshake headers/query intact:
-
-```rust
-app.use_http_adapter(ulo_http_axum::AxumAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-app.use_websocket_adapter(ulo_http_axum::AxumAdapter::new()).unwrap();
-```
-
-Choose this over `TungsteniteAdapter` when separate-port clients need header-based guards or multiple gateway paths on one port.
-
-## Shutdown
-
-Separate-port listeners participate in graceful shutdown like every other adapter: `app.shutdown_handle().shutdown()` stops the WebSocket servers along with HTTP.
-
-A failed WebSocket bind (e.g. the port is already in use) fails `bind()` with `StartupError::Adapter { transport: "websocket", .. }` — every transport the application declares must come up. Sockets acquired before the failure are closed on the way out.
+`ulo-ws` depends on no runtime and owns no socket. A server on another stack is socket code around three calls of the crate's `GatewayTable`: `own_port` in `prepare`, `handshake` per upgrade request, and `Switch::serve` per admitted connection. `ulo-ws-conformance` runs one scenario list against every server through a `Host` trait the server's crate implements in its tests.

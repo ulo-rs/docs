@@ -2,11 +2,13 @@
   "title": "Database",
   "pages": [
     "index",
-    "seaorm",
-    "redis",
-    "mongodb",
+    "connecting",
+    "migrations",
+    "multiple-instances",
     "sqlx",
+    "seaorm",
     "diesel",
-    "prisma"
+    "mongodb",
+    "redis"
   ]
 }

@@ -1,189 +1,93 @@
 ---
 title: Installation
-description: Add Ulo to a new or existing Rust project.
+description: Dependency lines for a tokio or smol application, Rust versions per crate, and installing the CLI.
 ---
 
-## Prerequisites
+## Where the crates come from
 
-- Rust 1.88 or later — `ulo` and the adapters declare it as their minimum
-- Cargo
+`0.1.0-alpha.2` is the current release, on crates.io. Every `ulo-*` crate in one application names the same version, since the crates pin each other to an exact version.
 
-Two crates ask for more, and only if you use them: `ulo-http-salvo` needs 1.92 and
-`ulo-graphql-async-graphql` needs 1.89.
+```toml
+ulo = "0.1.0-alpha.2"
+```
 
-## Option A — Start from a template with the CLI
+## Rust versions
 
-The fastest way to get a working Ulo project is through the CLI:
+Rust 1.88 is the floor for the workspace, and the crates use edition 2024. Five crates declare a higher floor, and an application that depends on one needs at least that version:
+
+| Crate | Rust |
+| --- | --- |
+| `ulo-http-salvo` | 1.92 |
+| `ulo-db-sqlx`, `ulo-db-seaorm` | 1.94 |
+| `ulo-graphql-async-graphql`, `ulo-db-diesel` | 1.89 |
+
+`ulo-rpc-kafka` builds librdkafka and needs a C toolchain.
+
+## An HTTP application on tokio
+
+This is the dependency set of `examples/01-hello`, with the release version in place of the example's workspace paths:
+
+```toml title="Cargo.toml"
+[dependencies]
+ulo = "0.1.0-alpha.2"
+ulo-http = "0.1.0-alpha.2"
+ulo-http-hyper = "0.1.0-alpha.2"
+ulo-runtime-tokio = "0.1.0-alpha.2"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+| Crate | Role |
+| --- | --- |
+| `ulo` | The core: modules, the container, executions, the application phases, `TestApp` |
+| `ulo-http` | HTTP handlers, extractors, replies, pre-dispatch middleware |
+| `ulo-http-hyper` | The reference HTTP server, on hyper |
+| `ulo-runtime-tokio` | The tokio runtime, and `shutdown_signal` for SIGINT and SIGTERM |
+
+`serde` is needed once a handler takes or returns a typed body. `ulo-http-hyper` has one feature, `tokio`, on by default: it brings `ulo-listener-tokio` and the `Server` alias over it.
+
+Other HTTP servers replace `ulo-http-hyper`: `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket`, `ulo-http-salvo`. See [HTTP Adapters](/docs/http-adapters).
+
+## An HTTP application on smol
+
+The smol application of `examples/22-http-on-smol` turns the `tokio` feature off and adds the smol listener and runtime:
+
+```toml title="Cargo.toml"
+[dependencies]
+ulo = "0.1.0-alpha.2"
+ulo-http = "0.1.0-alpha.2"
+ulo-http-hyper = { version = "0.1.0-alpha.2", default-features = false }
+ulo-listener-smol = "0.1.0-alpha.2"
+ulo-runtime-smol = "0.1.0-alpha.2"
+async-signal = "0.2"
+futures-util = "0.3"
+```
+
+`ulo-runtime-smol` ships no equivalent of tokio's `shutdown_signal`, so the example writes the SIGINT and SIGTERM future with `async-signal`. The `main` is under [Quick Start](/docs/getting-started/quick-start#the-same-application-on-smol).
+
+## Other transports
+
+Each transport is a crate beside `ulo`. The crate lists are on the transport's own pages:
+
+| Transport | Start at |
+| --- | --- |
+| WebSocket | [WebSocket](/docs/websocket) |
+| RPC over TCP, UDP or a broker | [Microservices](/docs/microservices) |
+| gRPC | [gRPC](/docs/grpc) |
+| GraphQL | [GraphQL](/docs/graphql) |
+| Databases | [Database](/docs/database) |
+| Configuration | [Configuration](/docs/configuration) |
+
+## The CLI
+
+`ulo-cli` installs the `ulo` binary. See [CLI Installation](/docs/cli/installation).
+
+## The examples
+
+The repository holds 41 packages under `examples/`, named `ex-NN-name`. Each is a library with its application in `src/lib.rs`, a `src/main.rs` that runs it, and tests.
 
 ```bash
-cargo install ulo-cli
-ulo new my_app
-cd my_app
-cargo run
+git clone https://github.com/ulo-rs/ulo
+cd ulo
+cargo run -p ex-01-hello
 ```
-
-This scaffolds a project with `AppModule`, `AppController`, and `AppService` wired together and ready to run. See [CLI Commands](/docs/cli/commands) for the exact layout it generates.
-
-## Option B — Add to an existing project
-
-Add the core crate and exactly one HTTP adapter. The Ulo API is identical
-across all five — controllers, guards, interceptors, extractors, and global
-middleware behave the same. What differs is the runtime attribute, the server
-crate, and a handful of capabilities.
-
-<Tabs items={['Axum', 'Actix', 'Salvo', 'Poem', 'Rocket']}>
-
-<Tab value="Axum">
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-axum = "0.1"
-tokio = { version = "1", features = ["full"] }
-```
-
-```rust title="src/main.rs"
-use ulo::UloFactory;
-use ulo_http_axum::AxumAdapter;
-
-#[tokio::main]
-async fn main() {
-    let mut app = UloFactory::create(AppModule).await.unwrap();
-    app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await.unwrap();
-}
-```
-
-The default. Streaming bodies both ways, and WebSocket on the HTTP port or its own.
-
-</Tab>
-<Tab value="Actix">
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-actix = "0.1"
-actix-web = "4"
-```
-
-```rust title="src/main.rs"
-use ulo::UloFactory;
-use ulo_http_actix::ActixAdapter;
-
-#[actix_web::main]
-async fn main() {
-    let mut app = UloFactory::create(AppModule).await.unwrap();
-    app.use_http_adapter(ActixAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await.unwrap();
-}
-```
-
-Runs on Actix's own runtime. Buffers request and response bodies, and does not implement WebSocket.
-
-</Tab>
-<Tab value="Salvo">
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-salvo = "0.1"
-tokio = { version = "1", features = ["full"] }
-```
-
-```rust title="src/main.rs"
-use ulo::UloFactory;
-use ulo_http_salvo::SalvoAdapter;
-
-#[tokio::main]
-async fn main() {
-    let mut app = UloFactory::create(AppModule).await.unwrap();
-    app.use_http_adapter(SalvoAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await.unwrap();
-}
-```
-
-Streaming bodies and WebSocket on either port. TRACE and CONNECT match by path regardless of method.
-
-</Tab>
-<Tab value="Poem">
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-poem = "0.1"
-tokio = { version = "1", features = ["full"] }
-```
-
-```rust title="src/main.rs"
-use ulo::UloFactory;
-use ulo_http_poem::PoemAdapter;
-
-#[tokio::main]
-async fn main() {
-    let mut app = UloFactory::create(AppModule).await.unwrap();
-    app.use_http_adapter(PoemAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await.unwrap();
-}
-```
-
-Streaming bodies and WebSocket on either port. Rewrites `{param}` to `:param` when mounting routes.
-
-</Tab>
-<Tab value="Rocket">
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-rocket = "0.1"
-tokio = { version = "1", features = ["full"] }
-```
-
-```rust title="src/main.rs"
-use ulo::UloFactory;
-use ulo_http_rocket::RocketAdapter;
-
-#[tokio::main]
-async fn main() {
-    let mut app = UloFactory::create(AppModule).await.unwrap();
-    app.use_http_adapter(RocketAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await.unwrap();
-}
-```
-
-Same-port WebSocket only. Buffers the request body, and refuses a pre-bound listener at bind.
-
-</Tab>
-
-</Tabs>
-
-Two more crates are needed by nearly every application:
-
-```toml title="Cargo.toml"
-[dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-```
-
-The `ulo` crate's default `logger` feature installs a `tracing` subscriber at
-startup, so an application logs to stderr with no setup — `default-features = false`
-compiles it out. See [Logging](/docs/techniques/logging).
-
-### Optional crates
-
-| Crate | Purpose |
-|-------|---------|
-| `ulo-config` | Environment-based configuration with optional validation |
-| `ulo-graphql-async-graphql` | GraphQL via `async-graphql` |
-| `ulo-graphql-juniper` | GraphQL via `juniper` |
-
-That is the whole of `main`. Modules, controllers, and services live in your own
-code and are wired together by the container at startup. To compare the adapters
-in detail before committing to one, see [HTTP Adapters](/docs/http-adapters).
-
-<FromNest>
-`UloFactory::create(AppModule)` takes the root module like `NestFactory.create`,
-but there is no `app.listen(3000)` and no `app.init()`. The HTTP server is chosen
-separately, by `use_http_adapter` — that call is also what registers the routes.
-Startup is three phases: `create` resolves the dependency graph, `bind` acquires
-the sockets, `run` serves. `start()` is `bind` plus `run`.
-</FromNest>

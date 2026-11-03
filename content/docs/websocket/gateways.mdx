@@ -1,403 +1,167 @@
 ---
-title: WebSocket Gateways
-description: Building real-time WebSocket handlers with Ulo's gateway system.
+title: Gateways
+description: Declaring a gateway, the message envelope, guards, sessions and the connect and disconnect hooks.
 ---
 
-WebSocket connections in Ulo are handled through **gateways** — structs annotated with `#[websocket_gateway]` that handle connection lifecycle events and messages. Gateways live in the DI container like any other provider, so they have full access to injected services.
+`examples/23-ws-gateway` is the complete program for this page.
 
-## Enabling WebSocket support
+## Declaring a gateway
 
-WebSocket routes share the same port as HTTP by default. Register your HTTP adapter and Ulo wires WebSocket upgrade routes onto it automatically:
+A gateway is an injectable with a `#[routes]` impl. `#[ulo_ws::gateway(..)]` on the impl names the path and settings, and each `#[ulo_ws::message("event")]` method handles one event.
 
 ```rust
-use ulo::UloFactory;
-use ulo_http_axum::AxumAdapter;
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let mut app = UloFactory::new().create_with(AppModule).await?;
-    app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 8080)).unwrap();
-    app.start().await?;
-    Ok(())
+#[injectable]
+pub struct Chat {
+    journal: Dep<Journal>,
 }
-```
 
-No separate WebSocket adapter is needed for the common case. To run a gateway on its own port, declare `port = N` on the gateway and register a `WebSocketAdapter` — see [Separate-Port Gateways](/docs/websocket/separate-port).
-
-## Defining a gateway
-
-`#[websocket_gateway("/path")]` goes on the struct — exactly like `#[injectable]`. Message handlers live in a sibling impl marked `#[subscriptions]`, with `#[new]` marking the constructor:
-
-```rust
-use ulo::*;
-use ulo::{module, new, subscriptions, websocket_gateway};
-
-#[websocket_gateway("/chat")]
-pub struct EchoGateway {}
-
-#[subscriptions]
-impl EchoGateway {
-    #[new]
-    pub fn new() -> Self {
-        Self {}
+#[routes]
+#[ulo_ws::gateway(
+    path = "/chat",
+    port = own,
+    session_with = |head: Dep<UpgradeHead>| Visitor {
+        name: head.headers().get(NAME).and_then(|name| name.to_str().ok()).unwrap_or("anonymous").to_owned(),
+        badge: OnceLock::new(),
+    },
+    connect_guards(value = Admit),
+)]
+#[guards(value = Stamp)]
+impl Chat {
+    /// Answers the message that carried the same `id`.
+    #[ulo_ws::message("say")]
+    fn say(&self, text: Payload<String>, speaker: Ext<Speaker>) -> String {
+        format!("{}: {}", speaker.0, text.0)
     }
 
-    #[subscribe_message("message")]
-    async fn handle_message(&self, client: WsClient, message: WsMessage) -> WsHandlerResult {
-        let text = message
-            .as_text()
-            .ok_or_else(|| WsError::InvalidMessage("Expected text message".into()))?;
-
-        println!("[{}] {}", client.id, text);
-
-        Ok(WsMessage::text(format!("Echo: {}", text)).into())
-    }
-
-    #[subscribe_message("ping")]
-    async fn handle_ping(&self) -> WsHandlerResult {
-        Ok(WsMessage::text("pong").into())
+    /// The badge the connect guard found, as `on_connect` kept it.
+    #[ulo_ws::message("badge")]
+    fn badge(&self, visitor: Session<Visitor>) -> String {
+        visitor.badge.get().cloned().unwrap_or_else(|| "unset".to_owned())
     }
 }
-
-#[module(providers: [EchoGateway])]
-struct AppModule;
 ```
 
-Attribute arguments: a path string (defaults to `"/"`), `namespace = "…"`, and `port = N`. The gateway is registered by listing it in a module's `providers` — Ulo discovers it and binds the route at `app.bind()`.
+The attribute accepts these keys, all optional except `path`:
 
-## Message routing
+| Key | Meaning |
+| --- | --- |
+| `path = ".."` | The gateway's path. |
+| `namespace = ".."` | A name rooms can be addressed by: `rooms.namespace("lobby")`. |
+| `event = ".."` | The envelope's event field, `"event"` unset. `"type"` for graphql-ws. |
+| `codec = msgpack` | Binary MessagePack frames instead of JSON text. |
+| `subprotocols = [..]` | What the handshake may echo, in preference order: the first one the client offered. |
+| `refuse = handshake` | Refuse a connect with 401 or 403 before the 101, instead of a close code after it. |
+| `overflow = drop_oldest` | A full outbound queue drops its oldest message instead of closing the connection. |
+| `port = http \| own` | Which server serves the gateway. [Separate port](/docs/websocket/separate-port). |
+| `session = T` / `session_with = ..` | The connection's session. See below. |
+| `connect_guards(..)` | Guards that run on the upgrade. |
+| `message_limit`, `max_connections`, `max_inflight`, `max_outbound`, `ping_interval`, `pong_timeout` | [Limits](/docs/websocket/limits-and-shutdown). |
 
-Incoming text frames must be JSON with an `event` field. The value routes the message to the matching `#[subscribe_message("event")]` handler:
+## The message envelope
 
-```json
-{"event": "message", "data": "Hello"}
-{"event": "ping"}
+Text frames carry JSON. With `codec = msgpack`, binary frames carry MessagePack and the shapes below are the same.
+
+```
+→ {"event":"say","id":1,"data":"hello"}
+← {"id":1,"data":"ada: hello"}
 ```
 
-A handler that takes `WsMessage` receives the **entire frame** — `message.as_text()` returns the full JSON string. A handler that wants the frame parsed takes `Payload<T>` instead (see [Handler parameters](#handler-parameters)).
+- `id` is any JSON scalar. It is echoed back byte for byte and matched by equality.
+- A message without an `id` is fire-and-forget: success sends no reply, and a failure answers the error envelope without an `id`.
+- A streamed answer sends one frame per item under the `id` and ends with `{"id":7,"complete":true}`. A handler returning nothing is answered with that same `complete` frame when the message carried an `id`.
+- A failure of any kind, an extraction error, a guard, a handler error, a panic or an event nothing handles, answers `{"id":7,"error":{"kind":"..","message":".."}}`. A frame naming no event answers `bad_request`, an unknown event `unimplemented`.
+- `{"event":"cancel","id":7}` cancels the message with that id. `cancel` is reserved: `#[ulo_ws::message("cancel")]` is a compile error.
+- Ping, pong and close frames are answered by the protocol layer and never reach a handler.
 
-Routing edge cases — the connection stays open through all of them:
+A request without a `data` key fails a `Payload<T>` extractor.
 
-- An `event` value with no matching handler raises the `Unrouted` framework event. Unclaimed, it renders the canonical envelope with kind `NotFound` and the message `nothing handles <event>`. A `#[catch(Unrouted)]` handler gets first claim on the shape — see [Framework events](#framework-events).
-- A frame that is not JSON, or that carries no `event` field, fails event extraction before the dispatcher runs. The sender is answered `{"error": "Invalid message format: Missing 'event' field in JSON message"}` — a different shape from the canonical envelope below, so parse it for `error`, not for `status` and `kind`.
-- Binary frames draw the same `error` shape: event extraction reads text only.
-- Ping and pong frames reach the gateway on every same-port adapter and fail event extraction, so a browser or proxy sending keepalive pings draws one `{"error": "Invalid message format: Control frames don't have events"}` per ping. `TungsteniteAdapter` is the exception — its read loop discards ping and pong before the gateway sees them.
+{/* unverified: the envelope shapes with id 7 and the error body come from transports/DESIGN.md 4.2, not from an example test */}
+## Guards on messages
 
-The routing field name comes from `GatewayTrait::event_field()`, which defaults to `"event"`. The macro has no knob for it: overriding it — `"type"`, for graphql-ws — means writing the `GatewayTrait` impl by hand.
-
-## Handler parameters
-
-A `#[subscribe_message]` handler takes whatever parameters it needs — each one is extracted from the message through `FromContext<WsContext>`, in any order, in any subset, including none:
-
-| Parameter | Extracts |
-|---|---|
-| `WsClient` | the sending client — id, handshake, session |
-| `WsMessage` | the raw inbound frame |
-| `Payload<T>` | the frame deserialized into `T: DeserializeOwned` |
-| `Validated<Payload<T>>` | the same, validated against `T`'s `#[validate]` attributes before the handler runs |
-| `Session` | the connection's store (see [Session](#session)) |
-| `Extensions` | the per-message bag guards and interceptors write to |
-| `&WsContext` | the full context |
-
-The `(client: WsClient, message: WsMessage)` pair used above is the common case, not a required shape. Any type of your own implementing `FromContext<WsContext>` is a parameter too. Parameter names carry no meaning here: `&WsContext` is recognised by its shape, and every other parameter means what its type means.
-
-`Payload<T>` (from `ulo::extractors`) parses text frames with `serde_json::from_str` and binary frames with `from_slice`. It deserializes the **whole frame**, not a `data` sub-object — `ChatInput` below matches because `data` is a top-level field of the frame, and the routing field is ignored as an unknown one:
+`#[guards(..)]` on the impl or on one method adds guards that run before each message. Each message is its own execution, so a guard writes into the message's extensions and the handler reads that value with `Ext<T>`:
 
 ```rust
-#[derive(serde::Deserialize)]
-struct ChatInput {
-    data: String,
-}
+/// Runs before every message and names who sent it.
+struct Stamp;
 
-#[subscribe_message("message")]
-async fn handle_message(&self, Payload(input): Payload<ChatInput>) -> WsHandlerResult {
-    Ok(WsMessage::text(format!("Echo: {}", input.data)).into())
+impl Guard<Ws> for Stamp {
+    async fn can_activate(&self, cx: &WsCx) -> Result<bool, BoxError> {
+        let name = cx.conn().session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());
+        cx.extensions().insert(Speaker(name));
+        Ok(true)
+    }
 }
 ```
 
-`Validated<Payload<T>>` runs `T`'s `validator` attributes after parsing and refuses the frame when they fail:
+A guard that returns `Ok(false)` or an error answers the error envelope; the connection stays open.
+
+## Connect guards, `OnConnect` and the session
+
+The connect phase is one execution per connection. `connect_guards(..)` entries are `Guard<WsConnect>` implementations, and they run before `OnConnect`.
 
 ```rust
-use ulo::extractors::{Payload, Validated};
-use validator::Validate;
+pub struct Admit;
 
-#[derive(serde::Deserialize, Validate)]
-struct CreateUser {
-    #[validate(length(min = 3))]
-    name: String,
-}
-
-#[subscribe_message("users.create")]
-async fn create(&self, Validated(Payload(dto)): Validated<Payload<CreateUser>>) -> WsHandlerResult {
-    Ok(WsMessage::text(format!("created:{}", dto.name)).into())
-}
-```
-
-A frame with no payload to parse — ping, pong, close — fails `Payload<T>` extraction with `PayloadError::NotData`; take `WsMessage` to handle such frames yourself. Any failed extraction answers the sender with a `WsError::Internal` error frame; the handler never runs.
-
-## Handler results
-
-Every handler returns `WsHandlerResult = Result<WsHandlerOutput, WsError>`:
-
-```rust
-Ok(WsHandlerOutput::Empty)           // no reply
-Ok(WsHandlerOutput::Single(msg))     // one reply frame to the sender
-Ok(msg.into())                       // shorthand for Single via From<WsMessage>
-Ok(WsHandlerOutput::Stream(stream))  // a sequence of frames (see below)
-Err(ws_error)                        // error frame to the sender
-```
-
-Handlers that push through [broadcasting](/docs/websocket/broadcasting) instead of replying directly return `Ok(WsHandlerOutput::Empty)`.
-
-## Streaming responses
-
-`WsHandlerOutput::Stream` carries a `BoxStream<'static, WsMessage>`. The framework drives the stream in the adapter layer, pushing each item to the client until the stream exhausts or the connection closes:
-
-```rust
-use futures::stream;
-use ulo::websocket::{WsHandlerOutput, WsHandlerResult, WsMessage};
-
-#[subscribe_message("count")]
-async fn on_count(&self) -> WsHandlerResult {
-    let items = stream::iter(
-        ["one", "two", "three"]
-            .into_iter()
-            .map(|s| WsMessage::text(s.to_string())),
-    );
-    Ok(WsHandlerOutput::Stream(Box::pin(items)))
+impl Guard<WsConnect> for Admit {
+    async fn can_activate(&self, cx: &ConnectCx) -> Result<bool, BoxError> {
+        let badge = cx.head().headers().get(BADGE).and_then(|badge| badge.to_str().ok()).unwrap_or("guest");
+        cx.extensions().insert(Badge(badge.to_owned()));
+        Ok(true)
+    }
 }
 ```
 
-The handler returns immediately; delivery happens in a background task.
-
-A stream dropped before it drains — the client went away — cancels the execution carrying it. Whatever feeds the stream sees `ctx.cancellation()` fire and can stop producing.
-
-## Connection lifecycle hooks
-
-`#[on_connect]`, `#[on_disconnect]`, and `#[after_init]` are standalone per-method macros — they go in a plain impl block and need no `#[subscriptions]`:
+`OnConnect` runs after the connect guards admit and may refuse. It is implemented on the gateway type:
 
 ```rust
-use ulo::websocket::{WsClient, WsError};
-use ulo::{after_init, on_connect, on_disconnect, websocket_gateway};
-
-#[websocket_gateway("/presence")]
-pub struct PresenceGateway {}
-
-impl PresenceGateway {
-    #[on_connect]
-    async fn connected(&self, client: &WsClient) -> Result<(), WsError> {
-        println!("client {} connected", client.id);
+impl OnConnect for Chat {
+    async fn on_connect(&self, cx: &ConnectCx) -> Result<(), ConnectRefused> {
+        let name = cx.conn().session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());
+        self.journal.record(format!("connected {name}"));
+        let badge = cx.ext::<Badge>().map_or_else(|_| "missing".to_owned(), |badge| badge.0.clone());
+        if let Some(visitor) = cx.conn().session().get::<Visitor>() {
+            let _ = visitor.badge.set(badge);
+        }
         Ok(())
     }
-
-    #[on_disconnect]
-    async fn disconnected(&self, client: &WsClient) {
-        println!("client {} disconnected", client.id);
-    }
-
-    #[after_init]
-    async fn ready(&self) {
-        println!("gateway path registered");
-    }
 }
 ```
 
-- `#[on_connect]` — `async fn(&self)`, `async fn(&self, client: &WsClient)`, or `async fn(&self, client: &WsClient, ctx: &WsContext)`, each returning `Result<(), WsError>`. Returning `Err` refuses the connection, and the caller is told why — see [Refusing a connection](#refusing-a-connection).
-- `#[on_disconnect]` — the same three shapes without the `Result`. Runs when the client disconnects; no guards or other enhancers run on disconnect. `GatewayTrait::on_disconnect` also receives a `DisconnectReason`, which the macro forms do not forward: a hook that has to tell a clean close from a transport error needs a hand-written `GatewayTrait` impl.
-- `#[after_init]` — `async fn(&self)`. Runs once after the gateway path is registered with the adapter, before any connections.
+Two rules this example demonstrates:
 
-The optional trailing `&WsContext` is how a hook reaches the connection's [session](#session) — a disconnect hook that needs what a connect guard stored declares it as a second parameter.
+- **The connect phase's extensions reach `OnConnect` only.** A message is a separate execution, so a value the connect guard produced is not in a later message's extensions. `on_connect` copies it into the session, which every message of the connection can read.
+- **The session is built from the upgrade head before any guard runs.** A field written afterwards, by a guard or by `on_connect`, needs interior mutability. The example uses a `OnceLock`.
 
-A gateway with no `#[subscriptions]` impl at all is valid: it accepts connections (and can broadcast to them) without routing any messages. `#[websocket_gateway]` alone is a complete connection-only gateway.
+`session = T` builds a session from `T::default()`. `session_with = |head: Dep<UpgradeHead>| ..` builds it from the upgrade request, as above. A session is a typed store (`session().get::<T>()`), is dropped with the connection and is empty on a reconnect.
 
-## Refusing a connection
+### Refusing a connection
 
-Connect guards and `#[on_connect]` run *after* the WebSocket handshake, so there is no HTTP status left to refuse with. The refusal is answered on the socket instead: the canonical envelope as a text frame, then a close frame carrying an RFC 6455 code. A browser reads the code and reason off its `close` event without parsing anything; the envelope is there for a client that wants a machine-readable reason.
+`ConnectRefused` carries a close code and a reason. `ConnectRefused::kind(kind, reason)` maps an `ErrorKind` to a code: `Unauthorized`, `Forbidden`, `BadRequest`, `NotFound`, `Conflict` and `Unprocessable` to 1008, `TooManyRequests` and `Unavailable` to 1013, and every other kind to 1011. `ConnectRefused::code(code, reason)` sets one explicitly, as graphql-transport-ws does with 4401. It returns a `Result`: a reason over 123 bytes, the codes 1005, 1006, 1015 and 1004, and a code outside 1000 to 4999 are refused with `CloseCodeError`.
 
-The code follows from what caused the refusal:
+A failing connect guard refuses the same way. By default the refusal is a close frame after the 101, the one a browser can read. `refuse = handshake` answers 401 with `WWW-Authenticate: Bearer`, or 403, before the upgrade, for non-browser clients and proxy logs.
 
-| Cause | Close code |
-|---|---|
-| A guard answering `false`, or a `WsError` the caller provoked — `AuthFailed`, `InvalidMessage`, `EventNotFound` | 1008 Policy Violation |
-| A domain error whose kind is `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict` or `UnprocessableEntity` | 1008 Policy Violation |
-| A domain error whose kind is `TooManyRequests` | 1013 Try Again Later |
-| Anything the server got wrong, a panicking connect guard included | 1011 Internal Error |
-
-RFC 6455 defines no auth-specific code, which is why an unauthorized connect also closes with 1008. A guard's `false` renders kind `Unauthorized` in the envelope; a panicking guard renders `Internal`.
-
-For a subprotocol that defines its own refusal codes, the envelope is noise the client has no grammar for. `WsError::Refused` closes with the code you name and sends nothing before it — graphql-ws, for instance, closes with 4406 when the requested subprotocol is unacceptable:
+## `OnDisconnect` and `AfterInit`
 
 ```rust
-use ulo::websocket::{WsClient, WsError};
-
-#[on_connect]
-async fn connected(&self, client: &WsClient) -> Result<(), WsError> {
-    let protocol = client.handshake.headers.get("sec-websocket-protocol");
-    if protocol.map(String::as_str) != Some("graphql-transport-ws") {
-        return Err(WsError::Refused {
-            code: 4406,
-            reason: "Subprotocol not acceptable".into(),
-        });
-    }
-    Ok(())
-}
-```
-
-A gateway served by `TungsteniteAdapter` surfaces no handshake headers, so a check like this belongs on a gateway an HTTP adapter serves — see [Separate-Port Gateways](/docs/websocket/separate-port).
-
-## WsClient
-
-`WsClient` carries connection metadata for the current client:
-
-```rust
-client.id                     // String — unique per connection
-client.handshake.headers      // HashMap<String, String> — upgrade request headers
-client.handshake.query        // HashMap<String, String> — query params from the handshake URL
-client.handshake.remote_addr  // Option<String>
-client.session()              // &Session — the connection's store (see below)
-```
-
-Header keys are stored lowercase, so look up `"x-auth-token"` regardless of how the client sent it.
-
-## Session
-
-`Session` (`ulo::websocket::Session`, also at the crate root) is the store scoped to a connection. It is created with the client before connect guards run and dropped when the client is removed — a value written at connect is readable by every later message on that connection, and a reconnect starts empty. It is a store, not a context: values and a lifetime, nothing more.
-
-```rust
-session.insert(value)          // store T for the rest of the connection; returns what it replaced
-session.get::<T>()             // Option<T> — a clone of the stored value (T: Clone)
-session.with(|v: &T| ...)      // read in place, for a value that doesn't clone
-session.with_mut(|v: &mut T| ...)  // read and mutate in place
-session.remove::<T>()
-session.contains::<T>()
-```
-
-Reach it as `ctx.session()` in enhancers and hooks, as `client.session()` on any `WsClient`, or take it directly as a handler parameter. The idiomatic use: a connect guard authenticates once and writes the principal, and every later handler reads it instead of re-deriving it:
-
-```rust
-#[derive(Clone)]
-pub struct Principal(String);
-
-#[async_trait]
-impl Guard<WsContext> for AuthenticateOnce {
-    async fn can_activate(&self, ctx: &WsContext) -> bool {
-        if ctx.event() == "connect" {
-            let Some(principal) = self.authenticate(ctx.client()) else {
-                return false;
-            };
-            ctx.session().insert(principal);
-        }
-        true
+impl OnDisconnect for Chat {
+    async fn on_disconnect(&self, conn: &Connection, why: DisconnectReason) {
+        let name = conn.session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());
+        self.journal.record(format!("disconnected {name}: {why:?}"));
     }
 }
-
-#[subscribe_message("whoami")]
-async fn whoami(&self, session: Session) -> WsHandlerResult {
-    let who = session
-        .get::<Principal>()
-        .map(|p| p.0)
-        .ok_or_else(|| WsError::AuthFailed("no principal".into()))?;
-    Ok(WsMessage::text(who).into())
-}
 ```
 
-Guards run at connect (before `#[on_connect]`) and again per message; the session already exists when the connect guard runs, so its write is there for every message that follows.
+`on_disconnect` runs once for every connection whose `OnConnect` ran, as a terminal execution without guards. Its failures and panics are logged. The session is still readable. A connection refused or turned away for capacity never connected and gets no `on_disconnect`.
 
-Two stores, two lifetimes: the session lives as long as the connection; `ctx.extensions()` (or an `Extensions` handler parameter) empties with each execution — one message, or the connect. Request scope on WebSocket is per **message**, so what an enhancer stashes in extensions is gone when the next message arrives.
+`DisconnectReason` (non-exhaustive) says how the connection ended:
 
-## WsMessage
+| Variant | Cause |
+| --- | --- |
+| `ClientClose { code, reason }` | The client sent a Close frame. A frame without a status reads as 1005. |
+| `ServerClose { code }` | The gateway closed it: `Connection::close`, a slow consumer's 1008, a binary frame on a text-only gateway's 1003. |
+| `ProtocolError` | A protocol, UTF-8 or message-size error. |
+| `Drain` | The server's shutdown, close code 1001. |
+| `Lost` | An I/O error, a connection closed without a Close frame, or a Pong that missed `pong_timeout`. |
+| `RuntimeShutDown` | The runtime timing the keep-alive shut down. |
 
-Five variants: `Text(String)`, `Binary(Vec<u8>)`, `Ping(Vec<u8>)`, `Pong(Vec<u8>)`, and `Close(Option<CloseFrame>)`.
-
-```rust
-WsMessage::text("hello")                    // text frame
-WsMessage::binary(vec![0u8, 1, 2])          // binary frame
-WsMessage::close()                          // close frame, no code
-WsMessage::close_with(1008, "not allowed")  // close frame carrying a code and reason
-
-message.as_text()    // Option<&str>
-message.as_binary()  // Option<&[u8]>
-```
-
-`CloseFrame { code: u16, reason: String }` lives at `ulo::websocket::CloseFrame`. RFC 6455 caps a close payload at 125 bytes, two of which are the code, so `close_with` truncates the reason to 123 bytes on a character boundary rather than building a frame the peer rejects.
-
-## Error handling
-
-Returning `Err(WsError)` from a handler sends a JSON error frame to the sender and keeps the connection open. The canonical envelope is:
-
-```json
-{"status": "error", "kind": "BadRequest", "message": "Expected text message"}
-```
-
-The `kind` per variant:
-
-| `WsError` variant | `kind` |
-|---|---|
-| `InvalidMessage(msg)` | `BadRequest` |
-| `AuthFailed(msg)` | `Unauthorized` |
-| `EventNotFound(msg)` | `NotFound` |
-| `ConnectionClosed(msg)` | `Unavailable` |
-| `Internal(msg)` / `BroadcastError(msg)` | `Internal` |
-| `Refused { code, reason }` | `BadRequest` — but a refused *connect* sends no envelope at all, only the close (see [Refusing a connection](#refusing-a-connection)) |
-| `AppError(err)` | the wrapped error's own kind |
-
-Domain error types implementing `ulo::Error` (via `#[derive(ulo::Error)]` + `#[error_kind(KIND)]`) lift into `WsError::AppError` automatically through `?` — the envelope then carries the error's own `kind`, `message`, and optional `details`:
-
-```rust
-#[subscribe_message("create")]
-async fn create(&self, msg: WsMessage) -> WsHandlerResult {
-    let text = msg
-        .as_text()
-        .ok_or_else(|| WsError::InvalidMessage("Expected text payload".into()))?;
-
-    // ... handle message
-    Ok(WsMessage::text("created").into())
-}
-```
-
-`BroadcastError` from `.send()` calls also converts via `?`. Panics in handlers are caught by the framework, rendered as an error frame, and do not tear down the connection.
-
-### A guard rejecting a message
-
-A guard that answers `false` for a message does not drop it. The rejection becomes a `GuardRejection` framework event, offered to the error chain, and unclaimed it renders the canonical envelope with kind `Forbidden` back to the sender. The connection stays usable and the next message runs normally.
-
-A guard rejecting a *connect* is the other case: there is no message to answer, so the refusal renders kind `Unauthorized` and the connection closes. See [Refusing a connection](#refusing-a-connection).
-
-### Framework events
-
-Three of the framework's own events reach the error chain while a message is being dispatched. A connect runs no chain, so none of them is claimable there.
-
-| Event | Raised when | `kind` |
-|---|---|---|
-| `GuardRejection` | a guard answered `false` | `Forbidden` |
-| `Unrouted` | the frame's `event` has no handler | `NotFound` |
-| `PanicRecovered` | a guard, interceptor or handler panicked | `Internal` |
-
-`#[catch(T)]` lowers a free async function into a handler for one of them. Note the return type: the WebSocket chain answers with a bare `WsMessage`, not the `WsHandlerResult` a handler returns.
-
-```rust
-use ulo::context::WsContext;
-use ulo::errors::Unrouted;
-use ulo::websocket::WsMessage;
-use ulo::catch;
-
-#[catch(Unrouted)]
-async fn unknown_event(err: &Unrouted, _ctx: &WsContext) -> WsMessage {
-    WsMessage::text(serde_json::json!({ "unknown_event": err.target }).to_string())
-}
-```
-
-All three types live in `ulo::errors`. `GuardRejection` and `PanicRecovered` are re-exported at the crate root as well; `Unrouted` is not, so import it by its full path. Register the handler on the factory with `factory.use_global_ws_error_handler(Arc::new(unknown_event))`. For a handler scoped to one gateway or one event, write an `#[injectable]` provider implementing `ErrorHandler<WsContext, WsMessage>` and name it in `#[use_error_handlers]` — see [WebSocket + DI](/docs/websocket/with-di#error-handlers-on-gateways).
-
-## Namespaces
-
-A gateway can declare a namespace:
-
-```rust
-#[websocket_gateway("/chat", namespace = "lobby")]
-pub struct LobbyGateway {}
-```
-
-Clients connecting through that gateway are tagged with the namespace, and broadcast targets can filter on it with `.in_namespace("lobby")` — see [Broadcasting](/docs/websocket/broadcasting).
-
-See [Broadcasting](/docs/websocket/broadcasting) for sending messages to other clients, [Rooms](/docs/websocket/rooms) for group messaging, and [WebSocket + DI](/docs/websocket/with-di) for guards and interceptors.
+`AfterInit` runs once per gateway after `listen()` returns, with a `GatewayRef` giving the `path()` and `namespace()`. It is a lifecycle call, not an execution.

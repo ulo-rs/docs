@@ -1,165 +1,102 @@
 ---
 title: Enhancers
-description: Guards, interceptors and error handlers on gRPC services — GrpcContext, global/service/method stacking, and what each stage can read.
+description: Guards, interceptors, error handlers and pre-dispatch middleware on gRPC services.
 ---
 
-Guards, interceptors, and error handlers are ordinary DI providers applied to a `#[grpc_methods]` impl via `#[use_*]` attributes — at the impl level (every method) or per method:
+Enhancers are the same roles as on every transport, written over the gRPC context: `Guard<Grpc>`, `Interceptor<Grpc>` and `ErrorHandler<Grpc>`. Their order and scoping rules are shared with the other transports; see [Request lifecycle](/docs/request-lifecycle). This page covers what is specific to gRPC.
+
+## Where they attach
+
+The attributes go on the `#[routes]` impl, which covers every method of the service, or on one method. The `grpc` selector names the transport on an impl that mixes transports. From `crates/ulo-codegen-tests/tests/enhancers.rs`:
 
 ```rust
-#[grpc_methods(orders_pb::orders_server::Orders)]
-#[use_guards(AuthGuard)]                       // every method
-#[use_error_handlers(QtyErrorHandler)]         // every method
-impl OrdersGrpcService {
-    #[grpc_method]
-    #[use_guards(AdminGuard)]                  // this method only
-    #[use_interceptors(LoggingInterceptor)]
-    async fn create(
-        &self,
-        Payload(req): Payload<orders_pb::CreateOrderRequest>,
-    ) -> Result<orders_pb::CreateOrderResponse, OrderError> {
-        // ...
-    }
+#[routes]
+#[guards(grpc = TokenGuard)]
+#[interceptors(grpc(value = Header("x-served-by", "vault")))]
+impl Vault {
+    #[ulo_grpc::method(probe::vault::Open)]
+    fn open(&self, req: Message<Ticks>) -> Tick { /* .. */ }
+
+    #[ulo_grpc::method(probe::vault::Sealed)]
+    #[guards(value = Deny)]
+    fn sealed(&self, req: Message<Ticks>) -> Tick { /* .. */ }
+
+    #[ulo_grpc::method(probe::vault::Fragile)]
+    #[interceptors(value = Header("x-stamped", "yes"))]
+    #[error_handlers(value = Mend)]
+    fn fragile(&self, req: Message<Ticks>) -> Result<Tick, Refusal> { /* .. */ }
 }
 ```
 
-Placement matters. `#[grpc_methods]` consumes the enhancer attributes, so they sit **below** it on the impl, or on a handler method inside it. An enhancer attribute written above the handler macro expands first and is gone before the handler macro runs; that is a compile error naming the placement.
-
-Each provider registers by implementing the corresponding trait against `GrpcContext` — there is no marker attribute. Declare `#[injectable]`, implement the trait, list the provider in the module, apply with `#[use_*]`.
-
-The pipeline per call: guards → interceptors → handler → error handlers (on `Err` or panic). Error handlers are covered in [error handling](/docs/grpc/error-handling).
-
-## GrpcContext
-
-gRPC payloads are method-typed protobuf messages and can't sit in a non-generic struct, so `GrpcContext` holds only what every enhancer can name without a type parameter. The message is not on it — that rides in a slot a handler parameter takes.
-
-| Accessor | Returns |
-|---|---|
-| `method()` | `&str` — the path the caller dialled, `package.Service/Method` |
-| `headers()` | the inbound metadata map (`&HashMap<String, String>`) |
-| `header(key)` | `Option<&str>` |
-| `peer()` | `Option<SocketAddr>` |
-| `deadline()` | `Option<Instant>` — when the caller stops waiting |
-
-Only ASCII metadata is captured into `headers()`; binary (`-bin`) entries are skipped, and a handler that needs them takes `ulo_grpc::GrpcRequest<T>` and reads tonic's own map. `GrpcContext` also implements `HandlerContext`, so `metadata()`, `extensions()`, `cache()`, `cancellation()`, and `deadline()` work as on the other transports.
-
-`deadline()` is read from the caller's `grpc-timeout` at the start of the call, so every stage sees the same instant rather than each recomputing from a clock that has moved. gRPC is the only transport whose wire carries how long the caller intends to wait; the other three answer `None`. It reports — tonic is what enforces the deadline — so a guard can refuse work it cannot finish in time, and a handler can budget against the caller's patience instead of a number it picked.
-
-`metadata()` is not the wire metadata — that is `headers()`. It returns what `#[set_metadata]` declared: the attribute goes on the `#[grpc_methods]` impl (every method) or on an individual method, and guards, interceptors, error handlers, and any handler taking `&GrpcContext` read it back.
-
-## Reaching the handler from an enhancer
-
-Insert into `ctx.extensions()`, which mutates through `&self`. The handler takes the bag as a parameter — `Extensions` is an extractor like any other — or reaches it through `&GrpcContext`:
-
-```rust
-// in a guard or interceptor
-ctx.extensions().insert(AuthenticatedUser { id });
-
-// in the handler
-#[grpc_method]
-async fn create(
-    &self,
-    extensions: Extensions,
-    Payload(req): Payload<orders_pb::CreateOrderRequest>,
-) -> Result<orders_pb::CreateOrderResponse, OrderError> {
-    let user: Option<AuthenticatedUser> = extensions.get();
-    // ...
-}
-```
-
-It is one bag per execution, not one per parameter, which is why what the guard wrote is there.
-
-`GrpcContext::of(request.extensions())` and `Extensions::adopt(request.extensions())` read the same things off a `tonic::Request`. They are for a service written against tonic's own trait and registered through [`GrpcAdapter::add_service`](/docs/grpc/operations#mixing-di-and-plain-tonic-services), outside ulo's dispatch — a `#[grpc_methods]` handler asks for what it needs by parameter.
-
-Note the naming split: `#[use_*]` attributes and the per-method enhancer maps key on the bare Rust method name (`create`), while `ctx.method()` and the tracing span's `pattern` field both carry the wire path (`"ulo_examples.orders.Orders/Create"`).
+`value = expr` builds the enhancer once and shares it. A type name resolves it from the container. Enhancers attached to the impl run for every method; those on a method add to them.
 
 ## Guards
 
-A guard implements `Guard<GrpcContext>`:
+A guard reads the call through `GrpcCx`: `cx.metadata().get("authorization")`, `cx.path()`, `cx.peer()`, `cx.exec()`. It runs before the request message is decoded.
+
+`Ok(false)` refuses the call with `PERMISSION_DENIED`. Returning a `CallError` chooses the kind: `examples/29-grpc-service` returns `CallError::unauthorized("Bearer")`, which is `UNAUTHENTICATED`.
 
 ```rust
-use ulo::GrpcContext;
-use ulo::traits_helpers::Guard;
-
-#[injectable]
-pub struct AuthGuard {}
-impl AuthGuard {}
-
-#[ulo::async_trait]
-impl Guard<GrpcContext> for AuthGuard {
-    async fn can_activate(&self, ctx: &GrpcContext) -> bool {
-        matches!(ctx.header("authorization"), Some("Bearer secret-token"))
+impl Guard<Grpc> for TokenGuard {
+    async fn can_activate(&self, cx: &GrpcCx) -> Result<bool, BoxError> {
+        match cx.metadata().get("authorization") {
+            Some(TOKEN) => Ok(true),
+            _ => Err(CallError::unauthorized("Bearer").into()),
+        }
     }
 }
 ```
-
-The resolved chain runs before the handler. A `false` return raises a `GuardRejection`, which is offered to the error-handler chain first; unclaimed, it renders as `PermissionDenied`. A guard that *panics* is a bug rather than a verdict: the `PanicRecovered` event goes to the chain the same way, and unclaimed renders `Internal` — the caller is not told its credentials were refused.
-
-Method-level guards **stack on** service-level guards, service level first. With `#[use_guards(AuthGuard)]` on the impl and `#[use_guards(AdminGuard)]` on `create`, a call to `create` must pass both; other methods only need `AuthGuard`.
-
-A guard cannot read the message. The request is installed on the execution by the generated method, after the guards have answered, so what a guard has is the path, the headers, the deadline and the peer. Rejecting on the message's contents belongs in the handler, or in an [extractor](/docs/extractors/custom) the handler takes.
 
 ## Interceptors
 
-An interceptor implements `Interceptor<GrpcContext, GrpcHandlerResult>` — `GrpcHandlerResult = Result<(), GrpcStatus>` is what a gRPC call answers with — and wraps the user delegation. Whatever `intercept` returns is the answer, whether it came from `next.run(ctx).await` or from the interceptor itself:
+An interceptor wraps the handler. It reads and writes reply metadata through the reply's headers and cannot read the message, which lets one interceptor list serve every method of a service. From `tests/enhancers.rs`:
 
 ```rust
-use ulo::{GrpcContext, GrpcHandlerResult};
-use ulo::traits_helpers::{Interceptor, InterceptorNext};
-
-#[injectable]
-pub struct LoggingInterceptor {}
-impl LoggingInterceptor {}
-
-#[ulo::async_trait]
-impl Interceptor<GrpcContext, GrpcHandlerResult> for LoggingInterceptor {
-    async fn intercept(
-        &self,
-        ctx: &GrpcContext,
-        next: Box<dyn InterceptorNext<GrpcContext, GrpcHandlerResult>>,
-    ) -> GrpcHandlerResult {
-        tracing::info!(method = %ctx.method(), "before");
-        let answer = next.run(ctx).await;
-        tracing::info!(method = %ctx.method(), "after");
-        answer
+impl Interceptor<Grpc> for Header {
+    async fn intercept(&self, _cx: &GrpcCx, next: Next<'_, Grpc>) -> Result<Reply, BoxError> {
+        let mut reply = next.run().await?;
+        reply.headers_mut().insert(self.0, HeaderValue::from_static(self.1));
+        Ok(reply)
     }
 }
 ```
 
-Method-level interceptors **nest inside** service-level ones:
+An interceptor cannot forge a status. Every reply the framework builds records its `grpc-` headers before an interceptor sees it. Afterwards a `grpc-` name the interceptor added is dropped, and one it changed or removed is written back as the framework wrote it. Each name is logged at warn the first time it is screened.
 
-```
-service:before → method:before → handler → method:after → service:after
-```
+## Error handlers
 
-To short-circuit with a typed status, return it without calling `next.run`:
+An error handler sees every error: a handler's own error, a guard's refusal, an interceptor's failure and a panic. It claims an error by returning `Ok(reply)` and passes it on by returning `Err`. A handler claims through the context, which builds the reply:
+
+| Method | Builds |
+| --- | --- |
+| `cx.reply(value)` | a reply message, or `Response<T>` with metadata |
+| `cx.reply_stream(stream)` | a reply stream; an `Err` item is written to the trailers |
+| `cx.reply_status(status)` | a trailers-only `tonic::Status` |
+
+From `crates/ulo-codegen-tests/tests/grpc_interceptor_headers.rs`:
 
 ```rust
-#[ulo::async_trait]
-impl Interceptor<GrpcContext, GrpcHandlerResult> for DenyInterceptor {
-    async fn intercept(
-        &self,
-        _ctx: &GrpcContext,
-        _next: Box<dyn InterceptorNext<GrpcContext, GrpcHandlerResult>>,
-    ) -> GrpcHandlerResult {
-        Err(ulo::GrpcStatus::permission_denied("blocked by interceptor"))
+impl ErrorHandler<Grpc> for Mend {
+    async fn handle(&self, err: BoxError, cx: &GrpcCx) -> Result<Reply, BoxError> {
+        let refused = err.downcast_ref::<ulo_transport::CallError>().and_then(|error| error.source_as::<Refusal>()).is_some();
+        if refused { Ok(cx.reply_status(Status::failed_precondition("mended"))) } else { Err(err) }
     }
 }
 ```
 
-## Globals
+An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent as it stands.
 
-Three registrars on `UloFactory` attach an enhancer to every gRPC method in the application, whatever service declares it:
+## Pre-dispatch middleware
+
+gRPC is HTTP/2, so `http::Request` and `http::Response` are its types and `ulo_grpc::PreDispatch` takes `apply`, `apply_value`, `apply_for` and `exclude` as HTTP does, scoped by method path such as `/codegen.probe.v1.Known/*`. From `tests/grpc_scope_by_path.rs`:
 
 ```rust
-let mut factory = UloFactory::new();
-factory.use_global_grpc_guards(Arc::new(TenantGuard));
-factory.use_global_grpc_interceptors(Arc::new(MetricsInterceptor));
-factory.use_global_grpc_error_handler(Arc::new(EnvelopeHandler));
-let mut app = factory.create_with(AppModule).await?;
+m.meta::<ulo_grpc::PreDispatch>()
+    .apply_value(Mark)
+    .apply_for::<RequireKey>(["/codegen.probe.v1.Known/*"])
+    .exclude(["/codegen.probe.v1.Known/Ping"]);
 ```
 
-Global enhancers stack outside the service's own: guards run global → service → method, and a global guard rejecting stops the call before the service's guard is asked. Interceptors wrap in the same direction, so a global one is the outermost link. Error handlers are consulted in the opposite direction — method, then service, then global — so the most specific claim wins; see [chain order](/docs/grpc/error-handling#chain-order).
+A scope is matched against the call's path, including a path no handler answers, so an anonymous caller is refused alike whether or not the method exists. Scoped entries run before reflection and never before health, which Kubernetes probes and load balancers call without credentials. A layer that answers a non-200 HTTP status is translated by the specification's table: 400 `INTERNAL`, 401 `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `UNIMPLEMENTED`, 429, 502, 503 and 504 `UNAVAILABLE`, anything else `UNKNOWN`.
 
-## Scope
-
-A gRPC call is an execution like any other. An enhancer or a service with request-scoped dependencies is built per call, and its init hooks fire on that instance. Everything resolved during one call shares one `ExecutionCache`, so a request-scoped provider injected in two places is constructed once.
+The middleware API is shared with HTTP; see [Request lifecycle](/docs/request-lifecycle).

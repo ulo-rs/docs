@@ -1,181 +1,38 @@
 ---
 title: MongoDB
-description: Integrating MongoDB with Ulo's module system via the managed Database handle.
+description: The MongoDB client as a store, and how the URI scheme decides whether the module can start lazily.
 ---
 
-`ulo-db-mongodb` provides a `MongoModule` that connects to MongoDB at startup and makes `mongodb::Database` available application-wide via the global DI scope.
+`ulo-db-mongodb` binds `mongodb::Client`. MongoDB has no migrator, so the module has no `.migrate(..)`.
 
-`for_root` is called once, in the root module. Feature modules inject `Database` without importing `MongoModule` themselves.
-
-## Setup
-
-Add the dependency:
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-db-mongodb = "0.1"
-mongodb = "3"
+```rust title="crates/ulo-db-mongodb/src/lib.rs"
+m.import(MongoModule::from_config(&config, "mongo"));
 ```
 
-## Registration
+## Options
 
-Call `MongoModule::for_root` with the MongoDB URI and database name:
+| Key | Meaning |
+| --- | --- |
+| `uri` | `mongodb://` or `mongodb+srv://`. A `Secret`. The key is `uri`, not `url`. |
+| `max_pool_size` | Optional. |
+| `min_pool_size` | Optional. |
+| `app_name` | Optional. |
 
-```rust
-use ulo_db_mongodb::MongoModule;
+## The scheme decides the start
 
-#[module(
-    imports: [
-        MongoModule::for_root("mongodb://localhost:27017", "mydb"),
-    ],
-    controllers: [UsersController],
-    providers: [UsersService],
-)]
-pub struct AppModule;
-```
+Whether creating the client connects depends on the URI. `Client::with_options` connects nothing, but parsing a `mongodb+srv` URI resolves its DNS inside `create`.
 
-`for_root` returns a **global** `CheckedModule` — a `DynamicModule` carrying a configurable startup check. It works anywhere a module does: as an import or as the root module.
+| URI | `create` | Start | `.lazy()` |
+| --- | --- | --- | --- |
+| `mongodb://` | Resolves nothing. | The ping retries under `connect_within`. | Offered. |
+| `mongodb+srv://` | Resolves DNS, retried by `ulo-db`'s loop under `connect_within`. | One confirming ping after the loop. | Refused at `wire()`, naming the scheme. |
 
-The client itself is constructed lazily, without dialing. What verifies the server is the [startup check](#startup-check): it probes MongoDB in `on_module_init`, so an unreachable host surfaces as `Err(StartupError::HookFailed)` from `UloFactory::create` — naming the module, with any password in the URI redacted (`mongodb://user:***@host:27017`) — rather than on the first query.
+`wire()` checks the scheme and a host and does no lookup, since validation must not touch the network.
 
-## Startup check
+MongoDB has no unknown-database error, because it creates a database on first write. A database named in the URL with no `authSource` becomes the authentication source and fails as an authentication error, which is permanent.
 
-By default the module confirms MongoDB answers before the application starts: 3 attempts, 2 seconds apart, each bounded to 5 seconds — worst case ≈ 19 s. Tune the schedule with `with_startup_check`:
+## Authentication cost
 
-```rust
-use ulo::StartupCheck;
+The driver derives a SCRAM key on the thread that polls the connect, and the store leaves it there. Against a server with a root user and `--auth`, the longest gap between two ticks of a 5 ms ticker on a one-thread runtime was a median of 7.1 ms in a release build and 78.0 ms in a debug build. A release build stays far inside a 50 ms bound. An application that runs a one-thread runtime in debug with authentication sees a stall of about 80 ms per connect, the driver's cost and not the store's.
 
-MongoModule::for_root(uri, "mydb")
-    .with_startup_check(StartupCheck::default().attempts(5))
-```
-
-`StartupCheck` builders: `.attempts(u32)`, `.delay(Duration)`, `.timeout(Duration)`.
-
-Opt out with `.without_startup_check()` — the application then starts without contacting MongoDB, and failures surface where the database handle is first used. Worth taking when a readiness probe already reports the database and the application should stay up while it recovers.
-
-A named connection (see below) runs the same check and reports failures under its name.
-
-## Injecting the database
-
-The default connection's `Database` is injected by type — no token string needed:
-
-```rust
-use mongodb::{Database, Collection, bson::doc};
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct User {
-    #[serde(rename = "_id", skip_serializing_if = "Option::is_none")]
-    pub id: Option<mongodb::bson::oid::ObjectId>,
-    pub name: String,
-    pub email: String,
-}
-
-#[injectable]
-pub struct UsersService {
-    #[inject]
-    db: Database,
-}
-
-impl UsersService {
-    fn collection(&self) -> Collection<User> {
-        self.db.collection("users")
-    }
-
-    pub async fn find_all(&self) -> mongodb::error::Result<Vec<User>> {
-        use futures::StreamExt;
-        let cursor = self.collection().find(doc! {}).await?;
-        cursor.collect::<Vec<_>>().await.into_iter().collect()
-    }
-
-    pub async fn create(&self, name: String, email: String) -> mongodb::error::Result<String> {
-        let user = User { id: None, name, email };
-        let result = self.collection().insert_one(user).await?;
-        Ok(result.inserted_id.to_string())
-    }
-}
-```
-
-`Database` is `Clone` — all clones share the same connection pool managed by the underlying `Client`.
-
-## Multiple connections
-
-`for_root_named` registers an additional connection under a string name. The name is the **first** argument, ahead of the URI and database name:
-
-```rust
-#[module(
-    imports: [
-        MongoModule::for_root("mongodb://localhost:27017", "app"),
-        MongoModule::for_root_named("analytics", "mongodb://localhost:27017", "analytics"),
-    ],
-)]
-pub struct AppModule;
-```
-
-```rust
-#[injectable]
-pub struct ReportsService {
-    #[inject]
-    db: Database,             // default connection
-    #[inject("analytics")]
-    analytics: Database,      // named connection
-}
-```
-
-Names are global identifiers — two connections cannot share one, even across different integration crates. Two unnamed `for_root` calls with different config are refused at startup (one would shadow the other with no error), so every connection past the first needs a name. A named connection registers the database handle only; the `health` feature's indicator stays on the default `for_root` connection.
-
-## Using env vars
-
-```rust
-#[module(
-    imports: [
-        MongoModule::for_root(
-            std::env::var("MONGO_URI").expect("MONGO_URI must be set"),
-            std::env::var("MONGO_DB").unwrap_or_else(|_| "myapp".to_string()),
-        ),
-    ],
-)]
-pub struct AppModule;
-```
-
-## Shutdown
-
-`MongoModule` calls `client.shutdown().await` when `app.close()` is called, allowing in-flight operations to complete before the connection pool is drained.
-
-## Health checks
-
-Enable the `health` feature to have `for_root` also register a `MongoHealthIndicator`, which exposes `ping_check(key)` for use with `ulo-health`. The indicator shares the registered database handle — enabling `health` opens no second client — and resolves it lazily on each check. See [Health checks](/docs/techniques/health).
-
-## API reference
-
-```rust
-use ulo_db_mongodb::MongoModule;
-
-MongoModule::for_root(
-    uri: impl Into<String>,
-    db_name: impl Into<String>,
-) -> CheckedModule
-
-MongoModule::for_root_named(
-    name: impl Into<String>,
-    uri: impl Into<String>,
-    db_name: impl Into<String>,
-) -> CheckedModule
-```
-
-The returned `CheckedModule`:
-- has identity base `MongoModule`, fingerprinted by the URI and database name; the rendered key is `MongoModule#<16 hex digits>`, which is what startup errors print and what `get_module_by_id` accepts
-- provides `mongodb::Database` — by type for `for_root`, under the `name` token for `for_root_named`
-- exports `Database`
-- is **global** (no need to import into feature modules)
-- carries the startup check — reconfigure with `.with_startup_check(StartupCheck)`, drop it with `.without_startup_check()`
-
-Re-exports available from `ulo_db_mongodb`:
-- `mongodb::Collection`
-- `mongodb::Database`
-- `mongodb::bson::Document`
-- `mongodb::bson::doc` (macro)
-- `mongodb::bson::oid::ObjectId`
-- `mongodb::error::Error as MongoError`
-- `mongodb::options::FindOptions`
+No test exercises a TLS connection to MongoDB.

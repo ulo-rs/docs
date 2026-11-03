@@ -1,210 +1,148 @@
 ---
-title: Quick Start
-description: "From a .proto file to a running gRPC server with DI — proto compilation, the ulo-build step, #[controller] + #[grpc_methods], and module wiring."
+title: Quick start
+description: A gRPC service from a .proto file to a running server, with a guard and a domain error.
 ---
 
-This walkthrough builds a single-method gRPC service backed by an injected provider. Dependencies are listed in the [overview](/docs/grpc#installation).
+This page builds `examples/29-grpc-service`: a `Catalog` service with a unary method, a server-streaming method, a guard that reads the call's metadata, and an error that reaches the caller as a status code plus `google.rpc` details.
 
-<Steps>
+## 1. Dependencies
 
-<Step>
+```toml title="Cargo.toml"
+[dependencies]
+ulo = "0.1.0-alpha.2"
+ulo-grpc = "0.1.0-alpha.2"
+ulo-runtime-tokio = "0.1.0-alpha.2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+futures-util = "0.3"
+# What the generated code names.
+prost = "0.14"
+tonic = { version = "0.14", default-features = false, features = ["channel", "codegen"] }
+tonic-prost = "0.14"
 
-### Define the contract
+[build-dependencies]
+ulo-build = "0.1.0-alpha.2"
+```
 
-`proto/orders.proto`:
+{/* unverified: versions replace the example's workspace and path dependencies */}
 
-```protobuf
+## 2. The contract
+
+```proto title="proto/catalog.proto"
 syntax = "proto3";
-package ulo_examples.orders;
 
-service Orders {
-    rpc Create (CreateOrderRequest) returns (CreateOrderResponse);
+package catalog.v1;
+
+service Catalog {
+  rpc GetItem(GetItemRequest) returns (Item);
+  rpc ListItems(ListItemsRequest) returns (stream Item);
 }
 
-message CreateOrderRequest { string item = 1; uint32 qty = 2; }
-message CreateOrderResponse { uint64 id = 1; string status = 2; }
+message GetItemRequest {
+  string id = 1;
+}
+
+message ListItemsRequest {
+  uint32 limit = 1;
+}
+
+message Item {
+  string id = 1;
+  string name = 2;
+}
 ```
 
-</Step>
-
-<Step>
-
-### Compile it in build.rs
-
-Two steps, in order. `tonic-prost-build` compiles the proto into messages and a service trait; `ulo_build::shapes` then reads that trait and writes what each method carries beside it.
+## 3. The build step
 
 ```rust title="build.rs"
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tonic_prost_build::compile_protos("proto/orders.proto")?;
-    ulo_build::shapes("ulo_examples.orders")?;
+    ulo_build::configure().compile(&["proto/catalog.proto"], &["proto"])?;
+    println!("cargo::rerun-if-changed=proto/catalog.proto");
     Ok(())
 }
 ```
 
-`shapes` takes the same string `tonic::include_proto!` takes, and rewrites the file that macro includes in place: for a service `Orders` it appends an `orders_ulo` module of marker types beside the `orders_server` module tonic wrote, one per rpc. `#[grpc_methods]` projects each method's request type through those markers — a macro runs before name resolution and cannot resolve a type it reads off a handler, so this is where the wire shape comes from. Skip the line and the macro expands to a path that does not exist.
+`ulo-build` runs tonic's code generator with a vendored `protoc`, so none needs installing; a `PROTOC` environment variable wins when set. It writes the messages, a client per service and, beside them, a marker type per method under a module named after the service: `pb::catalog::GetItem` and `pb::catalog::ListItems` here, next to `pb::catalog_client`. No server trait is generated.
 
-Re-running is safe: a second `shapes` call replaces its own section rather than appending another. A file with no service trait in it is an error, not a no-op.
+`configure()` also takes `out_dir(..)`, `build_client(false)` and `file_descriptor_set_path(..)`, which [Operations](/docs/grpc/operations) uses for reflection.
 
-The first step requires `protoc` on the build machine. To vendor it instead (via the `protoc-bin-vendored` build-dependency):
+## 4. The service
 
-```rust title="build.rs"
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let protoc = protoc_bin_vendored::protoc_bin_path()?;
-    // SAFETY: build.rs is single-threaded; setting an env var here is fine.
-    unsafe {
-        std::env::set_var("PROTOC", protoc);
-    }
-    tonic_prost_build::compile_protos("proto/orders.proto")?;
-    ulo_build::shapes("ulo_examples.orders")?;
-    Ok(())
-}
-```
-
-For a trait tonic did not write — hand-written, or built through `tonic_build::manual` — use `ulo_build::shapes_in_file(path)` and point it at the file that holds the trait.
-
-</Step>
-
-<Step>
-
-### Write the service
-
-`tonic::include_proto!` pulls the generated code into a module. The service is a `#[controller]` struct; its handlers go in an inherent impl marked with the proto trait they serve.
-
-```rust
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-use ulo::extractors::Payload;
-use ulo::{controller, grpc_methods, injectable, module, new, UloFactory};
-
-mod orders_pb {
-    tonic::include_proto!("ulo_examples.orders");
+```rust title="src/lib.rs"
+pub mod pb {
+    ulo_grpc::include_proto!("catalog.v1");
 }
 
-// An ordinary provider — nothing gRPC-specific about it.
 #[injectable]
-pub struct OrdersCounter {
-    seq: Arc<AtomicU64>,
-}
+pub struct CatalogService;
 
-impl OrdersCounter {
-    #[new]
-    pub fn new() -> Self {
-        Self { seq: Arc::new(AtomicU64::new(1000)) }
+#[routes]
+#[guards(grpc = TokenGuard)]
+impl CatalogService {
+    #[ulo_grpc::method(pb::catalog::GetItem)]
+    async fn get_item(&self, req: Message<pb::GetItemRequest>) -> Result<pb::Item, ItemError> {
+        let id = req.0.id;
+        if id.is_empty() {
+            return Err(ItemError::EmptyId);
+        }
+        ITEMS.iter().find(|(known, _)| *known == id).map(|(id, name)| item(id, name)).ok_or(ItemError::Missing(id))
     }
 
-    fn next_id(&self) -> u64 {
-        self.seq.fetch_add(1, Ordering::SeqCst)
+    #[ulo_grpc::method(pb::catalog::ListItems)]
+    async fn list_items(&self, req: Message<pb::ListItemsRequest>) -> impl Stream<Item = Result<pb::Item, ItemError>> {
+        let limit = if req.0.limit == 0 { ITEMS.len() } else { req.0.limit as usize };
+        stream::iter(ITEMS.iter().take(limit).map(|(id, name)| Ok(item(id, name))))
     }
 }
 
-// The failure a handler answers with. `kind()` decides the wire code:
-// BadRequest is INVALID_ARGUMENT here, 400 on HTTP.
-#[derive(Debug, ulo::Error)]
-enum OrderError {
-    #[error_kind(BadRequest)]
-    InvalidQty { qty: u32 },
-}
+#[module(controllers = [CatalogService], providers = [TokenGuard])]
+pub struct AppModule;
+```
 
-impl std::fmt::Display for OrderError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidQty { qty } => write!(f, "qty must be positive, got {qty}"),
+The attribute checks the handler's signature against the marker at compile time: a request type that is not the method's, or a unary handler returning a stream, does not compile. What a handler may return is covered in [Call shapes](/docs/grpc/streaming).
+
+The guard is an ordinary `Guard<Grpc>`:
+
+```rust title="src/lib.rs"
+impl Guard<Grpc> for TokenGuard {
+    async fn can_activate(&self, cx: &GrpcCx) -> Result<bool, BoxError> {
+        match cx.metadata().get("authorization") {
+            Some(TOKEN) => Ok(true),
+            _ => Err(CallError::unauthorized("Bearer").into()),
         }
     }
 }
-
-impl std::error::Error for OrderError {}
-
-// #[inject] fields resolve from the module's providers.
-#[controller]
-pub struct OrdersGrpcService {
-    #[inject]
-    counter: OrdersCounter,
-}
-
-// The proto trait is the argument. The macro writes the trait impl around
-// these handlers and registers the service with the adapter at bind time.
-#[grpc_methods(orders_pb::orders_server::Orders)]
-impl OrdersGrpcService {
-    #[grpc_method]
-    async fn create(
-        &self,
-        Payload(req): Payload<orders_pb::CreateOrderRequest>,
-    ) -> Result<orders_pb::CreateOrderResponse, OrderError> {
-        if req.qty == 0 {
-            return Err(OrderError::InvalidQty { qty: req.qty });
-        }
-        Ok(orders_pb::CreateOrderResponse {
-            id: self.counter.next_id(),
-            status: format!("created:{}", req.item),
-        })
-    }
-}
 ```
 
-Four rules govern that impl:
+See [Enhancers](/docs/grpc/enhancers) and [Errors and status](/docs/grpc/error-handling).
 
-- **Each handler is marked.** `#[grpc_method]` for a single reply, `#[grpc_stream]` for a streaming one. Anything unmarked stays exactly as written — the constructor, `#[on_*]` lifecycle hooks, private helpers.
-- **Every rpc the proto declares needs a handler.** The generated trait has no default bodies, so a missing one is an unimplemented-trait error at the impl.
-- **Every parameter is an extractor**, in any order: `Payload<T>` for the message, `Inbound<T>` for the caller's stream, `Extensions` for the execution's bag, `ulo_grpc::GrpcRequest<T>` for the whole tonic request, or any [custom extractor](/docs/extractors/custom) over `GrpcContext`. The one parameter the macro reads by spelling is `&GrpcContext`, which passes through as the context itself rather than being extracted from it. Those first three all take the request, and it is taken once: two of them in one handler is a compile error naming both.
-- **The answer is your own type.** The reply message, or `Result<Reply, E>` where `E` implements `ulo::Error`. Return `tonic::Response<T>` instead of the bare reply to set reply metadata; drop the `Result` entirely for a handler that cannot fail.
+## 5. Serving
 
-Nothing needs importing from the generated module. The macro names the trait's siblings — the `OrdersServer` wrapper and the `orders_ulo` shapes — through the qualified path in the attribute.
-
-`#[controller]` makes the struct a dispatch target: it goes in a module's `controllers` list like an HTTP or RPC controller, and it is not injectable. It is a singleton unless a dependency is request-scoped, in which case it auto-elevates and is built per call. There is no `OrdersServer::new(...)` and no `adapter.add_service(...)` in user code; the `controllers` entry is the entire wiring story.
-
-Two attribute options cover a generated layout that differs from the usual one. `#[grpc_methods(orders_pb::orders_server::Orders, server = path::to::OrdersServer)]` points at a wrapper with a non-standard name or location, and `shapes = path::to::orders_ulo` points at a companion module written somewhere other than beside the trait.
-
-</Step>
-
-<Step>
-
-### Wire the module and start
-
-```rust
-#[module(controllers: [OrdersGrpcService], providers: [OrdersCounter])]
-struct AppModule;
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() {
-    let local = tokio::task::LocalSet::new();
-    local.run_until(async move {
-        let addr: SocketAddr = "127.0.0.1:50051".parse().unwrap();
-        let mut app = UloFactory::create(AppModule).await.unwrap();
-        app.use_grpc_adapter(ulo_grpc::GrpcAdapter::new(addr)).unwrap();
-        app.start().await.unwrap();
-    }).await;
+```rust title="src/main.rs"
+let app = ex_29_grpc_service::builder()
+    .runtime(Tokio::current())
+    .wire()?
+    .connect()
+    .await?
+    .bind(Server::new(format!("127.0.0.1:{port}")))
+    .listen()
+    .await?;
+for bound in app.addresses() {
+    println!("listening on http://{}", bound.addr);
 }
+app.serve(shutdown_signal()).await?;
 ```
 
-### The LocalSet requirement
-
-`UloFactory` and the application it builds are `!Send` — the DI container is `Rc`-based. Every gRPC example and integration test in the repository runs under `#[tokio::main(flavor = "current_thread")]` with a `tokio::task::LocalSet`, as above. Use this pattern for gRPC `main` functions; the remaining pages in this section assume it and show only the code inside `run_until`.
-
-</Step>
-
-<Step>
-
-### Smoke-test with grpcurl
-
-```bash
-grpcurl -plaintext \
-    -d '{"item":"keyboard","qty":3}' \
-    -proto proto/orders.proto -import-path proto \
-    127.0.0.1:50051 ulo_examples.orders.Orders/Create
+```
+cargo run -p ex-29-grpc-service
+grpcurl -plaintext -H 'authorization: Bearer open' -d '{"id":"a1"}' \
+  -import-path examples/29-grpc-service/proto -proto catalog.proto \
+  127.0.0.1:50051 catalog.v1.Catalog/GetItem
 ```
 
-```json
-{
-  "id": "1000",
-  "status": "created:keyboard"
-}
-```
+The server listens on `PORT`, 50051 unless set. Any gRPC client reaches it. The example's tests call it through the generated `CatalogClient`; `tests/service.rs` covers replies, the guard on both methods and the details decoded from the trailer.
 
-A complete runnable version — including a guard, an interceptor, and an error handler — lives at `examples/grpc_service.rs` in the repository (`cargo run --example grpc_service`).
+## Where to go next
 
-</Step>
-
-</Steps>
+- [Call shapes](/docs/grpc/streaming): the other two shapes, whole-request access and reply metadata.
+- [Operations](/docs/grpc/operations): TLS, health, reflection and limits.
+- [Client](/docs/grpc/client): calling another gRPC service from a handler.

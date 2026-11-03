@@ -1,44 +1,70 @@
 ---
 title: Request Lifecycle
-description: How a request moves through middleware, guards, interceptors, the handler, and back.
+description: The one pipeline every transport runs a call through, in the order it runs.
 ---
 
-Every request travels through a predictable sequence of processing layers before the route handler runs, and through a symmetric sequence on the way back out.
+Every call, on every transport, goes through the same pipeline. A transport opens an execution for the call, builds its context, and hands the handler to `dispatch`, which runs guards, interceptors, the controller and the handler, and offers any error to the error handlers. The roles are the same traits everywhere: `Guard<T>`, `Interceptor<T>` and `ErrorHandler<T>`, plus a pre-dispatch `Middleware` on HTTP and gRPC. `T` is the transport marker (`Http`, `Rpc`, `Ws`, `Grpc`).
 
-## The sequence
+## The order of one call
 
-<RequestPipeline />
+For an HTTP request:
 
-Middleware and interceptors wrap what is inside them and see the response on the way out. Guards run on the way in only.
+1. **Admission.** Over the server's in-flight limit, the request gets a 503 before an execution opens. See [Limits and timeouts](/docs/techniques/limits).
+2. **Pre-dispatch, unscoped entries.** CORS, tower layers and middleware declared without a path scope run first, in the order written. They see requests no route matches and can rewrite the path.
+3. **Routing.** The router picks the handler, or none.
+4. **Pre-dispatch, scoped entries.** Entries whose path scope matches the request run next, still before any guard.
+5. **Guards.** Global, then controller, then method, in the order written within each tier. Each guard is built only once the one before it admits.
+6. **Interceptors.** Built after every guard has admitted, then nested around the handler in the same order: the global interceptor is outermost.
+7. **The handler.** The controller is built, extraction runs for each parameter in order, and the method runs.
+8. **Error handlers.** An error from any of steps 2 to 7, a guard's refusal and a caught panic included, is offered to the error handlers: method tier, then controller tier, then global tier, the last declared first within a tier. The first handler that answers `Ok` claims the error.
 
-## Layer responsibilities
+Both pre-dispatch sub-steps run inside the error chain, so an entry's `Err` reaches the error handlers. On a request no route matches, only the global tier applies. The order of steps 5 to 8 is pinned by `tests/enhancers.rs` in `examples/16-http-enhancers`:
 
-| Layer | Runs when | Can block? | Has response access? |
-|-------|-----------|-----------|----------------------|
-| Middleware | Global: before routing. Route-scoped: after routing | Yes (return a response or `Err`) | Yes (after `next.run()`) |
-| Guards | Before interceptors and handler | Yes (return `false`) | No |
-| Interceptors | Around handler | Yes (skip calling `next.run`) | Yes (both sides) |
-| Error handlers | On a handler error, a guard rejection, a middleware `Err`, a caught panic, or a call nothing routes | — | Produce the response |
+```text
+guard global, guard role: admitted, guard controller, guard method,
+global in, controller in, method in, handler, method out, controller out, global out
+```
 
-## Contexts and transports
+An error no handler claims is rendered by the transport. [Error Handling](/docs/request-lifecycle/error-handling) lists the renderings.
 
-Enhancers are generic over the per-request context. `Guard<HttpContext>` runs on HTTP routes; `Guard<RpcContext>`, `Guard<WsContext>`, and `Guard<GrpcContext>` run on RPC, WebSocket, and gRPC. The same struct can implement a trait for several contexts and serve all of those transports. Interceptors and error handlers follow the same pattern; all three roles run on all four transports.
+RPC and WebSocket have no pre-dispatch stage: a pattern or an event is matched inside the framework, and guards and interceptors cover what middleware would. gRPC has its own, `PreDispatch<Grpc>`, scoped by method path; see [gRPC](/docs/grpc).
 
-## Scope levels
+## One role, one trait per transport
 
-Guards, interceptors, and error handlers apply at three scopes, in execution order:
+Each role is generic over the transport:
 
-1. **Global** — registered per transport on `UloFactory`. Guards and interceptors take `use_global_{http,rpc,ws,grpc}_{guards,interceptors}`; error handlers take `use_global_{http,rpc,ws,grpc}_error_handler`. Middleware has a single global registration, `use_global_middleware`, because it is HTTP-only.
-2. **Controller** — `#[use_guards]` etc. on the `#[routes]` impl block (or `#[patterns]` / `#[subscriptions]` / `#[grpc_methods]`), applies to every handler in it
-3. **Method** — the same attributes on a specific handler
+| Role | Trait | Runs |
+|------|-------|------|
+| Pre-dispatch | `Middleware`, declared on `PreDispatch` | before routing, or right after it, before any guard |
+| Guard | `Guard<T>` | before interceptors; answers `Result<bool, BoxError>` |
+| Interceptor | `Interceptor<T>` | around the handler; sees the reply on the way out |
+| Error handler | `ErrorHandler<T>` | on any error, method tier first |
 
-All levels run, in that order. Method-level runs *in addition to* controller-level and global, not instead. Error handlers run in the opposite direction — most specific first (method → controller → global), with the first claim winning.
+A type implements the role for each transport it serves. A handler's enhancers are checked against the handler's own transport at compile time, so a guard that does not implement `Guard<Rpc>` cannot be named on an RPC handler. [Guards](/docs/request-lifecycle/guards#one-guard-for-several-transports) shows one type guarding an HTTP route and an RPC message (`examples/41-one-guard-two-transports`).
 
-## Sections in this chapter
+## Tiers and how they are declared
+
+An enhancer is declared at one of three tiers, and the tiers stack global, then controller, then method:
+
+- **Global**: an `into` list in `#[module(providers = [..])]`, contributing under a role key such as `AnyGuard<Http>`.
+- **Controller**: `#[guards(..)]`, `#[interceptors(..)]` and `#[error_handlers(..)]` on the `#[routes]` impl. Each applies to every handler in the impl, and an entry that lacks the role for one handler's transport is a compile error. `#[guards(http = AuthGuard)]` scopes the entry to the impl's HTTP handlers.
+- **Method**: the same attributes on one handler.
+
+Each entry is written one of three ways, and the written order is the run order whichever spelling an entry uses:
+
+| Spelling | Example | Built |
+|----------|---------|-------|
+| a type | `#[guards(RoleGuard)]` | through the container, in the type's scope |
+| a value | `#[guards(value = RateLimit::per_second(100))]` | once, shared by every call |
+| a closure | `#[guards(with = \|trace: Dep<Trace>\| Stamp::new("method", trace))]` | by the closure, its parameters resolved from the container; per call when a parameter reads execution data such as `Ext<T>`, and `with(execution) = \|\| ..` forces it |
+
+`examples/16-http-enhancers/src/lib.rs` uses all three tiers, and `crates/ulo-codegen-tests/tests/enhancers.rs` holds the `value =` form.
+
+## In this chapter
 
 <Cards>
-  <Card title="Middleware" href="/docs/request-lifecycle/middleware" description="Wrapping requests before and after routing, route patterns, and Tower layers." />
-  <Card title="Guards" href="/docs/request-lifecycle/guards" description="Authorization checks that answer true or false, and what a rejection produces." />
-  <Card title="Interceptors" href="/docs/request-lifecycle/interceptors" description="Logic wrapped around the handler that can transform the response or skip it." />
-  <Card title="Error Handling" href="/docs/request-lifecycle/error-handling" description="Domain errors, the #[catch] chain, framework events, and panic recovery." />
+  <Card title="Middleware" href="/docs/request-lifecycle/middleware" description="The pre-dispatch stage: scoped middleware, tower layers, and values handed to handlers." />
+  <Card title="Guards" href="/docs/request-lifecycle/guards" description="Admit or refuse a call before anything is built beyond the guard itself." />
+  <Card title="Interceptors" href="/docs/request-lifecycle/interceptors" description="Wrap the handler and see the reply on the way out." />
+  <Card title="Error Handling" href="/docs/request-lifecycle/error-handling" description="Domain errors, problem details, the handler chain, and panics." />
 </Cards>

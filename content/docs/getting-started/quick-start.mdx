@@ -1,206 +1,215 @@
 ---
 title: Quick Start
-description: Build a working Ulo application end-to-end in minutes.
+description: One module, one controller and one route, served on tokio and hyper.
 ---
 
-This guide walks through building a small REST API with a user resource. By the end you'll have a running server with a controller, a service, and proper module wiring.
+This page builds `examples/01-hello` in one file. It needs Rust 1.88 or later.
 
-## Project setup
-
-Scaffold a project with the CLI, then add serde for the data types in this guide:
+## Create the project
 
 ```bash
-ulo new users_api
-cd users_api
-cargo add serde --features derive
-cargo add serde_json
+cargo new hello
+cd hello
 ```
 
-`ulo new` generates `src/main.rs` plus an `src/app/` directory holding the root module, a controller, and a service (see [Project Structure](/docs/getting-started/project-structure)). The next three steps replace the generated `app.service.rs`, `app.controller.rs`, and `app.module.rs` with the user resource.
+Replace `Cargo.toml` with the dependencies from [Installation](/docs/getting-started/installation), and set the edition:
 
-<Steps>
+```toml title="Cargo.toml"
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
 
-<Step>
-
-### Define a service
-
-Services hold business logic. The `#[injectable]` attribute sits on the struct and registers it with the DI container; methods live in a plain `impl` block.
-
-```rust title="src/app/app.service.rs"
-use serde::Serialize;
-use ulo::*;
-
-#[derive(Clone, Serialize)]
-pub struct User {
-    pub id: u32,
-    pub name: String,
-    pub email: String,
-}
-
-#[injectable]
-pub struct UserService;
-
-impl UserService {
-    pub fn find_all(&self) -> Vec<User> {
-        vec![
-            User { id: 1, name: "Alice".into(), email: "alice@example.com".into() },
-            User { id: 2, name: "Bob".into(), email: "bob@example.com".into() },
-        ]
-    }
-
-    pub fn find_one(&self, id: u32) -> Option<User> {
-        self.find_all().into_iter().find(|u| u.id == id)
-    }
-}
+[dependencies]
+ulo = "0.1.0-alpha.2"
+ulo-http = "0.1.0-alpha.2"
+ulo-http-hyper = "0.1.0-alpha.2"
+ulo-runtime-tokio = "0.1.0-alpha.2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-</Step>
-
-<Step>
-
-### Define a controller
-
-Controllers map HTTP routes to methods. `#[controller]` takes a base path and sits on the struct; dependencies are `#[inject]` fields. Route handlers live in a separate `impl` block marked `#[routes]`, with each method annotated by its HTTP verb and sub-path.
-
-```rust title="src/app/app.controller.rs"
-use serde::Deserialize;
-use ulo::extractors::{Json, Path};
-use ulo::*;
-
-use super::app_service::UserService;
-
-#[derive(Deserialize)]
-pub struct CreateUserDto {
-    pub name: String,
-    pub email: String,
-}
-
-#[controller("/users")]
-pub struct UserController {
-    #[inject]
-    service: UserService,
-}
-
-#[routes]
-impl UserController {
-    #[get("/")]
-    fn find_all(&self) -> Body {
-        Body::json(serde_json::json!(self.service.find_all()))
-    }
-
-    #[get("/{id}")]
-    fn find_one(&self, Path(id): Path<u32>) -> HttpResponse {
-        match self.service.find_one(id) {
-            Some(user) => HttpResponse::ok().json(serde_json::json!(user)).build(),
-            None => HttpResponse::not_found().build(),
-        }
-    }
-
-    #[post("/")]
-    fn create(&self, Json(dto): Json<CreateUserDto>) -> HttpResponse {
-        HttpResponse::created()
-            .json(serde_json::json!({ "name": dto.name, "email": dto.email }))
-            .build()
-    }
-}
-```
-
-`Body::json` and the `HttpResponseBuilder::json` method both take a `serde_json::Value` — wrap serializable types with `serde_json::json!(...)` (or `serde_json::to_value`).
-
-</Step>
-
-<Step>
-
-### Wire up the module
-
-Modules declare which controllers and services belong together. The generated `app.module.rs` already defines the root module — point it at the new types:
-
-```rust title="src/app/app.module.rs"
-use ulo::*;
-
-use super::app_controller::UserController;
-use super::app_service::UserService;
-
-#[module(
-  imports: [],
-  controllers: [UserController],
-  providers: [UserService],
-  exports: []
-)]
-impl AppModule {}
-```
-
-As the application grows, features get their own modules listed under `imports:` — `ulo generate resource <name>` scaffolds and wires one in a single step.
-
-</Step>
-
-<Step>
-
-### Start the server
-
-The generated `src/main.rs` needs no changes:
+## Write the application
 
 ```rust title="src/main.rs"
-use app::app_module::AppModule;
-use ulo::UloFactory;
-use ulo_http_axum::AxumAdapter;
+use ulo::{App, injectable, module, routes};
+use ulo_http_hyper::Server;
+use ulo_runtime_tokio::{Tokio, shutdown_signal};
 
-mod app;
+#[injectable]
+pub struct HelloController;
+
+#[routes]
+impl HelloController {
+    #[ulo_http::get("/")]
+    fn hello(&self) -> &'static str {
+        "Hello, ulo!"
+    }
+}
+
+#[module(controllers = [HelloController])]
+pub struct AppModule;
 
 #[tokio::main]
-async fn main() {
-    let mut app = UloFactory::new()
-        .create_with(AppModule)
-        .await.unwrap();
-
-    app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000))
-        .unwrap();
-
-    app.start().await.unwrap();
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = App::builder(AppModule)
+        .runtime(Tokio::current())
+        .wire()?
+        .connect()
+        .await?
+        .bind(Server::new("127.0.0.1:3000"))
+        .listen()
+        .await?;
+    for bound in app.addresses() {
+        println!("listening on http://{}", bound.addr);
+    }
+    app.serve(shutdown_signal()).await?;
+    Ok(())
 }
 ```
 
-`UloFactory::create(AppModule)` is a shorthand for `UloFactory::new().create_with(AppModule)` — use the explicit form when registering global guards, interceptors, or middleware on the factory first.
+The example splits this across `src/lib.rs` (the controller, the module and a `builder()` function) and `src/main.rs`, so its tests can start the same application on another port. `main` there also reads the port from `PORT`.
 
-Run it:
+## Run it
 
 ```bash
 cargo run
 ```
 
-Your API is now live:
-
 ```bash
-curl http://localhost:3000/users
-# [{"id":1,"name":"Alice","email":"alice@example.com"},...]
-
-curl http://localhost:3000/users/1
-# {"id":1,"name":"Alice","email":"alice@example.com"}
-
-curl -X POST http://localhost:3000/users \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Carol","email":"carol@example.com"}'
-# {"name":"Carol","email":"carol@example.com"}
+curl http://127.0.0.1:3000/
+# Hello, ulo!
 ```
 
-</Step>
+Ctrl-C ends the process: `shutdown_signal()` resolves on SIGINT or SIGTERM, and `serve` then drains in-flight requests and returns.
 
-</Steps>
+## What each part does
 
-## What happens at startup
+- `#[injectable]` makes `HelloController` a struct the container can build. A controller is declared the same way as a service.
+- `#[routes]` marks the impl whose methods are handlers. `#[ulo_http::get("/")]` names the transport and the route. A handler that returns a `&'static str` answers `200` with that text.
+- `#[module(controllers = [HelloController])]` binds the controller. Modules also take `imports`, `providers` and `exports`; see [Core Concepts](/docs/core-concepts).
+- `App::builder(AppModule).runtime(Tokio::current())` names the runtime. `wire()` checks the module graph and reports every problem at once. `connect()` builds the providers and runs their hooks. `bind(Server::new(..))` registers the HTTP server, `listen()` acquires its socket, and `serve(..)` runs until the signal future resolves.
+- `app.addresses()` returns the addresses bound, so `Server::new("127.0.0.1:0")` reports the port the operating system chose.
 
-When `create_with` (or `create`) is called, Ulo:
+## Add a service and typed requests
 
-1. Scans the module tree starting from `AppModule`
-2. Builds a dependency graph from all declared providers and controllers
-3. Instantiates everything in dependency order
-4. Runs `on_module_init` hooks
+A handler names what it needs in its signature. A provider is injected as `Dep<T>`, and extractors read and validate the request. This is `examples/15-http-requests` trimmed to two routes; it also needs `serde` with the `derive` feature in `Cargo.toml`.
 
-Then `use_http_adapter` registers every route from the module tree with the adapter, and `start()` runs `on_application_bootstrap` hooks, binds the socket, and serves until shutdown.
+```rust
+use std::sync::Mutex;
 
-## Next steps
+use serde::{Deserialize, Serialize};
+use ulo::{Dep, injectable, module, routes};
+use ulo_http::{Created, Json, Query, Valid, Validate};
 
-- [Project Structure](/docs/getting-started/project-structure) — how to organize a larger application
-- [Modules](/docs/core-concepts/modules) — deep dive into the module system
-- [Controllers](/docs/core-concepts/controllers) — all the route definition options
-- [Dependency Injection](/docs/core-concepts/dependency-injection) — how the container works
+#[derive(Clone, Serialize)]
+pub struct Note {
+    pub id: u32,
+    pub title: String,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct NewNote {
+    #[validate(length(min = 1, max = 20))]
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+pub struct Page {
+    pub limit: Option<usize>,
+}
+
+#[injectable]
+pub struct Notes {
+    #[injectable(default)]
+    all: Mutex<Vec<Note>>,
+}
+
+#[injectable]
+pub struct NotesController {
+    notes: Dep<Notes>,
+}
+
+#[routes]
+impl NotesController {
+    #[ulo_http::post("/notes")]
+    fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> {
+        let mut all = self.notes.all.lock().unwrap();
+        let note = Note { id: all.len() as u32 + 1, title: new.title };
+        all.push(note.clone());
+        Created::at(format!("/notes/{}", note.id), Json(note))
+    }
+
+    #[ulo_http::get("/notes")]
+    fn list(&self, Query(page): Query<Page>) -> Json<Vec<Note>> {
+        let all = self.notes.all.lock().unwrap();
+        Json(all.iter().take(page.limit.unwrap_or(usize::MAX)).cloned().collect())
+    }
+}
+
+#[module(providers = [Notes], controllers = [NotesController])]
+pub struct NotesModule;
+```
+
+`#[injectable(default)]` on a field gives the service its own state instead of an injected dependency. `Created::at` answers `201` with a `Location` header. A title outside 1 to 20 characters is refused with `422` before the handler runs.
+
+To serve it, import `NotesModule` from `AppModule`:
+
+```rust
+#[module(imports = [NotesModule], controllers = [HelloController])]
+pub struct AppModule;
+```
+
+A module lists the modules it imports under `imports`, as `examples/03-traits-and-qualifiers` does with `imports = [DbModule]`.
+
+The extractors, validation and typed errors are covered in [Extractors](/docs/extractors).
+
+## The same application on smol
+
+`examples/22-http-on-smol` is example 01 with the runtime and listener swapped. The module and controller are unchanged, and `Cargo.toml` takes the smol dependencies from [Installation](/docs/getting-started/installation). `main` differs in the runtime, the server type and the signal future. The example calls its own `builder()` and `server(..)` helpers where this listing writes their bodies out:
+
+```rust title="src/main.rs"
+use std::sync::Arc;
+
+use async_signal::{Signal as Os, Signals};
+use futures_util::StreamExt;
+use ulo::{App, Signal};
+use ulo_http_hyper::ServerOn;
+use ulo_listener_smol::SmolListener;
+use ulo_runtime_smol::{Executor, Smol};
+
+/// Resolves on the first SIGINT or SIGTERM.
+async fn shutdown_signal() -> Signal {
+    let mut signals = Signals::new([Os::Int, Os::Term]).expect("the signal handlers install");
+    match signals.next().await {
+        Some(Ok(Os::Term)) => Signal::new("SIGTERM"),
+        _ => Signal::new("SIGINT"),
+    }
+}
+
+fn main() -> Result<(), ulo::BoxError> {
+    let smol = Smol::new(Arc::new(Executor::new()));
+    smol.block_on(async {
+        let app = App::builder(AppModule)
+            .runtime(smol.clone())
+            .wire()?
+            .connect()
+            .await?
+            .bind(ServerOn::<SmolListener>::new("127.0.0.1:3000"))
+            .listen()
+            .await?;
+        for bound in app.addresses() {
+            println!("listening on http://{}", bound.addr);
+        }
+        app.serve(shutdown_signal()).await?;
+        Ok(())
+    })
+}
+```
+
+`ServerOn::<SmolListener>` is the hyper server over the smol listener. Nothing in the application runs on tokio's runtime; hyper pulls in only tokio's synchronisation primitives.
+
+## Next
+
+- [Project Structure](/docs/getting-started/project-structure): the larger starting point `ulo new` writes.
+- [Core Concepts](/docs/core-concepts): modules, providers, scopes.
+- [Request Lifecycle](/docs/request-lifecycle): guards, interceptors and error handlers.

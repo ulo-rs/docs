@@ -1,6 +1,6 @@
 ---
-title: Production Build
-description: Building and running Ulo applications in production.
+title: Production
+description: Release builds, configuration, graceful shutdown, health probes, systemd and a reverse proxy.
 ---
 
 ## Release build
@@ -9,87 +9,97 @@ description: Building and running Ulo applications in production.
 cargo build --release
 ```
 
-The compiled binary is in `target/release/<project-name>`. It has no runtime dependencies; ship the binary alone.
+The binary is `target/release/<package-name>`. The application's `main` chooses the runtime and the servers, so the binary needs no separate server process.
 
-## Environment configuration
+## Configuration
 
-Set required environment variables before starting:
-
-```bash
-export DATABASE_URL="postgresql://user:pass@db-host:5432/myapp"
-export JWT_SECRET="a-very-long-secret-key-at-least-32-chars"
-export PORT=8080
-export HOST=0.0.0.0
-
-./target/release/my_api
-```
-
-Or use a `.env` file (if your application loads it with the `dotenv` crate):
+A project made by `ulo new` reads `config/app.toml` from the working directory and layers environment variables named `APP_<SECTION>__<KEY>` over it. In a deployment the file holds defaults and the environment holds what differs:
 
 ```bash
-# .env.production
-DATABASE_URL=postgresql://...
-JWT_SECRET=...
-PORT=8080
+APP_SERVER__ADDRESS=0.0.0.0:8080 ./my-app
 ```
 
-## Graceful shutdown
+The `config/` directory has to be present in the working directory at run time. A source that cannot be read is reported by `wire()` with every other problem, and the process exits before any socket opens. See [Configuration](/docs/configuration) and [Project Structure](/docs/getting-started/project-structure).
 
-Ulo installs **no** signal handlers. A container runtime or systemd stops a process by sending SIGTERM and waiting; with nothing listening for it, the process is killed with requests in flight and the shutdown hooks never run.
-
-Wire it by taking a `ShutdownHandle` after `bind()` and calling `shutdown()` from a task that waits on the signal:
-
-```rust
-use tokio::signal::unix::{signal, SignalKind};
-
-app.bind().await?;
-
-let shutdown = app.shutdown_handle();
-tokio::spawn(async move {
-    let mut sigterm = signal(SignalKind::terminate()).expect("failed to listen for SIGTERM");
-    sigterm.recv().await;
-    tracing::info!("SIGTERM received, shutting down");
-    shutdown.shutdown();
-});
-
-app.run().await;
-```
-
-`shutdown()` takes no argument, and `before_application_shutdown` and `on_application_shutdown` receive `None` for their `signal` parameter on every path — log the signal name where you catch it.
-
-On the shutdown signal, `run()` closes the adapters first so in-flight requests drain, then runs the shutdown hooks in order: `on_module_destroy` → `before_application_shutdown` → `on_application_shutdown`. `ShutdownHandle` is cloneable and `shutdown()` is idempotent, so any task can trigger it.
-
-[Graceful shutdown](/docs/techniques/graceful-shutdown) covers the wiring in full — catching SIGINT and Windows Ctrl+C from the same task, and the rest of `ShutdownHandle`. The runnable version is [`examples/graceful_shutdown.rs`](https://github.com/ulo-rs/ulo/blob/master/examples/graceful_shutdown.rs).
+The examples read a single `PORT` variable instead and bind `127.0.0.1`.
 
 ## Listening on all interfaces
 
-For production, listen on `0.0.0.0` (all interfaces) rather than `127.0.0.1` (loopback only):
+A server binds the endpoint it is given. Inside a container or behind a proxy, bind `0.0.0.0`:
 
 ```rust
-app.use_http_adapter(AxumAdapter::new(), ("0.0.0.0", 8080)).unwrap();
-app.start().await?;
+.bind(Server::new("0.0.0.0:8080"))
 ```
 
-Or read the host and port from configuration:
+`listen()` prepares every server first, then acquires the sockets. Every server's configuration problem (a bad address, a TLS key that does not match its certificate) is reported together as one `StartupError`, before any port conflict can be. If any server fails to bind, the ones already bound are closed and the application does not serve.
+
+## Graceful shutdown
+
+`serve(signal)` runs until the signal future resolves or `close` is called. `ulo_runtime_tokio::shutdown_signal()` resolves on the first SIGINT or SIGTERM (Ctrl-C and Ctrl-Close on Windows) and yields a `Signal` named after it. `docker stop`, systemd and Kubernetes all send SIGTERM first, so the signal future is the whole wiring.
+
+`examples/10-shutdown` shows the knobs and the report:
+
+```rust title="examples/10-shutdown/src/lib.rs"
+pub fn builder() -> AppBuilder {
+    App::builder(AppModule).drain_timeout(DRAIN).shutdown_timeout(SHUTDOWN_CAP)
+}
+```
+
+```rust title="examples/10-shutdown/src/main.rs"
+let shutdown = app.serve(shutdown_signal()).await?;
+println!("closed on {}: {} abandoned", shutdown.signal, shutdown.abandoned);
+```
+
+The example sets `DRAIN` to 5 seconds and `SHUTDOWN_CAP` to 25 seconds.
+
+The sequence runs once per application, started by whichever trigger arrives first: the signal future, `close(signal)` on the application or on an `AppHandle`, or a server's `serve` ending while the application runs.
+
+1. `BeforeApplicationShutdown` hooks run in reverse connect order, while the application still serves normally. A service that deregisters from discovery does it here.
+2. Servers stop accepting. HTTP/2 and gRPC send GOAWAY, HTTP/1 closes idle keep-alive connections, and WebSocket closes idle connections with code 1001.
+3. The application waits for live executions to end on their own, up to `drain_timeout` (10 seconds when unset). Nothing is cancelled in this window, and new executions are refused.
+4. At the timeout, cancellation fires on every execution still alive and each is counted as abandoned. A request still held is answered `503` with `the server is shutting down`.
+5. `OnModuleDestroy` hooks run.
+6. Servers close their sockets, concurrently, each bounded by what is left of `shutdown_timeout`.
+7. `OnApplicationShutdown` hooks run.
+
+A handler can end its own work early by awaiting `ExecutionRef::draining()` (the `/watch` route of example 10).
+
+### Sizing the timeouts
+
+`drain_timeout` bounds step 3. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period, after which the process is killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, so 25 is the figure the design uses. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
+
+### The exit status
+
+`serve` returns `Result<Shutdown, ShutdownError>`. `Shutdown` holds the trigger's `signal`, the count of `abandoned` executions and `terminal_skipped`. Abandoned executions alone do not make the result an `Err`. A failure in the sequence does: a hook that timed out or panicked, a server whose `close` failed, or a server whose `serve` ended while the application was running. Because `main` in the examples returns `Result` and ends with `app.serve(..).await?`, such a shutdown exits non-zero.
+
+A server that dies at runtime starts the same sequence a signal would. The healthy servers drain, and `serve` returns `Err` naming the dead transport. `examples/10-shutdown` exercises this with a hand-written server (`src/dying.rs`).
+
+A `Restart=on-failure` policy therefore restarts an application whose transport died. A panic inside a server's `serve` is the exception: it is caught and starts the shutdown, as an `Err` does.
+
+### Detached tasks
+
+The drain tracks executions, not tasks. A background loop holding an `AppHandle` reads `handle.draining()` to stop pulling work, and runs each unit of work through `execute` so the drain waits for it.
+
+Disconnect handlers at shutdown are best effort: a connection still busy at the timeout has its cleanup refused, and none run on SIGKILL or an out-of-memory kill. State that outlives the process belongs in storage with a time to live.
+
+## Health probes
+
+`HealthModule` collects every health check that any module contributes, and `HealthHttp` serves `/health/live`, `/health/ready` and `/health/started` as `application/health+json`, with `200` for a pass and `503` for a failure. `ulo new` imports both for an HTTP project.
 
 ```rust
-let host = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
-let port: u16 = std::env::var("PORT")
-    .unwrap_or_else(|_| "8080".to_string())
-    .parse()
-    .expect("PORT must be a number");
-
-app.use_http_adapter(AxumAdapter::new(), (host, port)).unwrap();
-app.start().await?;
+m.import(HealthModule::new());
+m.import(HealthHttp::new());
 ```
 
-<Callout type="info" title="bind() is refuse-or-none">
-`start()` returns `Result<()>`. Underneath, `bind()` acquires sockets for **every** declared transport (HTTP, WebSocket, RPC, gRPC) and refuses if any of them fails: the error is a `StartupError` naming the transport, any sockets already acquired are closed, and nothing serves. Port conflicts, permission denials, and configuration errors surface here rather than panicking inside the server. Startup-hook failures surface earlier, as `StartupError::HookFailed` from `create`: an `on_module_init` that returns `Err`, or a database [startup check](/docs/database/seaorm#startup-check) that cannot reach its server.
-</Callout>
+When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness false, then waits its `lag` before servers stop accepting, so a load balancer can stop routing first. The lag defaults to zero. Leave it at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. `examples/34-health` shows the module, `lag` and the checks. See [Health checks](/docs/techniques).
 
-## Systemd service
+## Load limits
 
-A basic systemd unit file:
+Each server bounds the calls it holds in flight. HTTP's `max_inflight` defaults to 1,024, and a call over the limit is refused before routing, with `Retry-After` taken from `shed_retry_after` (one second when unset). `Count::Unlimited` removes the bound. `body_limit`, `header_timeout` and `handshake_timeout` are further `Server` options; see [HTTP Adapters](/docs/http-adapters).
+
+## systemd
+
+A service unit for a binary that handles SIGTERM through `shutdown_signal()`:
 
 ```ini
 [Unit]
@@ -100,90 +110,23 @@ After=network.target
 Type=simple
 User=api
 WorkingDirectory=/opt/myapp
-ExecStart=/opt/myapp/my_api
-EnvironmentFile=/opt/myapp/.env
+ExecStart=/opt/myapp/my-app
+Environment=APP_SERVER__ADDRESS=0.0.0.0:8080
 Restart=on-failure
 RestartSec=5s
+TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-```bash
-sudo systemctl enable myapp
-sudo systemctl start myapp
-sudo journalctl -u myapp -f
-```
+`systemctl stop` sends SIGTERM and waits `TimeoutStopSec` before SIGKILL, so `shutdown_timeout` belongs a few seconds under it. The default tracing subscriber of a `ulo new` project writes to stderr, which journald collects; `RUST_LOG` in the environment sets the filter.
 
-`systemctl stop` sends SIGTERM, so the [graceful shutdown wiring above](#graceful-shutdown) is what makes it a clean stop.
+To keep the port open across restarts, let systemd own the socket. See [Socket activation](/docs/deployment/socket-activation).
 
-One caveat on `Restart=on-failure`: a serve loop that dies at runtime closes the whole application — the remaining transports drain and the process exits **cleanly**, status 0. `on-failure` will not restart a clean exit, so use `Restart=always` if a self-closing application should come back.
+## Reverse proxy
 
-Logs reach `journalctl` without any setup: the framework's default `tracing` subscriber writes to stderr at `info` level, adjustable per deployment with `RUST_LOG` in the environment file. See [Logging](/docs/techniques/logging).
-
-## Socket activation
-
-systemd can own the listening socket and pass it to the service. The socket stays open across restarts, so requests arriving while the service is down wait in the kernel accept queue instead of being refused. Declare it in a `.socket` unit:
-
-```ini title="/etc/systemd/system/myapp.socket"
-[Socket]
-ListenStream=8080
-
-[Install]
-WantedBy=sockets.target
-```
-
-```bash
-sudo systemctl enable --now myapp.socket
-```
-
-systemd announces the inherited socket through `LISTEN_FDS`, which the framework does not read itself. Adopt the socket with the [`listenfd`](https://docs.rs/listenfd) crate and hand it to `use_http_adapter` as a `BindTarget`, keeping a fallback branch so the binary still runs on its own — under a debugger, in tests, or from `cargo run`:
-
-```rust
-use listenfd::ListenFd;
-use ulo::BindTarget;
-
-/// Take the inherited socket if there is one, otherwise bind normally.
-fn http_target() -> anyhow::Result<BindTarget> {
-    let mut fds = ListenFd::from_env();
-    match fds.take_tcp_listener(0)? {
-        Some(listener) => Ok(listener.into()),
-        None => Ok(("0.0.0.0", 8080).into()),
-    }
-}
-
-let mut app = UloFactory::new().create_with(AppModule).await?;
-app.use_http_adapter(AxumAdapter::new(), http_target()?)?;
-app.start().await?;
-```
-
-`ulo dev --listen` announces its socket over the same protocol, so this adoption code serves development and production unchanged — see the [development workflow](/docs/getting-started/development-workflow). All HTTP adapters accept a pre-bound listener except rocket, which refuses it at `bind()`. See [Bind targets](/docs/techniques/bind-targets) for the full `BindTarget` API.
-
-## Performance tuning (Axum / Tokio)
-
-```rust
-fn main() -> anyhow::Result<()> {
-    tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(num_cpus::get())
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let mut app = UloFactory::new().create_with(AppModule).await?;
-            app.use_http_adapter(AxumAdapter::new(), ("0.0.0.0", 8080)).unwrap();
-            app.start().await
-        })
-}
-```
-
-```toml title="Cargo.toml"
-[dependencies]
-num_cpus = "1"
-```
-
-## Reverse proxy (nginx)
-
-Run the Ulo server on a local port and proxy from nginx:
+Run the application on a local port and proxy from nginx:
 
 ```nginx
 server {
@@ -197,7 +140,6 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
-    # WebSocket support
     location /ws {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
@@ -207,8 +149,4 @@ server {
 }
 ```
 
-Enable HTTPS via Certbot:
-
-```bash
-sudo certbot --nginx -d api.example.com
-```
+TLS can end at the proxy, or at the application with `Server::tls` (see [HTTP Adapters](/docs/http-adapters) and `examples/20-http-tls`).

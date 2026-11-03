@@ -1,125 +1,94 @@
 ---
-title: Microservices Overview
-description: How Ulo handles inter-service communication through pluggable transport adapters and pattern-matched message routing.
+title: Overview
+description: RPC between services over TCP, UDP, NATS, Redis, MQTT, RabbitMQ or Kafka, with one set of handlers and one wire grammar.
 ---
 
-Ulo supports microservice communication through an **RPC transport layer** that is completely decoupled from HTTP. The same module and DI system used for HTTP controllers applies to RPC — services share one container, controllers get injected dependencies, lifecycle hooks run the same way.
+`ulo-rpc` serves controller methods to callers identified by a pattern string such as `calc.divide`. A caller sends a message and waits for the reply, or emits an event and waits for nobody. The same handlers run over seven links (TCP, UDP, NATS, Redis, MQTT, RabbitMQ, Kafka). The link is chosen where the server binds and where the client is built, and nothing in the controller changes.
 
-## How it works
+For contract-first services with `.proto` files, see [gRPC](/docs/grpc).
 
-An RPC application runs alongside (or instead of) an HTTP server. After creating the application, register a transport adapter and start:
+## A first server
 
-```rust
-use ulo::UloFactory;
-use ulo_rpc_tcp::TcpAdapter;
+A controller with one message and one event, served over TCP. This is `examples/25-rpc-basics`.
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let mut app = UloFactory::create(AppModule).await?;
-    app.use_rpc_adapter(TcpAdapter::new("0.0.0.0", 4000))?;
-    app.start().await?;
-    Ok(())
-}
+```toml title="Cargo.toml"
+[dependencies]
+ulo = "0.1.0-alpha.2"
+ulo-rpc = "0.1.0-alpha.2"
+ulo-rpc-tcp = "0.1.0-alpha.2"
+ulo-runtime-tokio = "0.1.0-alpha.2"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-HTTP and RPC can run on the same application instance:
+{/* unverified: versions replace the example's path dependencies */}
 
-```rust
-let mut app = UloFactory::create(AppModule).await?;
-app.use_http_adapter(AxumAdapter::new(), ("0.0.0.0", 3000))?;
-app.use_rpc_adapter(TcpAdapter::new("0.0.0.0", 4000))?;
-app.start().await?;
-```
-
-An application holds one RPC adapter — a second `use_rpc_adapter` call replaces the first. To serve the same controllers over two transports, create two application instances from the same module.
-
-gRPC is not part of this layer: it is contract-first — services and messages are declared in `.proto` files and known at compile time — which does not fit the pattern-string + payload model. It registers separately via `use_grpc_adapter` with the `ulo-grpc` crate.
-
-## Message routing
-
-Each RPC controller method is bound to a **pattern** — a string that identifies the operation. Inbound messages are dispatched to the handler whose pattern matches the message's pattern exactly. What the pattern maps to on the wire (TCP frame field, NATS subject, Redis channel, queue, topic) is the transport's choice.
-
-Two handler kinds exist:
-
-| Annotation | Direction | Handler return |
-|---|---|---|
-| `#[message_pattern("op")]` | Request-response — a reply is sent back | `Result<T, RpcError>` where `T` is `RpcData` or any `Serialize` type |
-| `#[message_pattern("op")]` | Request-response, many replies | `RpcHandlerResult` — the output passes through untouched, which is how a handler [streams](/docs/microservices/rpc-controllers#streaming-replies) |
-| `#[event_pattern("op")]` | Fire-and-forget — no reply | `Result<(), RpcError>` |
-
-Handlers, payload typing, errors, and enhancers are covered in [RPC Controllers](/docs/microservices/rpc-controllers).
-
-## Calling another service
-
-There is no client module to import. A client is one expression — a transport wrapped in an `RpcClient` — registered as an ordinary provider under a string token:
-
-```rust
-use ulo::{provider_value, RpcClient};
-use ulo_rpc_tcp::TcpClientTransport;
-
-#[module(
-    providers: [
-        InventoryService,
-        provider_value!(
-            "ORDERS_CLIENT",
-            RpcClient::new(TcpClientTransport::new("127.0.0.1", 4000))
-        ),
-    ],
-)]
-struct AppModule;
-```
-
-Inject it by that token wherever a service makes the call:
-
-```rust
+```rust title="src/lib.rs"
 #[injectable]
-pub struct InventoryService {
-    #[inject("ORDERS_CLIENT")]
-    orders: RpcClient,
+pub struct Calculator {
+    journal: Dep<Journal>,
 }
 
-impl InventoryService {
-    pub async fn get_order(&self, id: u64) -> Result<serde_json::Value, RpcClientError> {
-        self.orders
-            .send_json("order.get", &serde_json::json!({ "id": id }))
-            .await
+#[routes]
+impl Calculator {
+    #[ulo_rpc::message("calc.divide")]
+    async fn divide(&self, req: Payload<Divide>) -> Result<i64, CalcError> {
+        req.0.dividend.checked_div(req.0.divisor).ok_or(CalcError::DivideByZero)
+    }
+
+    #[ulo_rpc::event("calc.note")]
+    async fn note(&self, text: Payload<String>) -> Result<(), CalcError> {
+        self.journal.0.lock().expect("the journal is not poisoned").push(text.0);
+        Ok(())
     }
 }
 ```
 
-The token is what makes room for more than one: two clients of the same transport, or one transport pointed at two peers, differ only in the string they register under. When the address comes from configuration rather than a literal, register through a factory that takes the dependency it needs:
-
-```rust
-use ulo::{provider_factory, RpcClient};
-use ulo_rpc_nats::NatsClientTransport;
-
-provider_factory!("ORDERS_CLIENT", |config: ConfigService<AppConfig>| {
-    RpcClient::new(NatsClientTransport::new(config.get_ref().nats_url.clone()))
-})
+```rust title="src/main.rs"
+let app = ex_25_rpc_basics::builder()
+    .runtime(Tokio::current())
+    .wire()?
+    .connect()
+    .await?
+    .bind(Server::new(Tcp::new(format!("127.0.0.1:{port}"))))
+    .listen()
+    .await?;
+app.serve(shutdown_signal()).await?;
 ```
 
-`send` is request-response, `emit` is fire-and-forget, and `stream` opens a call whose reply is a sequence of frames. Every client transport connects lazily on the first call and defaults to a 5-second request-response timeout, overridable with `with_timeout`. A peer that is down cannot fail your boot; reaching a dead peer is an ordinary error at the call site. Call `connect()` in an `#[on_application_bootstrap]` hook when you would rather learn at startup.
+`runtime` names the runtime, `wire` builds the container, `connect` runs the init hooks, `bind` attaches a transport and `listen` acquires the sockets. See [Getting started](/docs/getting-started) for the sequence and [Core concepts](/docs/core-concepts) for modules and injection.
 
-Forwarding an inbound call's headers to an outbound one is a per-call decision: the handler holds the context, reads `ctx.headers()`, and attaches what it wants through `request(pattern).header(...)`. Nothing propagates on its own.
+## A first call
 
-The full client API — typed helpers, per-call headers, streaming, `connect`/`close` — is documented in [RPC Controllers](/docs/microservices/rpc-controllers#rpcclient).
+The client is a separate handle built over the same kind of link. From `examples/25-rpc-basics/tests/rpc.rs`:
 
-## Available transports
+```rust
+let client = RpcClient::new(Tcp::new(addr), Arc::new(Tokio::current()))?;
+let answer = client.request::<_, i64>("calc.divide", &Divide { dividend: 84, divisor: 2 }).await?;
+client.emit("calc.note", "carry the one").await?;
+```
 
-Each transport ships as its own crate with a server adapter and a client transport:
+An application usually receives its client through `RpcClientModule`; see [Client](/docs/microservices/client).
 
-| Transport | Crate | Pattern maps to | Request-response via |
-|---|---|---|---|
-| [TCP](/docs/microservices/tcp-adapter) | `ulo-rpc-tcp` | frame `pattern` field | correlation `id` on a persistent connection |
-| [UDP](/docs/microservices/udp-adapter) | `ulo-rpc-udp` | datagram `pattern` field | correlation `id`, one datagram per message |
-| [NATS](/docs/microservices/nats-adapter) | `ulo-rpc-nats` | subject | built-in reply-to inbox |
-| [Redis](/docs/microservices/redis-adapter) | `ulo-rpc-redis` | Pub/Sub channel | reply channel carried in a request envelope |
-| [RabbitMQ](/docs/microservices/rabbitmq-adapter) | `ulo-rpc-rabbitmq` | queue | AMQP `reply_to` + `correlation_id` |
-| [MQTT](/docs/microservices/mqtt-adapter) | `ulo-rpc-mqtt` | topic | MQTT v5 `response_topic` + `correlation_data` |
-| [Kafka](/docs/microservices/kafka-adapter) | `ulo-rpc-kafka` | topic | `ulo-reply-to` / `ulo-correlation-id` headers |
+## Choosing a link
 
-TCP and UDP are broker-less — the adapter is the server. The other five require the respective broker to be reachable from both sides.
+| Link | Crate | Delivery | Streamed shapes | Needs |
+| --- | --- | --- | --- | --- |
+| TCP | `ulo-rpc-tcp`, `ulo-rpc-tcp-smol` | the caller names the server | yes | nothing |
+| UDP | `ulo-rpc-udp` | the caller names the server | no | nothing |
+| NATS | `ulo-rpc-nats` | competing (queue group) | yes | a NATS server |
+| Redis | `ulo-rpc-redis` | every subscribed instance | yes | a Redis server; one server instance for requests |
+| MQTT | `ulo-rpc-mqtt` | competing (shared subscription) | yes | an MQTT v5 broker with shared subscriptions |
+| RabbitMQ | `ulo-rpc-rabbitmq` | competing (queue) | yes | a RabbitMQ broker |
+| Kafka | `ulo-rpc-kafka` | competing (consumer group) | yes | a Kafka broker; a C toolchain, since `rdkafka` builds librdkafka |
 
-All seven carry [streaming replies](/docs/microservices/rpc-controllers#streaming-replies) with the same frame grammar. What differs is how a caller says it has walked away: TCP and UDP send a cancel frame in-band on the call's own connection or socket, while the five broker transports publish the notice to a shared channel — `ulo.rpc.cancel` on NATS, RabbitMQ and Kafka, `ulo:rpc:cancel` on Redis, `ulo/rpc/cancel` on MQTT — that every server instance listens to. Each transport page states its own.
+All links except `ulo-rpc-tcp-smol` run on tokio. [Links](/docs/microservices/links) compares what differs when the same handlers move between them.
 
-Instead of binding their own socket, the TCP and UDP adapters can adopt one the caller already bound — `TcpAdapter::from_listener` / `UdpAdapter::from_socket` — for socket activation and zero-downtime restarts; see [Bind targets](/docs/techniques/bind-targets).
+## In this section
+
+- [RPC controllers](/docs/microservices/rpc-controllers): messages, events, payloads, errors and guards.
+- [Streaming](/docs/microservices/streaming): streamed requests, streamed replies and duplex calls.
+- [Client](/docs/microservices/client): `RpcClient`, `RpcClientModule`, headers and call options.
+- [Deadlines](/docs/microservices/deadlines): how a caller's remaining time travels with a call.
+- [Server](/docs/microservices/server): in-flight limits, queue limits and shutdown.
+- [Links](/docs/microservices/links), then one page per link.

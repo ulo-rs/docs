@@ -2,11 +2,22 @@
   "title": "Core Concepts",
   "pages": [
     "index",
+    "---Providers and injection---",
+    "providers",
+    "traits-and-qualifiers",
+    "collections-and-optional",
+    "scopes",
+    "---Modules---",
     "modules",
-    "controllers",
-    "services",
-    "dependency-injection",
-    "provider-patterns",
-    "lifecycle-hooks"
+    "configured-modules",
+    "dynamic-and-lazy-modules",
+    "---Running the application---",
+    "application-phases",
+    "lifecycle-hooks",
+    "shutdown",
+    "standalone-executions",
+    "---Diagnostics and the value API---",
+    "wiring-report",
+    "without-macros"
   ]
 }

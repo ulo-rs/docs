@@ -1,41 +1,88 @@
 ---
 title: Database
-description: Six integrations, each registering a connection handle you inject by type.
+description: A database is a module that reads its options from configuration, connects under a bound, contributes a health check and closes with the application.
 ---
 
-Every integration follows the same shape: call the integration's root constructor once in the root module — `for_root`, or the database-specific constructor for SQLx and Diesel — then inject the driver's own handle: `DatabaseConnection`, `Pool<Postgres>`, `Database`. Ulo does not wrap the driver, so the query API is the one the driver's own documentation describes.
+Each store crate supplies one module. Import it with the options it reads from a configuration section, and inject the library's own client by type. Ulo does not wrap the driver, so the query API is the one the driver's documentation describes.
 
-A DI token is the handle's fully-qualified type name, not the spelling in your `use` statement. `PgPool`, `Pool<Postgres>` and `sqlx::Pool<sqlx::Postgres>` are one token, so an alias or a qualified path reaches the same connection.
+`ulo-db` holds the policy every store shares, written once: the connect and retry loop, the health check, the migration lock and the close. A store crate supplies the pieces that name a driver.
 
-Five of the six run a reachability probe at startup and fail `create` with a redacted error rather than deferring the failure to the first query. Prisma is the exception, and its page says why.
+| Store | Module | Client you inject | URL schemes |
+| --- | --- | --- | --- |
+| [SQLx](/docs/database/sqlx) | `SqlxModule::<Postgres>`, `<MySql>`, `<Sqlite>` | `sqlx::PgPool`, `MySqlPool`, `SqlitePool` | `postgres://`, `mysql://`, `sqlite:` |
+| [SeaORM](/docs/database/seaorm) | `SeaOrmModule` | `DatabaseConnection` | as SQLx |
+| [Diesel](/docs/database/diesel) | `DieselModule::<Postgres>`, `<MySql>`, `<Sqlite>` | a deadpool `PgPool`, `MySqlPool`, `SqlitePool` | `postgres://`, `mysql://`, a SQLite path |
+| [MongoDB](/docs/database/mongodb) | `MongoModule` | `mongodb::Client` | `mongodb://`, `mongodb+srv://` |
+| [Redis](/docs/database/redis) | `RedisModule` | `ConnectionManager` | `redis://`, `rediss://` |
 
-<Cards>
-  <Card title="SeaORM" href="/docs/database/seaorm" description="An async ORM with entities and a query builder." />
-  <Card title="SQLx" href="/docs/database/sqlx" description="SQL strings checked against a live database at compile time." />
-  <Card title="Diesel" href="/docs/database/diesel" description="Schema-checked queries over diesel-async." />
-  <Card title="MongoDB" href="/docs/database/mongodb" description="The official driver's Database handle, registered and injectable." />
-  <Card title="Redis" href="/docs/database/redis" description="A managed ConnectionManager for caching and shared state." />
-  <Card title="Prisma" href="/docs/database/prisma" description="Wrapping a prisma-client-rust client as a provider." />
-</Cards>
+Every store crate needs the application to run on tokio. An application on another runtime fails `connect` with `ulo_db::UnsupportedRuntime`, wrapped in `ulo::Permanent`, naming the module and the runtime it was given.
 
-## Module or provider
+## One database
 
-An integration ships a module when something has to own a lifetime the container cannot infer from a constructor expression:
+This is `examples/35-db-sqlx`. The module reads the `database` section, applies the migrations in `migrations/`, and binds SQLx's own `PgPool`:
 
-- a connection or pool whose construction takes configuration beyond a URL
-- a startup check, so an unreachable server is refused at `create` rather than at first use
-- a shutdown hook with work to do beyond dropping
-- a health indicator sharing the registered connection
-- registration under a token the framework reserves, so two of them coexist (`for_root_named`)
-
-The database integrations own all five, which is what their root constructors are for.
-
-None of those true and it is a provider. A client dialled lazily is the usual case: one constructor expression, no pool, no startup check by design, and dropping the channel is closing it.
-
-```rust
-providers: [provider_factory!(OrdersClient<Channel>, || {
-    OrdersClient::new(Channel::from_static("http://orders:50051").connect_lazy())
-})]
+```rust title="examples/35-db-sqlx/src/lib.rs"
+fn register(&self, m: &mut ModuleDef<'_>) {
+    let store = SqlxModule::<Postgres>::from_config(&self.config, "database");
+    m.import(store.migrate(sqlx::migrate!("./migrations")));
+    m.import(HealthModule::new());
+    m.import(HealthHttp::new().detail(true));
+    m.provide::<Notes>();
+    m.controller::<NotesController>();
+}
 ```
 
-`provider_factory!` registers the value under its own type and a bare `#[inject]` resolves it, so the container owns when it is built and when it drops. Two of one type live side by side under string tokens, the same way `for_root_named` carries two connections. This is why no RPC or gRPC client ships a module of its own.
+A provider takes the pool as a dependency, and queries go through the library:
+
+```rust title="examples/35-db-sqlx/src/lib.rs"
+#[injectable]
+pub struct Notes {
+    pool: Dep<PgPool>,
+}
+
+impl Notes {
+    pub async fn all(&self) -> Result<Vec<Note>, sqlx::Error> {
+        let rows: Vec<(i64, String)> = sqlx::query_as("select id, title from notes order by id").fetch_all(&*self.pool).await?;
+        Ok(rows.into_iter().map(|(id, title)| Note { id, title }).collect())
+    }
+}
+```
+
+The options come from the [configuration](/docs/configuration) the application loaded in `main`. The example uses the environment alone:
+
+```rust title="examples/35-db-sqlx/src/lib.rs"
+pub fn config(env: Env, explicit: Values) -> Config {
+    Config::builder().source(env.prefix("APP_").separator("__")).source(explicit).load()
+}
+```
+
+```bash
+APP_DATABASE__URL=postgres://postgres:pw@127.0.0.1/postgres APP_DATABASE__MAX_CONNECTIONS=5 cargo run -p ex-35-db-sqlx
+```
+
+A module built in code, without a `Config`, uses `from_options(options)` instead of `from_config(&config, path)`.
+
+## What a store module does
+
+| Phase | What the module does |
+| --- | --- |
+| `wire` | Validates its options and records every problem, registers the URL and the URL's password as secrets, contributes its health check. |
+| `connect` | Checks the runtime's name, creates the client on the app's runtime, pings under the retry policy, runs migrations under a lock when asked. |
+| `listen`, drain | Nothing. In-flight requests keep using the client. |
+| destroy | Closes the client, after every transport has drained. |
+
+A URL of another engine, or a missing one, is refused by `wire()` before any connection is tried, and the report prints no part of the URL. The URL is a `Secret`, and its `Debug` is redacted.
+
+## Health
+
+Each store contributes a check that pings the database, named after the store and the section: `postgres@database` for a module read from the `database` section, and `postgres` for one built with `from_options`. See [Health checks](/docs/techniques/health). `.without_health_check()` leaves the check out.
+
+## Closing
+
+The pool closes in the module's destroy hook, which runs after the transports have drained. A query that was in flight when the drain began completes. The wait for connections to return is bounded by the destroy hook's timeout.
+
+<Cards>
+  <Card title="Connecting" href="/docs/database/connecting" description="The connect bound, retries, permanent failures and lazy modules." />
+  <Card title="Migrations" href="/docs/database/migrations" description="Running migrations at startup under a lock shared by replicas." />
+  <Card title="Several instances" href="/docs/database/multiple-instances" description="Two databases of one kind, told apart by qualifiers." />
+</Cards>

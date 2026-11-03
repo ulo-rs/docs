@@ -2,11 +2,13 @@
   "title": "Techniques",
   "pages": [
     "index",
+    "responses",
     "sse",
-    "health",
+    "limits",
+    "cors",
     "logging",
     "bind-targets",
     "graceful-shutdown",
-    "cors"
+    "health"
   ]
 }

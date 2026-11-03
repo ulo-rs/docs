@@ -1,52 +1,96 @@
 ---
-title: Logging
-description: The default tracing subscriber, RUST_LOG control, and bringing your own.
+title: Logging and Tracing
+description: The tracing spans every transport opens, W3C trace context across transports, and exporting both with OpenTelemetry.
 ---
 
-Ulo applications log out of the box. `UloFactory::create` — and `create_application_context` for CLI tools and workers — installs a default `tracing` subscriber before anything else runs: a fmt writer to **stderr**, filtered by `RUST_LOG`, defaulting to `info`.
+ulo emits `tracing` events and spans and installs no subscriber. The subscriber is the application's: `tracing_subscriber::fmt` for logs on stderr, an OpenTelemetry layer for traces, or both on one registry. The example is `examples/38-tracing`.
 
-## Controlling the level
+## One span per call
 
-`RUST_LOG` takes a [tracing `EnvFilter` directive](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html):
+Each transport wraps `dispatch` in a span named and attributed by the OpenTelemetry semantic conventions:
 
-```bash
-RUST_LOG=debug ./my_api                    # everything at debug
-RUST_LOG=my_api=debug,ulo=warn ./my_api   # per-crate levels
-RUST_LOG=off ./my_api                      # runtime silence
-```
+| Transport | Span name | Attributes |
+|-----------|-----------|------------|
+| HTTP | `GET /users/{id}` | `http.request.method`, `http.route`, `url.path`, `url.scheme`, `http.response.status_code` |
+| gRPC | `package.Service/Method` | `rpc.system = "grpc"`, `rpc.service`, `rpc.method`, `rpc.grpc.status_code` |
+| RPC | the pattern | `rpc.system`, `rpc.method`, and `messaging.system` on a broker |
+| WebSocket | the event, such as `chat.send`; `ws.connect` for the connect phase | `ws.event`, `url.path` on connect |
 
-Unset, the filter is `info`.
+Every span also carries `ulo.transport` (the transport's key) and `ulo.handler`. Under a mount prefix, the HTTP span name and `http.route` carry the full route.
 
-<FromNest>
-There is no injectable `Logger` and no `logger: [...]` option. `create` installs a
-`tracing` subscriber, the `tracing` macros are the print calls, and `RUST_LOG`
-sets the levels.
-</FromNest>
+## Trace context across transports
 
-## Bringing your own subscriber
+W3C Trace Context travels with the call. Each transport reads the incoming context before it opens the execution:
 
-The default installs via `try_init()`, which backs off when a global subscriber is already set. Install yours before `create` and it wins:
+| Transport | Read from | Written to, on an outgoing call |
+|-----------|-----------|---------------------------------|
+| HTTP | the request's `traceparent` and `tracestate` headers | not applicable; the framework has no HTTP client |
+| gRPC | the request metadata | the request metadata, by `ulo_grpc::outgoing` |
+| RPC | the frame's headers | the frame's headers, by `RpcClient` |
+| WebSocket | the handshake headers; each message takes the connection's context as its parent | not applicable |
+
+On a broker the headers travel as the broker's own, so a consumer that is not ulo reads them.
+
+With no tracing exporter installed, an incoming context is passed through exactly as received: a ulo service does not break a trace that crosses it. A participant that exports spans starts the span as a child of the incoming context, or as the root of a new trace when there is none. An invalid incoming `traceparent` counts as absent and the request still succeeds.
+
+An outgoing call names the execution it continues. This is how the context follows a call from one service to the next:
 
 ```rust
-#[tokio::main]
-async fn main() {
-    tracing_subscriber::fmt().json().init(); // yours — the default backs off
+// Hop 1, HTTP: `.within(&exec)` writes the execution's context into the RPC call.
+#[ulo_http::get("/quote/{sku}")]
+async fn quote(&self, Path(sku): Path<String>, exec: ExecutionRef) -> Result<Json<Quoted>, BoxError> {
+    let reserved: Reserved = self.stock.request("stock.reserve", &sku).within(&exec).await?;
+    /* .. */
+}
 
-    let mut app = UloFactory::create(AppModule).await.unwrap();
-    // ...
+// Hop 2, RPC: `outgoing` writes the execution's context into the gRPC call's metadata.
+#[ulo_rpc::message("stock.reserve")]
+async fn reserve(&self, sku: Payload<String>, exec: ExecutionRef) -> Result<Reserved, BoxError> {
+    let request = ulo_grpc::outgoing(&exec, Request::new(pb::QuoteRequest { sku: sku.0 }))?;
+    let price = (*self.pricing).clone().quote(request).await?.into_inner();
+    /* .. */
 }
 ```
 
-## Compiling it out
+A handler reads the context of its execution with `exec.trace()`, which gives a `TraceContext` with `traceparent()`.
 
-The default subscriber ships behind the default-on `logger` cargo feature, which gates the `tracing-subscriber` dependency:
-
-```toml title="Cargo.toml"
-ulo = { version = "0.2", default-features = false }
+```rust
+fn traceparent(exec: &ExecutionRef) -> String {
+    exec.trace().map(|trace| trace.traceparent()).unwrap_or_default()
+}
 ```
 
-`RUST_LOG=off` silences output at runtime without recompiling; `default-features = false` removes the dependency entirely.
+`traceparent` is reserved on a call made with `.within`: the client refuses a caller-set `traceparent` header on it, and a caller-set `tracestate` unless the context was originated by an exporter. A call without `.within` carries no context.
 
-## Where logs go
+`AppBuilder::trace(TraceMode::Off)` turns it all off: nothing is read or written, and `traceparent` is an ordinary header.
 
-The default writes human-readable lines to stderr, so `docker logs` and `journalctl` capture them with no configuration. TCP, UDP, and gRPC calls run inside an `rpc.request` span whose fields (`transport`, `pattern`, `id`, `peer`) every log line emitted from handlers and enhancers inherits — see [gRPC operations](/docs/grpc/operations) for the span shape. The broker transports (NATS, Redis, RabbitMQ, MQTT, Kafka) open no span, so lines from their handlers carry no call context unless you open one yourself.
+### What the example shows
+
+In `examples/38-tracing`, an HTTP edge calls an RPC service, which calls a gRPC service, as three apps in one process. A request carrying `traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01` is answered with the `traceparent` each hop saw. `tests/chain.rs` asserts:
+
+- the trace id is the one the caller sent, on all three hops;
+- each hop has a span of its own, and each span's parent is the span that called it;
+- the edge span's parent is the caller's span, marked remote;
+- with no incoming `traceparent`, the edge starts a trace: a root span, and the same new trace id on every hop below it.
+
+## Exporting with OpenTelemetry
+
+`ulo-otel` exports the spans the transports already open and adds none. `ulo-otel-otlp` sends them to a collector over HTTP. Install the exporter in `main`:
+
+```rust
+let otel = Otel::new(OtelOptions::from_env(&Env::process())?, OtlpExporter::http())?;
+tracing::subscriber::set_global_default(tracing_subscriber::registry().with(LevelFilter::INFO).with(otel.layer()))?;
+```
+
+and import its module in the root module, `m.import(otel.module())`, which binds the `TraceSource` that opens each span as a child of the incoming context and flushes the exporter at shutdown.
+
+- `OtelOptions::from_env` reads `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`. `OtelOptions::from_config(&config, path)` reads the same fields from a configuration section.
+- Sampling is parent-based: a remote parent whose sampled flag is clear exports nothing. `OTEL_TRACES_SAMPLER` accepts `parentbased_always_on`, `parentbased_always_off` and `parentbased_traceidratio`.
+- Filter the subscriber. The layer exports every span it is given, and h2 and hyper open trace-level spans; one request through the example chain exported 170 spans without the `INFO` filter.
+- The flush runs in the application-shutdown hook, after the sockets close, so the last spans are included. It needs a `Timer`: an app without one that imports the module is refused at startup.
+
+The exporter takes an `Exporter`, and the example's tests replace the OTLP one with an in-memory exporter (`tests/support/memory.rs`, about 20 lines).
+
+## Logs
+
+Write logs with `tracing` macros and install a subscriber in `main`. Panic messages, unclassified error text and secrets are redacted before they reach an error handler or a response, so a log line written from an error handler does not carry them.

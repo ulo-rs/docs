@@ -1,105 +1,70 @@
 ---
-title: Configuration Validation
-description: Validate configuration values at startup using the validator crate.
+title: Validation and problems
+description: What wire() reports for a bad configuration, how to add your own checks, and how unread keys are handled.
 ---
 
-Configuration validation catches bad environment values before the server starts accepting requests. `ulo-config` integrates with the `validator` crate — the presence of `#[validate(...)]` attributes on your config fields is the opt-in. There is no Cargo feature to enable; a config without `#[validate]` attributes never references the `validator` crate.
+Every problem in the configuration is reported by `wire()`, in one report, before any module connects. A configuration with four wrong values reports four problems rather than stopping at the first.
 
-## Setup
+## What a report holds
 
-```toml title="Cargo.toml"
-[dependencies]
-ulo-config = "0.1"
-validator = { version = "0.20", features = ["derive"] }
+Each problem names the field's path, the origin that supplied the value, and what was expected. The report's `Display` is a header with the count, then one line per problem:
+
+```text
+<header> (4 problems)
+http.port at <file>:4:8: <what was expected>
+database.pool_size at <file>:7:13: <what was expected>
+...
 ```
 
-## Annotating configuration
+A source that fails, a file that does not parse for instance, contributes its own problems, and the keys it should have supplied are then reported missing. A failing source yields one `ValueFailed` entry for each module that read a section from it.
 
-Derive `Validate` alongside `Config` and add `#[validate(...)]` constraints:
+The structured list stays reachable. `examples/33-config` reads it back from the wiring error:
 
-```rust
-use ulo_config::Config;
-use validator::Validate;
-
-#[derive(Config, Validate, Clone)]
-pub struct AppConfig {
-    #[env("APP_PORT")]
-    #[default(8080u16)]
-    #[validate(range(min = 1024, max = 65535))]
-    pub port: u16,
-
-    #[env("WORKER_THREADS")]
-    #[default(4u16)]
-    #[validate(range(min = 1, max = 64))]
-    pub worker_threads: u16,
-
-    #[env("DATABASE_URL")]
-    #[validate(url)]
-    pub database_url: String,
-
-    #[env("JWT_SECRET")]
-    #[validate(length(min = 32))]
-    pub jwt_secret: String,
-}
+```rust title="examples/33-config/tests/layers.rs"
+let problems = failed[0].downcast_ref::<ConfigError>().expect("the structured list stays reachable").problems();
 ```
 
-The generated `Validate` impl delegates to `validator::Validate::validate`, so every constraint the `validator` crate supports works here — `range`, `url`, `length`, `email`, `custom`, and the rest.
+Each `Problem` has `path()`, `origin()` and `message()`. An `Origin` is one of `File { path, line, column }`, `Variable { name }`, `Explicit { key }` or `Default`. A `.env` file reports a line and no column.
 
-## When validation runs
+### What is collected
 
-Validation runs inside the `ConfigModule` constructors, after every field has been read and parsed, before the application starts:
+The top-level keys of the type being read are sections, and each is read on its own. Every problem in every section is reported: missing fields, wrong types and out-of-range numbers. Within a section, the report holds the problems found up to the first error raised by a leaf type's own `Deserialize`, an `IpAddr` or a `Url` refusing a string, because serde stops there and nothing outside serde can resume it.
 
-- `ConfigModule::<AppConfig>::from_env()` / `from_file(path)` / `from_env_file(env)` return `Err(ConfigError::ValidationError(...))` when a constraint fails.
-- `ConfigModule::<AppConfig>::new()` panics, with a message naming the config type; an embedding process or a test can catch the unwind.
+Three consequences follow from that limit:
 
-Loading and validating are one step — there is no separate `load_and_validate()` call.
+- A section written under a `#[serde(alias)]` key that ends on a leaf-type error is also reported `missing required field` under the field's real name.
+- A missing section whose type refuses a placeholder hides the missing fields declared after it. With `database` and `cache` both missing, one is reported.
+- The fields of a `#[serde(flatten)]` struct after a failed section are not reported in the same load.
 
-## Failure behavior
+Under `#[serde(flatten)]`, serde gives an error in buffered content no key. Such a problem is reported at the path and origin of the struct holding the `flatten`, and its line ends with `(inside a flattened section)`.
 
-A failing constraint prevents the module from being constructed, and the application never starts with an invalid configuration:
+At most 2048 sections and missing fields are reported together. A longer report ends with a line reading `the report stopped after N problems; fix these and read again`.
 
-```rust
-use ulo_config::{Config, ConfigModule};
+## Your own checks
 
-fn main() {
-    match ConfigModule::<AppConfig>::from_env() {
-        Ok(module) => {
-            let cfg = module.get_ref();
-            println!("config valid: port={}", cfg.port);
-        }
-        Err(e) => {
-            eprintln!("config rejected: {e}");
-            std::process::exit(1);
-        }
+`ConfigModule::validate` takes a closure that runs on the loaded value. Each `p.at(path, message)` joins the report:
+
+```rust title="crates/ulo-config/tests/layers.rs"
+m.import(ConfigModule::<Whole>::new(&self.0).validate(|whole: &Whole, p: &mut Problems| {
+    if whole.http.port == 1 {
+        p.at("http.port", "must not be a privileged port");
     }
-}
-```
-
-```
-APP_PORT=80 cargo run
-config rejected: Validation failed: ...
-```
-
-The error is a `ConfigError::ValidationError` wrapping the `validator` crate's error display, which names the offending field and the failed rule.
-
-## Custom validators
-
-Use `validator`'s custom validation support for constraints beyond the built-in ones:
-
-```rust
-use validator::ValidationError;
-
-fn validate_database_url(url: &str) -> Result<(), ValidationError> {
-    if !url.starts_with("postgresql://") && !url.starts_with("postgres://") {
-        return Err(ValidationError::new("must be a PostgreSQL URL"));
+    if whole.database.pool == 0 {
+        p.at("database.pool", "must not be zero");
     }
-    Ok(())
-}
-
-#[derive(Config, Validate, Clone)]
-pub struct AppConfig {
-    #[env("DATABASE_URL")]
-    #[validate(custom(function = "validate_database_url"))]
-    pub database_url: String,
-}
+}));
 ```
+
+The hook runs only when the value loaded. Source failures, value problems and the hook's findings arrive in one entry.
+
+## Keys nothing reads
+
+At `connect`, `ConfigModule` logs at `warn` every key that a source supplied and no section read, with its origin. `.deny_unread()` refuses `connect` instead:
+
+```rust title="examples/33-config/src/lib.rs"
+m.import(ConfigModule::<AppConfig>::new(&self.config).deny_unread());
+```
+
+A misspelled `APP_HTTP__PROT=5000` in `.env` is then a startup failure naming the key and the file and line that supplied it, where otherwise the key would be ignored and the default used.
+
+Unread keys cannot be a `wire()` refusal. The core runs no hook after every module has registered, and a module loaded lazily may read a key later.

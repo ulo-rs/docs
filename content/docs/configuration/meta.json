@@ -2,8 +2,8 @@
   "title": "Configuration",
   "pages": [
     "index",
-    "config-module",
-    "environment",
-    "validation"
+    "sources",
+    "validation",
+    "secrets"
   ]
 }

@@ -3,12 +3,17 @@
   "pages": [
     "index",
     "rpc-controllers",
-    "tcp-adapter",
-    "udp-adapter",
-    "nats-adapter",
-    "redis-adapter",
-    "rabbitmq-adapter",
-    "mqtt-adapter",
-    "kafka-adapter"
+    "streaming",
+    "client",
+    "deadlines",
+    "server",
+    "links",
+    "tcp",
+    "udp",
+    "nats",
+    "redis",
+    "rabbitmq",
+    "mqtt",
+    "kafka"
   ]
 }

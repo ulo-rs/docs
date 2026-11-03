@@ -1,122 +1,78 @@
 ---
-title: Multipart / File Upload
-description: Handle multipart/form-data requests and file uploads with the Multipart extractor.
+title: Multipart
+description: Read file uploads part by part, under a server body limit and a tighter per-route one.
 ---
 
-The `Multipart` extractor parses `multipart/form-data` request bodies. It yields fields one at a time — each field can be a plain text value or a file upload.
-
-`Multipart` is a body-consuming extractor. Only one body-consuming extractor may appear per handler. Its extraction error is `BodyExtractionError<MultipartError>`, so a body already consumed by another extractor surfaces as the `AlreadyRead` variant rather than a `MultipartError`.
-
-## Basic usage
+`Multipart` reads a `multipart/form-data` body one part at a time, so a handler never holds the whole upload. The example is `examples/19-http-uploads`.
 
 ```rust
-use ulo::extractors::Multipart;
+use ulo_http::{BodyLimit, Bytes, CallError, Created, ErrorKind, KB, Multipart, Path};
 
-#[post("/upload")]
-async fn upload(&self, mut mp: Multipart) -> impl IntoResponse {
-    while let Some(field) = mp.next_field().await.unwrap() {
-        let name = field.name().unwrap_or("unknown").to_string();
-        let data = field.bytes().await.unwrap();
-        println!("field={name} size={}", data.len());
-    }
-    HttpResponse::no_content().build()
-}
-```
-
-## File upload example
-
-```rust
-use ulo::extractors::Multipart;
-
-#[post("/upload")]
-async fn upload(&self, mut mp: Multipart) -> Body {
-    let mut file_name = String::from("unnamed");
-    let mut description = String::new();
-
-    while let Some(field) = mp.next_field().await.unwrap() {
-        match field.name() {
-            Some("description") => {
-                description = field.text().await.unwrap_or_default();
-            }
-            Some("file") => {
-                file_name = field
-                    .file_name()
-                    .unwrap_or("unnamed")
-                    .to_string();
-                let data = field.bytes().await.unwrap_or_default();
-                // save data to disk or object storage
-                println!("received {file_name}: {} bytes", data.len());
-            }
-            _ => {}
+impl UploadController {
+    /// Stores every part that carries a file name and answers where the first one went.
+    async fn store(&self, mut parts: Multipart) -> Result<Created<&'static str>, BoxError> {
+        let mut first = None;
+        while let Some(field) = parts.next_field().await? {
+            let Some(name) = field.file_name().map(str::to_owned) else { continue };
+            let content = field.bytes().await?;
+            self.files.stored.lock().unwrap().insert(name.clone(), content);
+            first.get_or_insert(name);
         }
+        let Some(name) = first else {
+            return Err(CallError::new(ErrorKind::BadRequest, "the form carried no file").into());
+        };
+        Ok(Created::at(format!("/files/{name}"), "stored"))
     }
-
-    Body::json(serde_json::json!({ "file": file_name, "description": description }))
 }
-```
 
-Test with curl:
-
-```bash
-curl -X POST http://127.0.0.1:3000/upload \
-     -F "description=my photo" \
-     -F "file=@/path/to/photo.jpg"
-```
-
-## Field API
-
-`next_field` yields `Result<Option<Field>, MultipartError>`. `Field` is `multer`'s, re-exported as `ulo::extractors::multipart::Field` — the module path, not `ulo::extractors::Field`. Naming it is only necessary to write a helper that takes one; the loop above never spells the type.
-
-Each field exposes:
-
-```rust
-field.name() -> Option<&str>              // form field name
-field.file_name() -> Option<&str>         // original filename (file fields only)
-field.content_type() -> Option<&Mime>     // content-type of the field
-field.text().await -> Result<String>      // read as UTF-8 text
-field.bytes().await -> Result<Bytes>      // read as raw bytes
-```
-
-Fields must be consumed in order — calling `next_field` before fully reading the current field drops unread bytes.
-
-## Error handling
-
-`MultipartError` has two variants, and they are raised at different moments:
-
-```rust
-pub enum MultipartError {
-    MissingBoundary,   // Content-Type header is absent or has no boundary parameter
-    Parse(multer::Error),
-}
-```
-
-`MissingBoundary` is raised during extraction, before the handler runs, so a request that was not sent as `multipart/form-data` never reaches your code. The client gets the standard inline 400:
-
-```json
-{
-  "error": "Extraction failed",
-  "details": "missing multipart boundary in Content-Type"
-}
-```
-
-`Parse` is the only variant `next_field` can yield — a body that announced a boundary and then did not follow it. Handle it per field. Unwrapping it panics the handler, which the dispatcher renders as a 500; returning it as an `HttpError` gives the client the 400 the truncated upload deserves:
-
-```rust
-use ulo::{extractors::Multipart, HttpError};
-
-#[post("/upload")]
-async fn upload(&self, mut mp: Multipart) -> Result<Body, HttpError> {
-    while let Some(field) = mp.next_field().await
-        .map_err(|e| HttpError::BadRequest(e.to_string()))?
-    {
-        // process field
+#[routes]
+impl UploadController {
+    #[ulo_http::post("/files")]
+    async fn upload(&self, parts: Multipart) -> Result<Created<&'static str>, BoxError> {
+        self.store(parts).await
     }
-    Ok(Body::json(serde_json::json!({ "ok": true })))
 }
 ```
 
-## Size and buffering
+`next_field` yields the next part, `None` after the last. A part is `ulo_http::multipart::Field`, with `file_name()`, `bytes()` and the other `multer` accessors; `ulo_http::multipart::Error` is the error type of a failed read. `Created::at(location, body)` answers 201 with a `Location` header.
 
-The framework imposes no limit on an upload's size — the adapter decides. `ulo-http-rocket` caps a request at 32 MiB; `ulo-http-salvo` imposes no cap of its own. Enforce your own budget by counting bytes as you read fields, and reject past the threshold rather than after the allocation.
+## Limits
 
-On `ulo-http-actix` and `ulo-http-rocket` the whole body is buffered before `Multipart` sees it, so field-by-field reading there costs the memory up front. Incremental reads need `ulo-http-axum`, `ulo-http-salvo`, or `ulo-http-poem`.
+The server sets a body limit, and a route can override it with `#[meta(BodyLimit(..))]`:
+
+```rust
+/// What a body may weigh unless its route says otherwise.
+pub const SERVER_LIMIT: u64 = KB;
+/// The tighter limit on `/avatars`.
+pub const AVATAR_LIMIT: u64 = 256;
+
+pub fn server(endpoint: &str) -> Server {
+    Server::new(endpoint).body_limit(SERVER_LIMIT)
+}
+
+#[ulo_http::post("/avatars")]
+#[meta(BodyLimit(AVATAR_LIMIT))]
+async fn avatar(&self, parts: Multipart) -> Result<Created<&'static str>, BoxError> {
+    self.store(parts).await
+}
+```
+
+`KB` and `MB` are byte constants for the builder, as in `.body_limit(2 * MB)`. The server's limit is 2 MiB unless set. The route's limit replaces the server's for that route.
+
+`tests/uploads.rs` asserts the answers:
+
+| Request | Answer |
+|---------|--------|
+| a form with a file under the limit | 201, `Location: /files/a.txt`, the bytes read back unchanged |
+| a body over the server limit | 413, and nothing stored |
+| the same body to `/files` and `/avatars` | 201 on `/files`, 413 on `/avatars` |
+| a form under the route limit, boundaries included | 201 |
+| a body that breaks the boundary | 400 |
+| a form with no file | 400, with the handler's message |
+| a body that is not `multipart/form-data` | 415 |
+
+A declared `Content-Length` over the limit is refused as 413 before any part is read. A body that turns out longer than the limit while parts are read fails the `next_field` or `bytes` call with a `multer::Error`, and a handler that returns it with `?` answers 413 as well. Any other `multer::Error` returned that way, such as a broken boundary, answers 400.
+
+## Where the limit is read
+
+`BodyLimit` is HTTP metadata and fails to compile on a handler of another transport. The same limit applies to `Json`, `Form`, `Bytes` and `BodyStream`. See [Limits and timeouts](/docs/techniques/limits) for the other server settings.

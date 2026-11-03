@@ -1,204 +1,157 @@
 ---
-title: Lifecycle Hooks
-description: Run code at specific points in the application and module lifecycle — initialization, startup, and shutdown.
+title: Lifecycle hooks
+description: Init, bootstrap, destroy and shutdown hooks, readiness checks with retries, and the order they run in.
 ---
 
-Lifecycle hooks are methods on providers, controllers, and modules that Ulo calls at specific points during application startup and shutdown. They're declared with attribute macros inside `impl` blocks. All hooks are `async fn` taking `&self`; the two startup hooks return `ulo::InitResult`, and returning `Err` aborts startup. The two fail from different phases: an `on_module_init` failure surfaces as `Err(StartupError::HookFailed)` from `UloFactory::create`, an `on_application_bootstrap` failure from `bind()`.
+A provider often has work to do once it exists: warm a cache, check that a dependency answers, flush a buffer on exit. Hooks run that work at the right point, in dependency order, with a time limit.
 
-<Callout type="warn">
-Hooks fire only on **singleton** providers. Request- and transient-scoped instances do not exist at application init or shutdown, so there is no firing point for one. Declared on such a provider a hook compiles and is never called — the only signal is a `dead_code` warning on the method.
-</Callout>
+This page follows `examples/09-lifecycle`. Its `main` connects, closes and prints a journal with one line per event.
 
-## Available hooks
+## The five hooks
 
-### `#[on_module_init]`
+A hook is a trait you implement on an injectable type. `#[injectable]` registers whichever of the five the type implements; there is no marker attribute.
 
-`async fn(&self) -> ulo::InitResult`. Runs after the DI container is fully initialized, before the application starts accepting requests. Use it for setup that requires dependencies to be ready.
+| Trait | Method | Runs |
+| --- | --- | --- |
+| `OnModuleInit` | `on_module_init(&self) -> Result<(), BoxError>` | During `connect()`, after every singleton is built. |
+| `OnApplicationBootstrap` | `on_application_bootstrap(&self) -> Result<(), BoxError>` | During `connect()`, after every init hook. |
+| `BeforeApplicationShutdown` | `before_application_shutdown(&self, signal: &Signal)` | First step of shutdown, while the app still serves. |
+| `OnModuleDestroy` | `on_module_destroy(&self)` | After the drain, before the sockets close. |
+| `OnApplicationShutdown` | `on_application_shutdown(&self, signal: &Signal)` | Last step of shutdown. |
+
+All five are `async fn`. Init and bootstrap return a `Result`, and an `Err` fails `connect()`. The shutdown hooks return nothing, because shutdown cannot be aborted.
 
 ```rust
-#[injectable]
-pub struct DatabaseService {
-    name: String,
-}
-impl DatabaseService {
-    #[new]
-    pub fn new() -> Self {
-        Self { name: "PostgreSQL".to_string() }
-    }
-
-    #[on_module_init]
-    async fn connect(&self) -> ulo::InitResult {
-        println!("connecting to {}", self.name);
-        // establish connections, warm caches...
+impl OnModuleInit for Cache {
+    async fn on_module_init(&self) -> Result<(), BoxError> {
+        self.journal.push("Cache init");
         Ok(())
     }
 }
-```
 
-### `#[on_application_bootstrap]`
-
-`async fn(&self) -> ulo::InitResult`. Runs after all modules have initialized (all `on_module_init` hooks complete), the last hook before the server accepts connections.
-
-```rust
-#[on_application_bootstrap]
-async fn on_ready(&self) -> ulo::InitResult {
-    println!("ready to serve requests");
-    Ok(())
-}
-```
-
-### `#[on_module_destroy]`
-
-`async fn(&self)`. Runs first during shutdown. Use it to release module resources.
-
-```rust
-#[on_module_destroy]
-async fn cleanup(&self) {
-    println!("closing connections");
-}
-```
-
-### `#[before_application_shutdown]`
-
-`async fn(&self, signal: Option<String>)`. Runs after `on_module_destroy`. `signal` is the OS signal name that triggered shutdown, if any (e.g. `"SIGTERM"`) — the parameter can be omitted from the signature if unused.
-
-```rust
-#[before_application_shutdown]
-async fn prepare_shutdown(&self, signal: Option<String>) {
-    println!("stop accepting work (signal: {:?})", signal);
-}
-```
-
-### `#[on_application_shutdown]`
-
-`async fn(&self, signal: Option<String>)`. The final hook in the shutdown sequence. Same optional `signal` parameter.
-
-```rust
-#[on_application_shutdown]
-async fn finalize(&self, _signal: Option<String>) {
-    println!("final cleanup complete");
-}
-```
-
-## Execution order
-
-### Startup
-```
-1. Providers instantiated (constructors run in dependency order)
-2. on_module_init            — module-level hooks first, then provider-level
-3. on_application_bootstrap  — module-level hooks first, then provider-level
-4. Adapters start accepting connections
-```
-
-### Shutdown
-```
-1. on_module_destroy               — release module resources
-2. before_application_shutdown(signal) — stop accepting work
-3. on_application_shutdown(signal) — final cleanup
-```
-
-Within each phase, module-level hooks run before provider-level hooks.
-
-## Full example
-
-```rust
-#[injectable]
-pub struct CacheService {
-    connected: std::sync::atomic::AtomicBool,
-}
-
-impl CacheService {
-    #[new]
-    pub fn new() -> Self {
-        Self { connected: std::sync::atomic::AtomicBool::new(false) }
-    }
-
-    #[on_module_init]
-    async fn connect(&self) -> ulo::InitResult {
-        println!("cache: connecting...");
-        self.connected.store(true, std::sync::atomic::Ordering::SeqCst);
-        Ok(())
-    }
-
-    #[on_application_bootstrap]
-    async fn warm_up(&self) -> ulo::InitResult {
-        println!("cache: warming up hot keys");
-        Ok(())
-    }
-
-    #[before_application_shutdown]
-    async fn drain(&self, signal: Option<String>) {
-        println!("cache: stopping writes (signal: {:?})", signal);
-    }
-
-    #[on_application_shutdown]
-    async fn disconnect(&self) {
-        println!("cache: connection closed");
+impl BeforeApplicationShutdown for Cache {
+    async fn before_application_shutdown(&self, signal: &Signal) {
+        self.journal.push(format!("Cache before shutdown ({signal})"));
     }
 }
 ```
 
-## Hooks on modules
+Each trait has an associated `const TIMEOUT: Bound`. The default is `Bound::Default`, which means the app's `hook_timeout` (10 s). `Bound::After(Duration)` sets a limit for the hook and `Bound::Unbounded` removes it. A type implementing two hook traits bounds each separately. A bound needs a `Timer`.
 
-Modules take the same hooks with the same shapes. Use the `#[module]` attribute on an `impl` block instead of a struct:
+## Order
+
+The example's `main` prints this journal:
+
+```text
+Link ready: Err("link refused attempt 1")
+Link ready: Err("link refused attempt 2")
+Link ready: Ok(3)
+Cache built
+LinkModule init
+Cache init
+Cache bootstrap
+Cache before shutdown (done)
+Cache destroy
+Link destroy
+Cache shutdown (done)
+```
+
+- Construction goes in dependency order. `Link` is built and checked first because `Cache::new` takes `Dep<Link>`.
+- All init hooks run after all singletons exist, then all bootstrap hooks.
+- A module's own hook (`LinkModule init`) runs after the hooks of its providers.
+- Shutdown runs the hooks in the exact reverse of connect order. `Link destroy` follows `Cache destroy` because `Cache` was built later.
+- Init hooks follow dependencies and not the order the providers were written. The example's test registers `Report` before `Store`, and `Store init` still runs first.
+- On one binding, trait hooks run first, then closure hooks in the order written.
+
+The first failure in `connect()` stops the walk. Nothing built so far gets a destroy or shutdown hook; the instances drop and release their resources.
+
+## Hooks are for singletons
+
+Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown. A hook trait on a type declared `#[injectable(execution)]` or `#[injectable(transient)]` is a compile error, "lifecycle hooks are only allowed on singletons". On an `Auto` type that inference moved to per-execution, `wire()` reports `HooksOnPerExecution`.
+
+A factory's output is a plain value, so trait hooks do not run for it, even when the output type implements one. A `Construct` type that needs a custom build is bound with `m.provide_with(..)`, which runs its hooks. Any other factory output uses closure hooks.
+
+## Closure hooks and readiness checks
+
+`#[module]` has no spelling for a closure hook or a readiness check. A module that needs one implements `Module` and calls them on the `ModuleDef`. It imports and is imported by `#[module]` modules like any other.
 
 ```rust
-#[module(providers: [CacheService])]
-impl CacheModule {
-    #[on_module_init]
-    async fn init(&self) -> ulo::InitResult {
-        println!("CacheModule initialized");
-        Ok(())
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct LinkModule {
+    pub fail_first: u32,
+}
+
+impl Module for LinkModule {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_value(self)
     }
 
-    #[on_module_destroy]
-    async fn destroy(&self) {
-        println!("CacheModule destroyed");
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        let fail_first = self.fail_first;
+        m.singleton(move || async move { Link { fail_first, attempts: AtomicU32::new(0) } })
+            .ready(|link: Dep<Link>, journal: Dep<Journal>| async move { link.ping(&journal) })
+            .retries(3)
+            .backoff(BACKOFF)
+            .on_destroy(|journal: Dep<Journal>| async move { journal.push("Link destroy") });
+        m.on_init(|journal: Dep<Journal>| async move {
+            journal.push("LinkModule init");
+            Ok::<(), BoxError>(())
+        });
+        m.export::<Link>();
     }
 }
 ```
 
-Controllers accept the same hooks inside their impl blocks. On a request-scoped controller, the init and bootstrap hooks fire on each per-call instance rather than once at startup, and their `Err` is discarded — a failed init does not stop the call. The three shutdown hooks do not fire on a per-call target at all; they run only on a singleton one, which is the only instance still alive when the application shuts down.
+The closure parameters are injection points, read before the closure runs. If a read fails the hook never runs, and the failure is recorded as `FailureReason::Errored` holding the `LookupError`.
 
-## Triggering shutdown
+Closure hooks are `on_init`, `on_destroy`, `before_shutdown` and `on_shutdown`, on a binding handle and on the module itself. A shutdown closure takes the `Signal` as its first parameter. The binding handle is typed: the hook methods and `.ready(..)` do not exist on execution-scoped or transient handles, so misuse is a compile error.
 
-<Callout type="warn" title="Nothing runs these hooks unless you wire a signal">
-Ulo installs no SIGTERM/SIGINT handlers. Wire signals to a `ShutdownHandle`:
+### Readiness checks
+
+`.ready(f)` runs right after its binding is constructed and before anything that depends on it. It is the place for a ping to a database or a broker, and a reason to construct a client lazily so that construction itself does not need the network.
+
+| Method | Meaning |
+| --- | --- |
+| `.retries(n)` | `n` further attempts after the first. The default is no retries. |
+| `.backoff(d)` | Wait `d` between attempts. Needs a `Timer`. |
+| `.attempt_timeout(d)` | Bound one attempt. Catches a single hung ping. |
+| `.timeout(d)` | Bound the whole check, retries and backoff included. |
+| `.unbounded()` | No bound on an attempt or on the whole. |
+
+A check that writes neither bound takes `construct_timeout` as its attempt bound when a `Timer` exists, because a ping to a host that drops packets never returns, and an unbounded first attempt would never reach its retries. An attempt that times out with retries left is retried like one that returned `Err`. A second `.ready(..)` on one binding is a wiring error naming both calls.
+
+The example's check fails twice and then passes, in up to four attempts. A check that never passes fails `connect()`:
 
 ```rust
-let mut app = UloFactory::new().create_with(AppModule).await?;
-app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000))?;
-app.bind().await?;
-
-let shutdown = app.shutdown_handle();
-tokio::spawn(async move {
-    tokio::signal::ctrl_c().await.expect("failed to listen for Ctrl+C");
-    shutdown.shutdown();
-});
-
-app.run().await; // drains in-flight requests, then runs the shutdown hooks
+let Err(error) = builder(99).runtime(Tokio::current()).wire().unwrap().connect().await else {
+    panic!("connect should fail");
+};
+let StartupError::Connect(ConnectError::Readiness { key, attempts, reason, .. }) = &error else {
+    panic!("expected a readiness failure, got {error}");
+};
+assert_eq!(key.to_string(), "Link");
+assert_eq!(*attempts, 4, "the first attempt and three retries");
+let FailureReason::Errored(last) = reason else { panic!("expected the last attempt's error, got {reason}") };
+assert_eq!(last.to_string(), "link refused attempt 4");
 ```
-</Callout>
 
-`ShutdownHandle::shutdown()` lets in-flight requests drain before hooks run. `app.close().await` runs the hooks and closes adapters immediately — it returns `()`, so there is nothing to `?` or `.unwrap()`.
+The message reads ``readiness check of `Link` in LinkModule failed after 4 attempts: link refused attempt 4``.
 
-<FromNest>
-NestJS starts running these on SIGTERM once `enableShutdownHooks()` is called.
-Ulo installs no signal handlers at all. Nothing triggers the shutdown hooks on
-Ctrl-C unless you wire a signal to a `ShutdownHandle` yourself.
-</FromNest>
+`reason` says how the check ended:
 
-## Standalone context
+- `Errored` holds the last attempt's error when the retries ran out.
+- `TimedOut { limit: Item }` means the whole-check bound fired.
+- `TimedOut { limit: Attempt }` or `{ limit: Default }` means the last attempt hit its own bound with no retries left.
+- `Panicked` ends the check at once.
 
-`UloFactory::create_application_context` (for CLI tools, workers) runs the same startup hooks, including bootstrap — a failing bootstrap hook propagates as `Err(StartupError::HookFailed)` from it, since a standalone context has no `bind()` to fail from. Call `close()` to trigger the shutdown sequence:
+The test runs on tokio's paused clock, `#[tokio::test(start_paused = true)]`, so the backoff costs no real time. The two refused attempts waited one backoff each, which the test asserts: `started.elapsed() == 2 * BACKOFF`. See [Clocks in tests](/docs/testing/clocks).
 
-```rust
-let mut ctx = UloFactory::new()
-    .create_application_context_with(AppModule)
-    .await?;
+## Secrets in errors
 
-let service = ctx.get::<UserService>().await?;
-// do work...
+Every error that does not originate in the core passes through one redaction function before it is stored: a hook's error, a constructor's, a panic message. It replaces every registered `Secret<_>` and strips the userinfo from anything shaped like a URL. `#[module]` registers every `Secret<_>` field of a configured module. For a `Secret<T>` bound with `m.value(..)` where `T` is not `String` or `&'static str`, write `m.secret(&s)` beside it.
 
-ctx.close().await; // on_module_destroy → before_application_shutdown → on_application_shutdown
+## Running the example
+
+```
+cargo run -p ex-09-lifecycle
 ```

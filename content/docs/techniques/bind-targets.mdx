@@ -1,90 +1,64 @@
 ---
 title: Bind Targets
-description: Pass an address to bind, or hand over a socket another process already bound — on every transport that listens.
+description: Listen on an address, or serve on a socket a supervisor already opened.
 ---
 
-Every server answers "where do I listen". The sharper question is who owns the socket. When the process binds its own port, the socket dies with the process: a dev-loop restart refuses connections until the rebuild finishes, and a deploy drops whatever arrives during the swap. When something that outlives the process owns the socket — a watcher, systemd, a test harness that bound port `0` itself — connections queue in the kernel's accept backlog and are answered by whichever process accepts next. `BindTarget` makes that ownership a parameter instead of an assumption.
-
-## The type
+A server is given where to listen when it is built. The text, a `SocketAddr` or an `Endpoint` all convert into the argument. The example is `examples/40-socket-activation`.
 
 ```rust
-#[non_exhaustive]
-pub enum BindTarget {
-    /// Bind a fresh socket at hostname:port. Port 0 asks the OS for a free one.
-    Addr { hostname: String, port: u16 },
-    /// Adopt a socket that is already bound and listening.
-    Listener(std::net::TcpListener),
+Server::new("127.0.0.1:3000")                    // an address the app binds itself
+Server::new("127.0.0.1:0")                       // port 0: the OS picks, `app.addresses()` reports it
+Server::new(Endpoint::inherited_index(0))        // the first socket a supervisor handed over
+Server::new(Endpoint::inherited("web"))          // the socket named `web` in LISTEN_FDNAMES
+```
+
+`Endpoint` is from `ulo_net`. Text is parsed when the server prepares, so `main` writes no `?` on an endpoint and one startup reports every configuration failure together.
+
+## The bound address
+
+`listen()` binds every server. `app.addresses()` returns the addresses actually bound, one per server with the transport's name, so a port-0 server reports the port the OS chose:
+
+```rust
+for bound in app.addresses() {
+    println!("listening on http://{}", bound.addr);
 }
 ```
 
-The common shapes convert directly — `From<(&str, u16)>`, `From<(String, u16)>`, and `From<std::net::TcpListener>`:
+## Inherited sockets
+
+A supervisor such as systemd, `ulo dev --listen` or a test binds and listens, then starts the process with the socket as file descriptor 3, `LISTEN_FDS=1` and `LISTEN_PID` set to the process. ulo reads those variables itself, so no `listenfd` crate is needed. Connections made before the app exists wait in the kernel's backlog and are answered once it is up, so a restart drops none.
+
+The example chooses between an address and an inherited socket in one function:
 
 ```rust
-let by_addr: ulo::BindTarget = ("127.0.0.1", 3000).into();
-
-let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-let by_listener: ulo::BindTarget = listener.into();
+pub fn server(activated: bool, port: &str) -> Server {
+    if activated {
+        Server::new(Endpoint::inherited_index(0))
+    } else {
+        Server::new(format!("127.0.0.1:{port}"))
+    }
+}
 ```
 
-`into_std_listener()` resolves either form to a bound listener — it binds for `Addr` and passes a `Listener` through untouched. That is the method [custom adapters](/docs/http-adapters/custom) call. The enum is `#[non_exhaustive]`, so a `match` outside the `ulo` crate needs a wildcard arm.
+`main` passes `activated` as `std::env::var_os("LISTEN_FDS").is_some()`. Run as `ulo dev --listen 127.0.0.1:3000 -p ex-40-socket-activation`, the supervisor holds the socket across rebuilds.
 
-## HTTP
+`ulo dev` sets `ULO_DEV=1` in every child it starts. Under it, a server written `Server::new("127.0.0.1:3000")` adopts the held socket named after that address when the process has one, and binds the address itself in production. An application that never names an inherited socket needs no change to restart under `ulo dev --listen`.
 
-`use_http_adapter` takes `impl Into<BindTarget>`, and both forms read the same at the call site:
+### Checks
 
-```rust
-// Bind an address — the common case.
-app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000))?;
+Every inherited descriptor is vetted before any is adopted. The process id in `LISTEN_PID` must equal this process's; a mismatch fails startup as `PidMismatch`. A descriptor must be a listening stream socket with an IPv4 or IPv6 local address; one that is not (a UDP socket at descriptor 3, for example) fails as `NotListening`, and none is adopted. An index or name nobody handed over fails with the endpoint named:
 
-// Serve on a socket you bound yourself.
-let listener = std::net::TcpListener::bind("127.0.0.1:3000")?;
-app.use_http_adapter(AxumAdapter::new(), listener)?;
+```text
+no inherited socket #0
+no inherited socket is named `web`
 ```
 
-Either way, `app.bind()` returns the actual address in [`BoundAdapters`](/docs/api-reference/core) — which is how port `0` works: pass it, read back what the OS assigned.
+These are `StartupError::Configure`, reported before any port conflict. The variables stay in the environment after adoption: a child spawned later fails the `LISTEN_PID` check, so no cleanup is needed.
 
-<Callout type="warn">
-`ulo-http-axum`, `ulo-http-actix`, `ulo-http-salvo`, and `ulo-http-poem` all adopt a pre-bound listener. `ulo-http-rocket` cannot — Rocket binds inside `launch()` from its own figment config — so handing it a `Listener` fails at `app.bind()` with an error saying to pass a `(host, port)` address instead. The [adapter capability table](/docs/http-adapters#official-adapters) tracks this.
-</Callout>
+Inherited sockets are Unix only. Elsewhere an inherited endpoint fails startup as unsupported, and an `Endpoint::Addr` is unaffected.
 
-## Taking an inherited socket, with a fallback
+## Not covered
 
-A launcher that owns the socket announces it through the `LISTEN_FDS` file-descriptor convention; the [`listenfd`](https://crates.io/crates/listenfd) crate claims it. Keep a fallback branch so the same binary still runs on its own — under a debugger, in tests, from plain `cargo run`:
+Handing in an already bound `std::net::TcpListener` without the environment protocol has no public path. The example's README records it as an open item.
 
-```rust
-let mut fds = listenfd::ListenFd::from_env();
-let target: ulo::BindTarget = match fds.take_tcp_listener(0)? {
-    Some(listener) => listener.into(),
-    None => ("127.0.0.1", 3000).into(),
-};
-app.use_http_adapter(AxumAdapter::new(), target)?;
-```
-
-`examples/socket_activation.rs` in the repository is the runnable version. The same adoption code serves two launchers: `ulo dev --listen 3000` in [development](/docs/getting-started/development-workflow#keeping-the-port-alive-across-restarts), and systemd socket activation in [production](/docs/deployment/production).
-
-## WebSocket
-
-Separate-port gateways (`#[websocket_gateway("/path", port = N)]`) get their sockets through `use_websocket_listener`; the adapter still comes from `use_websocket_adapter`:
-
-```rust
-app.use_websocket_adapter(AxumAdapter::new())?;
-app.use_websocket_listener(4000, listener)?;
-```
-
-The first argument is the declared port — the `N` written in the gateway attribute. It is a key, not a location: it selects which gateway the socket serves, and the socket may be listening on a different port entirely. `BoundAdapters.websocket` reports the address the socket listens on. A listener supplied for a port no gateway declares fails `bind()` — nothing would ever accept on it.
-
-Same-port gateways ride the HTTP listener; their socket goes to `use_http_adapter`.
-
-## RPC and gRPC
-
-These adapters own their addressing in their constructors, so listener adoption is a constructor too:
-
-- `TcpAdapter::from_listener(std::net::TcpListener)` — a TCP listener already in listening state.
-- `UdpAdapter::from_socket(std::net::UdpSocket)` — a bound datagram socket, which is what systemd hands over for a `ListenDatagram=` unit. UDP has no accept backlog; holding the socket across a restart buys queueing in the receive buffer rather than ICMP port-unreachable replies.
-- `GrpcAdapter::from_listener(std::net::TcpListener)` — same contract as TCP.
-
-Each replaces the `new(host, port)` / `new(addr)` form; everything else about the adapter is unchanged.
-
-## No environment protocol in core
-
-Ulo itself reads no `LISTEN_FDS` and checks no `LISTEN_PID` — it accepts a listener and asks nothing about where it came from. Announcing the socket is the launcher's job (`ulo dev --listen`, [`systemfd`](https://crates.io/crates/systemfd), systemd); claiming it is the application's, via `listenfd`. That split is what lets one binary run under any of them, or none.
+TLS is configured on the server: see [HTTP Adapters](/docs/http-adapters).

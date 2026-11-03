@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "production",
-    "docker"
+    "docker",
+    "socket-activation"
   ]
 }

@@ -1,11 +1,26 @@
 ---
 title: Testing
-description: Unit tests against plain structs, and integration tests against a bound application.
+description: Testing an application from a plain function call up to a served app on a scripted clock.
 ---
 
-Most of a Ulo application is testable without the framework. A service is a struct — construct it and call the method. Reach for the container only when the test is about something the container does: token resolution, request scope, or a lifecycle hook.
+An application is built from values, so a test chooses how much of it to start. The cost goes up with each step, and each step catches a different mistake.
+
+| What the test does | Catches | Costs |
+| --- | --- | --- |
+| Calls a constructor or method directly | Logic in one type | Nothing. |
+| `wire()` and reads the error | Missing, ambiguous, cyclic and mis-scoped bindings, before any instance exists | No I/O. |
+| `connect()` and `app.get::<T>()` | Constructors, readiness checks, hooks, module visibility | Builds the singletons. |
+| Binds a server on port 0 and sends requests | Routes, extractors, the pipeline | A socket per test. |
+| Runs on a scripted clock | Deadlines, drains, backoff | A few lines of setup. |
+
+A constructor-style provider's `new` is an ordinary function. A test calls it with `Dep::from_arc(Arc::new(..))` arguments and no container. Reach for the container when the test is about something it does: visibility, scope, hooks or the wiring itself.
 
 <Cards>
-  <Card title="Unit Testing" href="/docs/testing/unit" description="Services, guards, and interceptors in isolation, with hand-built dependencies." />
-  <Card title="Integration Testing" href="/docs/testing/integration" description="Driving a real application through a bound adapter, including startup failures." />
+  <Card title="TestApp" href="/docs/testing/test-app" description="The production module graph with values, factories and whole modules replaced." />
+  <Card title="Clocks in tests" href="/docs/testing/clocks" description="Tokio's paused clock, and ScriptedTimer for apps that own servers." />
+  <Card title="Asserting failures" href="/docs/testing/asserting-failures" description="Reading wiring, connect and load refusals as data." />
 </Cards>
+
+Every example under `examples/` ships its tests, and the pages here quote them: `examples/13-testing` is the one about `TestApp`.
+
+The `ex_support` helpers in those tests (`start`, `listen`, `get`) belong to the examples workspace (`examples/support`), not to a published crate. The page for `TestApp` shows what `listen` does so a test can write the same three calls.

@@ -1,0 +1,49 @@
+---
+title: TCP
+description: The TCP link, frames multiplexed over one connection, with a tokio and a smol implementation.
+---
+
+The TCP link needs no broker. A server binds an address and a client connects to it. Examples 25, 26 and 27 use it.
+
+```rust
+app.bind(ulo_rpc::Server::new(ulo_rpc_tcp::Tcp::new("0.0.0.0:7000")));
+```
+
+Each frame is a 4-byte big-endian length followed by the frame. Calls are multiplexed by `id` over one connection, so one client connection carries any number of concurrent calls, and frames are ordered per connection. Every call shape is supported.
+
+## Settings
+
+| Method | Effect |
+| --- | --- |
+| `Tcp::new(endpoint)` | text, a `SocketAddr` or an `Endpoint`. A server may listen on an inherited socket |
+| `tls(Tls)` | TLS on the server's endpoint, loaded when the server prepares, with no ALPN. `Tls` is `ulo_net::Tls` |
+| `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
+| `max_frame(bytes)` | the largest frame read or written. 4 MiB unset. A larger length prefix closes the connection before the body is read. Zero is refused |
+| `with_handle(Handle)` | the tokio runtime for the link's sockets and tasks, when it is built outside one |
+
+## Client limits
+
+A client connects to an IP address and port such as `10.0.0.5:7000`. The link resolves no host name, and a client given a host name is refused where it takes the link (`RpcClient::new` or `connect`). The client speaks plain TCP: a client built over a link with `tls` set is refused. TLS protects the server's side, for example for a client written for another stack.
+
+## Unhandled patterns
+
+The server receives every frame, so it answers a pattern with no handler itself: `unavailable`, reason `pattern_unhandled`, message "no handler for pattern `x`". From `examples/25-rpc-basics/tests/rpc.rs`:
+
+```rust
+let error = client.request::<_, i64>("calc.nobody", &()).await.expect_err("refused");
+assert_eq!((error.kind(), error.reason()), (ErrorKind::Unavailable, Some("pattern_unhandled")));
+```
+
+## Shutdown
+
+At the drain the listener closes and every connection, including one registered late, receives `goaway`. Calls in flight finish. A request that arrives afterwards on a connection the caller kept open is answered `unavailable`. A connection that closes cancels its calls in flight with the reason `Disconnected`. After `close`, connections read and discard what the peer still sends for up to two seconds, so a peer that is still writing receives the server's FIN rather than a reset.
+
+## `ulo-rpc-tcp-smol`
+
+`ulo_rpc_tcp_smol::Tcp` is the same wire over `async-net` sockets, with `futures-rustls` for TLS, for apps on `ulo_runtime_smol::Smol`. No tokio is involved. A client of either link talks to a server of the other. `with_runtime(runtime)` puts the link's tasks on another runtime. It has `new`, `tls`, `codec` and `max_frame`.
+
+```rust
+app.bind(ulo_rpc::Server::new(ulo_rpc_tcp_smol::Tcp::new("0.0.0.0:7000")));
+```
+
+`ulo-rpc-tcp-core` holds the wire both crates share. It is for link authors; an application depends on one of the two links.

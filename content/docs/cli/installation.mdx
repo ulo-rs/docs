@@ -1,36 +1,41 @@
 ---
 title: CLI Installation
-description: Install the Ulo CLI to scaffold new projects and generate resources.
+description: Install the ulo binary from crates.io, with or without the dev command.
 ---
 
-The Ulo CLI (`ulo-cli`) scaffolds new projects, generates CRUD resources (module + controller + service, wired in automatically), and runs the development watch loop from the terminal.
+The `ulo-cli` crate builds the `ulo` binary. It needs Rust 1.88 or later.
 
 ## Install
 
-```bash
-cargo install ulo-cli
-```
-
-The `ulo dev` command sits behind a default-on `dev` feature carrying the file-watcher dependencies. For a scaffolding-only install that builds faster:
+Install from crates.io. The release is a pre-release, so cargo needs the version named:
 
 ```bash
-cargo install ulo-cli --no-default-features
+cargo install ulo-cli --version 0.1.0-alpha.2
 ```
 
-Verify installation — the version printed matches the installed crate version:
+Verify the installation:
 
 ```bash
 ulo --version
-# ulo 0.1.2
+# ulo 0.1.0-alpha.2
 ```
+
+## Without `ulo dev`
+
+`ulo dev` sits behind the `dev` cargo feature, on by default. The feature carries the file-watcher dependencies (`watchexec` and its filterers) and, on Unix, `command-fds` for passing the held socket. A scaffolding-only install leaves them out and builds faster:
+
+```bash
+cargo install ulo-cli --version 0.1.0-alpha.2 --no-default-features
+```
+
+Without the feature the binary has `ulo new` and `ulo generate`.
 
 ## Updating
 
+Install again with the new version and `--force`:
+
 ```bash
-cargo install ulo-cli --force
+cargo install ulo-cli --version <version> --force
 ```
 
-## Requirements
-
-- Rust 1.88 or later — the CLI declares it, and so do the crates it scaffolds into a new project
-- Cargo on your PATH
+A project made by `ulo new` pins every `ulo-*` crate to the CLI's version, so the CLI that wrote a project and the framework it depends on are the same release.

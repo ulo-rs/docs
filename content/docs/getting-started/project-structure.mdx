@@ -1,140 +1,135 @@
 ---
 title: Project Structure
-description: What the CLI generates and how to organize a Ulo application as it grows.
+description: The files ulo new writes, how its main wires an application, and where new modules go.
 ---
 
-## What `ulo new` generates
+`ulo new` writes a project from templates compiled into the binary. It fetches nothing, and the tests it writes run offline. The default project serves HTTP; `--transport` and `--db` change the transport and add a database layer (see [CLI Commands](/docs/cli/commands#ulo-new)).
 
-```
-my_app/
-├── Cargo.toml                 # ulo, ulo-http-axum, tokio
+## What `ulo new my-app` writes
+
+```text
+my-app/
+├── Cargo.toml
+├── .gitignore
+├── config/
+│   └── app.toml        the address to serve on
 └── src/
-    ├── main.rs                # entry point — UloFactory + adapter
-    └── app/
-        ├── mod.rs             # #[path] module declarations
-        ├── app.module.rs      # root module (AppModule)
-        ├── app.controller.rs  # AppController — CRUD routes at /app
-        └── app.service.rs     # AppService — business logic
+    ├── main.rs         loads the configuration, wires the application, serves until SIGINT or SIGTERM
+    ├── app.rs          AppConfig and the root module
+    ├── greeter.rs      the service the handlers share
+    └── controller.rs   the transport's handlers
 ```
 
-The dotted file names (`app.module.rs`, NestJS-style) aren't valid Rust module names on their own, so `mod.rs` maps each file to a module with a `#[path]` attribute:
+With `--transport ws` the handler file is `src/gateway.rs`. With `--db` the project also has `src/database.rs`, a service that injects the database client. A gRPC project adds `build.rs` and `proto/greeter.proto`.
 
-```rust title="src/app/mod.rs"
-#[path = "app.module.rs"]
-pub mod app_module;
+Every file with logic carries a test, and the test in `src/app.rs` wires the whole application. `cargo test` therefore checks the module graph without starting a server or a database.
 
-#[path = "app.controller.rs"]
-pub mod app_controller;
+The project serves `GET /greetings/{name}`:
 
-#[path = "app.service.rs"]
-pub mod app_service;
+```bash
+cargo run
+curl http://127.0.0.1:3000/greetings/Ada
+# {"message":"Hello, Ada!"}
 ```
 
-`main.rs` then imports the root module as `app::app_module::AppModule`.
+## The root module
 
-## Adding features with `generate resource`
+`src/app.rs` implements `Module` by hand rather than with `#[module]`, because the root module holds the loaded `Config`: modules that read their own configuration section take it while they register.
 
-From the project root, `ulo generate resource users` creates a feature directory and wires it in:
+```rust title="src/app.rs"
+use serde::Deserialize;
+use ulo::{Module, ModuleDef, ModuleIdentity};
+use ulo_config::{Config, ConfigModule};
+use ulo_health::HealthModule;
+use ulo_health_http::HealthHttp;
 
-```
-src/
-├── main.rs
-└── app/
-    ├── mod.rs                 # gains: #[path = "users/mod.rs"] pub mod users;
-    ├── app.module.rs          # gains: UsersModule in imports
-    ├── app.controller.rs
-    ├── app.service.rs
-    └── users/
-        ├── mod.rs             # #[path] declarations for the three files below
-        ├── users.module.rs    # UsersModule
-        ├── users.controller.rs # UsersController — CRUD routes at /users
-        └── users.service.rs   # UsersService
-```
+use crate::controller::GreetingController;
+use crate::greeter::Greeter;
 
-No manual wiring needed — the command edits `src/app/mod.rs` and adds the new module to the `imports:` list in `app.module.rs`. See [CLI Commands](/docs/cli/commands) for the generated file contents.
+#[derive(Clone, Debug, Deserialize)]
+pub struct AppConfig {
+    pub server: ServerConfig,
+}
 
-## One feature per module
+#[derive(Clone, Debug, Deserialize)]
+pub struct ServerConfig {
+    pub address: String,
+}
 
-The key organizing principle: **each feature is a module**. A module owns its controllers and services. What it needs from other modules it declares as `imports`. What it offers to other modules it declares in `exports`.
+pub struct AppModule {
+    config: Config,
+}
 
-```rust
-// database module
-#[module(
-    providers: [DatabaseService],
-    exports: [DatabaseService],   // other modules can inject this
-)]
-pub struct DatabaseModule;
+impl AppModule {
+    pub fn new(config: Config) -> Self {
+        AppModule { config }
+    }
+}
 
-// users module
-#[module(
-    imports: [DatabaseModule],    // now DatabaseService is available here
-    controllers: [UsersController],
-    providers: [UsersService],
-)]
-pub struct UsersModule;
-```
+impl Module for AppModule {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_type::<Self>()
+    }
 
-## Root module
-
-The root module is the entry point for the module graph. In a larger application it typically only imports feature modules — it doesn't own controllers or services itself.
-
-```rust
-#[module(
-    imports: [
-        DatabaseModule,
-        UsersModule,
-        AuthModule,
-        ProductsModule,
-    ],
-)]
-pub struct AppModule;
-```
-
-<FromNest>
-The CLI reproduces the `feature/feature.module.ts` convention with `#[path]`
-attributes, which is what lets a file called `app.module.rs` resolve at all.
-Nothing requires it — a hand-rolled `users_module.rs` works without the `#[path]`
-indirection. `forRoot()` carries over as `for_root`: integration crates return a
-`DynamicModule` that you list under `imports:`.
-</FromNest>
-
-## Shared/common code
-
-Infrastructure that spans features — guards, interceptors, common types — belongs in a shared location (`common/` or `shared/`). Enhancers are plain structs implementing the relevant trait; the traits are generic over the transport context (`HttpContext`, `RpcContext`, `WsContext`).
-
-```rust title="common/logging_interceptor.rs"
-use ulo::HttpResponse;
-use ulo::async_trait;
-use ulo::context::HttpContext;
-use ulo::traits_helpers::{Interceptor, InterceptorNext};
-
-pub struct LoggingInterceptor;
-
-#[async_trait]
-impl Interceptor<HttpContext, HttpResponse> for LoggingInterceptor {
-    async fn intercept(
-        &self,
-        ctx: &HttpContext,
-        next: Box<dyn InterceptorNext<HttpContext, HttpResponse>>,
-    ) -> HttpResponse {
-        let req = ctx.request();
-        println!("-> {} {}", req.method, req.uri);
-        next.run(ctx).await
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        m.import(ConfigModule::<AppConfig>::new(&self.config));
+        m.import(HealthModule::new());
+        m.import(HealthHttp::new());
+        m.provide::<Greeter>();
+        m.controller::<GreetingController>();
     }
 }
 ```
 
-Register globally on the factory, before creating the application:
+This is `crates/ulo-cli/src/templates/new/common/app.rs` with the HTTP transport's imports filled in. `HealthModule` and `HealthHttp` serve `/health/live`, `/health/ready` and `/health/started`. A module written with `#[module]` and one written against `ModuleDef` bind the same things; example `14-without-macros` shows the equivalence.
 
-```rust
-use std::sync::Arc;
+## The entry point
 
-let mut factory = UloFactory::new();
-factory.use_global_http_interceptors(Arc::new(LoggingInterceptor));
+```rust title="src/main.rs"
+use app::{AppConfig, AppModule};
+use ulo::App;
+use ulo_config::{Config, Env, File};
+use ulo_http_hyper::Server;
+use ulo_runtime_tokio::{Tokio, shutdown_signal};
 
-let mut app = factory.create_with(AppModule).await.unwrap();
-app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-app.start().await.unwrap();
+mod app;
+mod controller;
+mod greeter;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt::init();
+
+    // `load` never fails: a source that cannot be read is recorded in the value and reported by
+    // `wire()` with every other problem.
+    let config = Config::builder()
+        .source(File::toml("config/app.toml"))
+        .source(Env::process().prefix("APP_").separator("__"))
+        .load();
+
+    let app = App::builder(AppModule::new(config))
+        .runtime(Tokio::current())
+        .wire()?
+        .connect()
+        .await?;
+    let settings = app.get::<AppConfig>().await?;
+    let app = app.bind(Server::new(settings.server.address.clone())).listen().await?;
+    for bound in app.addresses() {
+        tracing::info!(address = %bound.addr, "listening");
+    }
+    app.serve(shutdown_signal()).await?;
+    Ok(())
+}
 ```
 
-Global registration is per transport: `use_global_http_*`, `use_global_rpc_*`, `use_global_ws_*`, and `use_global_grpc_*`, each covering guards, interceptors, and error handlers. `use_global_middleware` carries no transport in its name because middleware is HTTP-only — it runs before routing, on every request the adapter receives.
+The configuration is layered: `config/app.toml` first, then environment variables named `APP_<SECTION>__<KEY>`. `APP_SERVER__ADDRESS=0.0.0.0:8080 cargo run` overrides `server.address`. The address is read from the connected application with `app.get::<AppConfig>()` and the server is bound after that, so a configuration source that cannot be read fails `wire()` before any socket opens. See [Configuration](/docs/configuration).
+
+## The manifest
+
+The generated `Cargo.toml` names every `ulo-*` crate at the CLI's exact version (`ulo = "=0.1.0-alpha.2"`), so a later release never meets templates written for an earlier one. The HTTP project depends on `ulo`, `ulo-config`, `ulo-runtime-tokio`, `ulo-health`, `ulo-health-http`, `ulo-http`, `ulo-http-hyper`, `serde`, `tokio`, `tracing` and `tracing-subscriber`. Its `rust-version` is 1.88, or higher when `--db` needs it (1.94 for sqlx and SeaORM, 1.89 for diesel).
+
+These resolve from crates.io, where every published `ulo-*` crate is at that version (see [Installation](/docs/getting-started/installation)).
+
+## Growing the project
+
+Each feature is a module: it binds its providers and controllers and exports what other modules may read. A binding another module does not export is invisible to it, and `wire()` reports a read of one with the key, the reader and the reader's module (example `06-modules`). `ulo generate` writes the file for a module, provider, controller, gateway or resolver and prints the lines that register it; see [CLI Commands](/docs/cli/commands#ulo-generate).

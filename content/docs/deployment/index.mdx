@@ -1,11 +1,16 @@
 ---
 title: Deployment
-description: Release builds, containers, and what to wire up before the process faces traffic.
+description: Release builds, graceful shutdown, containers, and socket activation.
 ---
 
-Two things need doing that a development run does not require. Signals must be connected to a `ShutdownHandle` — Ulo installs no handlers, so an unwired process is killed rather than drained. And the listener should be reachable from outside the container, which means binding `0.0.0.0` rather than `127.0.0.1`.
+An Ulo application is one binary. Its `main` names the runtime and the servers, so deployment needs three things beyond a development run:
+
+- A signal future passed to `serve`. `ulo_runtime_tokio::shutdown_signal()` resolves on SIGINT and SIGTERM, and `serve` then drains in-flight work and returns. Without a signal future the process has nothing to drain on.
+- Timeouts that fit the orchestrator's grace period: `drain_timeout` and `shutdown_timeout` on the builder.
+- A listener address reachable from outside the container: `0.0.0.0` rather than `127.0.0.1`.
 
 <Cards>
-  <Card title="Production Build" href="/docs/deployment/production" description="Release profiles, graceful shutdown, and running behind a reverse proxy." />
-  <Card title="Docker" href="/docs/deployment/docker" description="Multi-stage images, static musl binaries, and compose for dependencies." />
+  <Card title="Production" href="/docs/deployment/production" description="Release builds, configuration, graceful shutdown, health probes, systemd and a reverse proxy." />
+  <Card title="Docker" href="/docs/deployment/docker" description="A multi-stage image, a static musl build, and compose for dependencies." />
+  <Card title="Socket activation" href="/docs/deployment/socket-activation" description="Serving on a socket a supervisor opened, so a restart refuses no connection." />
 </Cards>

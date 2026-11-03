@@ -1,55 +1,36 @@
 ---
-title: Rocket Adapter
-description: Using the ulo-http-rocket adapter — setup, same-port WebSocket via rocket_ws, buffered request bodies, and graceful shutdown.
+title: rocket
+description: Running a ulo application inside a rocket server with ulo-http-rocket.
 ---
 
-The `ulo-http-rocket` crate wraps [Rocket](https://crates.io/crates/rocket) 0.5 to handle HTTP for Ulo applications, with same-port WebSocket upgrades via [`rocket_ws`](https://crates.io/crates/rocket_ws) 0.1. Request bodies are buffered (32 MiB cap); response bodies stream.
+`ulo-http-rocket` is a native embedding: one catch-all `rocket::route::Handler` per method, mounted at a path. It builds against rocket 0.5 with the `http2` feature. rocket 0.5 is on `http` 0.2, so the adapter converts at its edge.
 
-## Installation
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-rocket = "0.1"
-tokio = { version = "1", features = ["full"] }
-```
-
-## Basic setup
+## Mounting
 
 ```rust
-use ulo::*;
-use ulo_http_rocket::RocketAdapter;
+let server = ulo_http_rocket::Embedded::new().nested_at("/api");
+let embedded = server.handle();
+let app = App::builder(AppModule).runtime(ulo_runtime_tokio::Tokio::current()).wire()?.connect().await?.bind(server).listen().await?;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let mut app = UloFactory::new().create_with(AppModule).await?;
-    app.use_http_adapter(RocketAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await?;
-    Ok(())
-}
+let rocket = rocket::build().mount("/api", ulo_http_rocket::routes(&embedded));
+ulo_http_rocket::run(app, &embedded, rocket, ulo_runtime_tokio::shutdown_signal()).await?;
 ```
 
-Routes are not translated into Rocket's `<param>` syntax. The adapter mounts one catch-all Rocket route per method at `/<__ulo_chain..>` and dispatches through an internal matcher that understands Ulo's `{param}` syntax itself, along with `:param` and `*tail` for callers of the raw adapter SPI. Unmatched paths get Ulo's standard 404 envelope, and the global middleware chain observes every request.
+(From the crate documentation of `ulo-http-rocket`.)
 
-## WebSocket support
+`run` sets `shutdown.ctrlc = false`, no shutdown signals, and `shutdown.grace` to the app's drain window rounded up to the second. A rocket that fails to ignite makes the app shut down naming the error.
 
-Same-port gateways (`#[websocket_gateway("/path")]`) upgrade through `rocket_ws` on the HTTP listener; the routes are mounted as `GET`, matching RFC 6455.
+## What it declares
 
-No sub-protocol is negotiated: the handshake reply carries `Sec-WebSocket-Accept` and nothing else. `ulo-http-axum`, `ulo-http-salvo`, and `ulo-http-poem` each echo back the first protocol the client offered. A client that requires the server to select one — a `graphql-transport-ws` client does — refuses the connection on this adapter.
+- **The app strips the prefix.** `mount` leaves the URI whole.
+- **Miss forwarding.** `Embedded::on_miss(Miss::Forward)` hands a request the app has no route for back to rocket with its unread `Data`. This is the only host that supports it.
+- **Request bodies are buffered.** rocket's `Data` must be read inside the handler, so the body is buffered under the embedding's `body_limit` (2 MiB unset) once the app first reads it. A larger one is answered with the same 413 as elsewhere. A body the app never reads stays unread, which is what lets a forwarded miss go back to rocket intact.
+- No host extensions (use `forward` over `rocket::Request`) and no TLS information.
+- A dropped response body is observed at the next failed write.
+- `Routing` lives in the request's local cache as an `Option<Routing>`, where a fairing's `on_response` reads it with `req.local_cache(|| None::<Routing>)`. `None` means the app did not answer.
+- `OriginalPath` is a built-in forward, read from `req.uri().path()`.
 
-The adapter does **not** implement `WebSocketAdapter`, so separate-port gateways (`#[websocket_gateway("/path", port = N)]`) fail registration. Pair `ulo-http-rocket` with a dedicated separate-port adapter ([`ulo-ws-tungstenite`](/docs/websocket/separate-port)) when you need one.
+## Limits worth knowing
 
-## Body behavior
-
-- **Requests are buffered**, capped at 32 MiB. Rocket's `Data<'r>` is lifetime-bound to the request and cannot outlive the handler, so the adapter reads the full body into memory before handing it to Ulo. The `BodyStream` extractor still works — it sees the payload as a single chunk.
-- **Responses stream.** `Body::stream(...)` is bridged into Rocket's `streamed_body`, so chunks reach the client incrementally — [SSE](/docs/techniques/sse) works. Buffered bodies are sent with an accurate `Content-Length` instead of chunked transfer.
-
-## Graceful shutdown
-
-The adapter forwards Ulo's shutdown signal to Rocket's `Shutdown::notify()`; the launch future resolves once Rocket has drained in-flight connections. Rocket's own Ctrl-C handling is disabled (`shutdown.ctrlc = false`), so signal wiring goes through the application's [`shutdown_handle()`](/docs/deployment/production#graceful-shutdown) like every other adapter.
-
-## Quirks
-
-- **A pre-bound listener is refused.** Rocket binds inside `launch()` from its own figment configuration, with no seam for a socket that is already listening. Passing a `std::net::TcpListener` as the bind target fails at `app.bind()` with `StartupError::Adapter { transport: "http", .. }` naming the limitation. Socket activation and listener hand-off across restarts need one of the other four adapters — see [Bind Targets](/docs/techniques/bind-targets).
-- **Hostname must be an IP literal.** The hostname is parsed as an `IpAddr` for Rocket's config; a DNS name like `"localhost"` falls back to `127.0.0.1`. Pass `"127.0.0.1"` or `"0.0.0.0"` explicitly.
-- **Port 0 works via a liftoff fairing.** Rocket fuses bind and serve into `launch()` with no public pre-serve hook, so the adapter captures the OS-assigned address in an `on_liftoff` fairing. `app.bind()` still returns the real address in `BoundAdapters` — dynamic ports behave like every other adapter.
+- **Drain window.** Once hyper's server has finished, rocket's launch waits out its whole `shutdown.grace` if anything still holds the server, and a response the client abandoned during the drain leaves it waiting. A client that leaves mid-response during shutdown therefore makes the app's `close` take the whole drain window, and no longer.
+- **WebSocket requires HTTP/1.1** (RFC 6455 §4.2.1), and rocket 0.5 keeps no request's protocol version. The adapter hands the app every request as HTTP/1.1, so a gateway on the HTTP port answers an HTTP/1.0 upgrade request with 101, where every other host answers 400. A version-dependent rule in the app, such as HTTP/1.0 closing the connection by default, reads HTTP/1.1 here too.

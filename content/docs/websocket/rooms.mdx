@@ -1,252 +1,83 @@
 ---
-title: Rooms
-description: Group WebSocket clients into named rooms and broadcast to specific groups.
+title: Rooms and broadcast
+description: Joining rooms, broadcasting to rooms, clients and everyone, and pushing to WebSocket clients from an HTTP route.
 ---
 
-Rooms let you group clients by a logical name and broadcast to a specific group. Common use cases: chat channels, game lobbies, collaboration sessions, topic subscriptions.
+A room is a named set of connections. `examples/24-ws-rooms` joins connections to rooms from a message and broadcasts to them from both a WebSocket handler and an HTTP route.
 
-Use `BroadcastService` (from `BroadcastModule`) to manage room membership and send targeted messages. Rooms are created implicitly: joining a room that doesn't exist creates it, and membership is cleaned up when a client disconnects. Membership answers who is in a group; per-connection state — a nickname, an authenticated user — belongs in that connection's [`Session`](/docs/websocket/gateways#session) rather than in a map of your own keyed by client id.
+## Joining and leaving
 
-## Basic room gateway
-
-Clients send JSON frames like `{"event": "join", "data": {"room": "lobby"}}` — the `event` field routes to the handler, and the handler parses the `data` payload from the full frame:
+A connection joins a room through its `Connection` handle:
 
 ```rust
-use ulo::websocket::{
-    BroadcastModule, BroadcastService, WsClient, WsError, WsHandlerOutput, WsMessage,
-};
-use ulo::WsHandlerResult;
-use ulo::{module, new, on_connect, on_disconnect, subscriptions, websocket_gateway};
-
-#[websocket_gateway("/rooms")]
-pub struct RoomGateway {
-    #[inject]
-    broadcast: BroadcastService,
-}
-
-impl RoomGateway {
-    #[on_connect]
-    async fn handle_connect(&self, client: &WsClient) -> Result<(), WsError> {
-        self.broadcast
-            .to_client(&client.id)
-            .send(WsMessage::text(format!("Connected as {}", client.id)))
-            .await
-            .ok();
-        Ok(())
-    }
-
-    #[on_disconnect]
-    async fn handle_disconnect(&self, client: &WsClient) {
-        // Notify all rooms the client was in
-        let rooms = self.broadcast.get_client_rooms(&client.id);
-        for room in rooms {
-            self.broadcast
-                .to_room(&room)
-                .send(WsMessage::text(format!("{} left", client.id)))
-                .await
-                .ok();
-        }
-    }
-}
-
-#[subscriptions]
-impl RoomGateway {
-    #[new]
-    pub fn new(broadcast: BroadcastService) -> Self {
-        Self { broadcast }
-    }
-
-    fn parse_field(message: &WsMessage, field: &str) -> Result<String, WsError> {
-        let text = message
-            .as_text()
-            .ok_or_else(|| WsError::InvalidMessage("Expected text message".into()))?;
-        let data: serde_json::Value = serde_json::from_str(text)
-            .map_err(|e| WsError::InvalidMessage(format!("Invalid JSON: {}", e)))?;
-        data["data"][field]
-            .as_str()
-            .map(String::from)
-            .ok_or_else(|| WsError::InvalidMessage(format!("Missing {} field", field)))
-    }
-
-    #[subscribe_message("join")]
-    async fn handle_join(&self, client: WsClient, message: WsMessage) -> WsHandlerResult {
-        let room = Self::parse_field(&message, "room")?;
-
-        self.broadcast.join_room(&client.id, &room)?;
-
-        // Notify everyone in the room, including the joiner
-        self.broadcast
-            .to_room(&room)
-            .send(WsMessage::text(format!("{} joined {}", client.id, room)))
-            .await?;
-
-        Ok(WsHandlerOutput::Empty)
-    }
-
-    #[subscribe_message("leave")]
-    async fn handle_leave(&self, client: WsClient, message: WsMessage) -> WsHandlerResult {
-        let room = Self::parse_field(&message, "room")?;
-
-        self.broadcast.leave_room(&client.id, &room)?;
-
-        self.broadcast
-            .to_client(&client.id)
-            .send(WsMessage::text(format!("Left room: {}", room)))
-            .await?;
-
-        Ok(WsHandlerOutput::Empty)
-    }
-
-    #[subscribe_message("message")]
-    async fn handle_message(&self, client: WsClient, message: WsMessage) -> WsHandlerResult {
-        let room = Self::parse_field(&message, "room")?;
-        let text = Self::parse_field(&message, "text")?;
-
-        self.broadcast
-            .to_room(&room)
-            .send(WsMessage::text(format!("[{}] {}: {}", room, client.id, text)))
-            .await?;
-
-        Ok(WsHandlerOutput::Empty)
-    }
-}
-
-#[module(
-    imports: [BroadcastModule::new()],
-    providers: [RoomGateway],
-)]
-pub struct RoomsModule;
-```
-
-`join_room` and `.send()` return `Result<_, BroadcastError>`, which converts into `WsError` via `?` inside handlers.
-
-`parse_field` above pulls one field out of the raw frame. A handler that wants the frame as a type takes `Payload<T>` instead — it deserializes the whole frame, so `T` carries the fields the frame carries — and `Validated<Payload<T>>` adds validation on top. See [Handler parameters](/docs/websocket/gateways#handler-parameters).
-
-## BroadcastService API
-
-```rust
-// Room membership (sync — in-process state)
-broadcast.join_room(&client_id, room) -> Result<(), BroadcastError>
-broadcast.leave_room(&client_id, room) -> Result<(), BroadcastError>
-broadcast.get_client_rooms(&client_id) -> Vec<String>
-broadcast.get_room_clients(room) -> Vec<String>
-
-// Targeting (returns a BroadcastTarget builder)
-broadcast.to_all()               // all connected clients
-broadcast.to_room(room)          // all clients in a named room
-broadcast.to_client(client_id)   // a specific client (auto-room)
-broadcast.except(client_id)      // all connected clients except one
-
-// Target refinement
-.and_room(room)                  // add a room (to_room targets): union of members
-.in_namespace(ns)                // keep only clients in this namespace
-
-// Sending (async, on the builder)
-.send(WsMessage) -> Result<usize, BroadcastError>          // how many write channels accepted it
-.send_event(event, data) -> Result<usize, BroadcastError>  // JSON: {"event": ..., "data": ...}
-```
-
-Both `join_room` and `leave_room` fail with `BroadcastError::ClientNotFound` when the client is not connected.
-
-## Multi-room broadcasts
-
-Chain rooms with `and_room` — clients in any of the rooms receive the message once:
-
-```rust
-self.broadcast
-    .to_room("announcements")
-    .and_room("general")
-    .send(WsMessage::text("Server maintenance at midnight"))
-    .await?;
-```
-
-## Private messages
-
-Every client automatically joins a room named after its own ID on connect, so `to_client` is an ordinary room send:
-
-```rust
-#[subscribe_message("dm")]
-async fn handle_dm(&self, client: WsClient, message: WsMessage) -> WsHandlerResult {
-    let to = Self::parse_field(&message, "to")?;
-    let text = Self::parse_field(&message, "text")?;
-
-    self.broadcast
-        .to_client(&to)
-        .send(WsMessage::text(format!("DM from {}: {}", client.id, text)))
-        .await?;
-
-    Ok(WsHandlerOutput::Empty)
+#[ulo_ws::message("join")]
+async fn join(&self, room: Payload<String>, cx: WsCx) {
+    cx.conn().join(room.0).await;
 }
 ```
 
-## Excluding the sender
+`conn.leave(room)` leaves. `OnConnect` can join a room at connect with `cx.conn().join("lobby").await`. A connection leaves every room when it ends, after `on_disconnect` has run, so the hook still sees the connection's rooms through `conn.rooms()`.
 
-`except(client_id)` targets every connected client except one:
+## Broadcasting
+
+`Rooms` is one binding, from `WsModule`. Inject it with `Dep<Rooms>` anywhere:
 
 ```rust
-// Everyone but the sender
-self.broadcast
-    .except(&client.id)
-    .send(WsMessage::text(format!("{} did something", client.id)))
-    .await?;
+rooms.to_room(room).emit("shouted", &text).await
 ```
 
-`except` is not room-scoped — it excludes one client from **all** connected clients. To broadcast to a room while skipping the sender (typing indicators, presence pings), iterate the room members:
+| Call | Audience |
+| --- | --- |
+| `rooms.to_all()` | every connection of every gateway |
+| `rooms.to_room(name)` | every member of the room |
+| `rooms.to_client(conn_id)` | one connection |
+| `.except([ids])` on the result | the same, minus those connection ids |
+
+`emit(event, &data)` answers `Result<(), BroadcastError>`. Members receive the frame as a message with that event name: `{"event":"shouted","data":"<text>"}`. A broadcast frame carries no `id`.
+
+To limit a broadcast to one gateway, address it first. `rooms.gateway::<Lobby>()` or `rooms.namespace("lobby")` answers a `RoomsIn` with the same `to_all`, `to_room`, `to_client` and `except` methods.
 
 ```rust
-#[subscribe_message("typing")]
-async fn handle_typing(&self, client: WsClient, message: WsMessage) -> WsHandlerResult {
-    let room = Self::parse_field(&message, "room")?;
-    let msg = WsMessage::text(format!("{} is typing", client.id));
-
-    for peer_id in self.broadcast.get_room_clients(&room) {
-        if peer_id != client.id {
-            self.broadcast.to_client(&peer_id).send(msg.clone()).await.ok();
-        }
-    }
-
-    Ok(WsHandlerOutput::Empty)
-}
+rooms.gateway::<ChatGateway>().to_room("lobby").except([me]).emit("chat.message", &m).await?;
 ```
 
-## Broadcasting from services
+{/* unverified: the gateway::<G>() form is from transports/DESIGN.md 4.3; examples/24-ws-rooms broadcasts through the unscoped `Rooms` */}
+## Pushing from HTTP
 
-`BroadcastService` is `Clone` — inject it into any service that needs to push to rooms:
+`Rooms` is an ordinary injectable, so any controller on any transport can broadcast through the adapter the gateways use. `POST /notify/{room}` in example 24:
 
 ```rust
-use ulo::websocket::{BroadcastService, WsMessage};
-use ulo::{injectable, new};
-
 #[injectable]
-pub struct ChatService {
-    #[inject]
-    broadcast: BroadcastService,
+pub struct Notifier {
+    rooms: Dep<Rooms>,
 }
 
-impl ChatService {
-    #[new]
-    pub fn new(broadcast: BroadcastService) -> Self {
-        Self { broadcast }
-    }
-
-    pub async fn send_to_channel(&self, channel: &str, sender: &str, text: &str) {
-        self.broadcast
-            .to_room(channel)
-            .send(WsMessage::text(format!("[{}] {}: {}", channel, sender, text)))
-            .await
-            .ok();
+#[routes]
+impl Notifier {
+    /// Delivers `text` to the members of `room` as a `notice` event.
+    #[ulo_http::post("/notify/{room}")]
+    async fn notify(&self, Path(room): Path<String>, Json(notice): Json<Notice>) -> Result<&'static str, BroadcastError> {
+        self.rooms.to_room(room).emit("notice", &notice.text).await?;
+        Ok("sent")
     }
 }
 ```
 
-Add it to the same module as the gateway:
+The gateway in that example shares the HTTP server's port (no `port = own`), so one port serves both:
 
-```rust
-#[module(
-    imports: [BroadcastModule::new()],
-    providers: [RoomGateway, ChatService],
-)]
-pub struct ChatModule;
+```
+curl -X POST -H 'content-type: application/json' -d '{"text":"hello"}' http://127.0.0.1:3000/notify/lobby
 ```
 
-Room membership lives in process memory. For a shared, cross-process view of rooms, see [Redis Broadcast](/docs/websocket/redis-broadcast).
+{/* unverified: the curl line is assembled from the README description of POST /notify/{room} (body {"text"}) */}
+## The adapter
+
+Delivery goes through a `BroadcastAdapter`. `WsModule::for_root()` binds the in-memory adapter, which reaches this process's connections only. It is a 1,024-deep broadcast channel: the sender never waits, and a subscriber that falls behind loses the oldest broadcasts, logged at `warn`.
+
+To reach connections held by other processes, give the module the Redis adapter: [Redis broadcast](/docs/websocket/redis-broadcast).
+
+An adapter is configuration on the module, not a second module. Two `WsModule` imports with different adapter settings fail at `wire()` as `WiringError::DifferingSettings`.
+
+## Where a client is addressed
+
+A connection id (`ConnId`) names its process, so `rooms.to_client(id)` reaches a client held by another process when the Redis adapter is in use. Membership in rooms is local to each process: a process delivers a room broadcast to the members it holds.

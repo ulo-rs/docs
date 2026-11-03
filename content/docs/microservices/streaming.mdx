@@ -1,0 +1,91 @@
+---
+title: Streaming
+description: Streamed requests, streamed replies and duplex calls, picked by the handler's signature, with the client calls and timeouts that go with them.
+---
+
+The handler's signature picks the call shape. An `Inbound<T>` parameter is a streamed request. A stream return is a streamed reply. Both together are a duplex call. The shape is read from the types, so an alias or an `impl Stream` return counts. This page follows `examples/26-rpc-streams`.
+
+| Handler | Shape | Client call |
+| --- | --- | --- |
+| `Payload<T>` in, value out | unary | `request` |
+| `Payload<T>` in, stream out | streamed reply | `stream` |
+| `Inbound<T>` in, value out | streamed request | `send_stream` |
+| `Inbound<T>` in, stream out | duplex | `duplex` |
+
+## Handlers
+
+```rust title="src/lib.rs"
+#[routes]
+impl Streams {
+    #[ulo_rpc::message("stream.up")]
+    async fn up(&self, n: Payload<u32>) -> impl Stream<Item = Result<u32, BadItem>> {
+        stream::iter((1..=n.0).map(Ok))
+    }
+
+    #[ulo_rpc::message("stream.sum")]
+    async fn sum(&self, mut items: Inbound<i64>) -> Result<i64, BadItem> {
+        let mut total = 0;
+        while let Some(item) = items.next().await {
+            total += item.map_err(|_| BadItem)?;
+        }
+        Ok(total)
+    }
+
+    #[ulo_rpc::message("stream.double")]
+    async fn double(&self, items: Inbound<i64>) -> impl Stream<Item = Result<i64, BadItem>> {
+        items.map(|item| item.map(|n| n * 2).map_err(|_| BadItem))
+    }
+}
+```
+
+`Inbound<T>` is a stream of `Result<T, _>`: an item that does not decode, or a request that ends abnormally, arrives as an `Err`. A reply stream yields `Result<U, E>` items; an item that is an `Err` ends the stream with that error's kind. A stream of bare items is not an answer.
+
+A streamed reply ends cleanly with an `end` frame and ends with an error when an item is an `Err`, the call is cut off or the link is lost.
+
+## Calling
+
+From `examples/26-rpc-streams/tests/streams.rs`:
+
+```rust
+// streamed reply
+let replies = client.stream::<_, u32>("stream.up", &3u32).await?;
+let items: Vec<_> = replies.collect().await;                 // 1, 2, 3
+
+// streamed request: answered once the stream ends
+let total = client.send_stream::<_, i64>("stream.sum", stream::iter([1i64, 2, 3, 4])).await?;
+
+// duplex
+let replies = client.duplex::<_, i64>("stream.double", stream::iter([1i64, 2, 3])).await?;
+```
+
+Items arrive in order. Each reply item is a `Result<T, RpcError>`.
+
+## Timeouts
+
+A stream has no timeout of its own unless the call sets one:
+
+| Call | Method | Bounds | Sent to the server |
+| --- | --- | --- | --- |
+| `stream`, `duplex` | `idle_timeout(Bound)` | the silence between reply frames | no |
+| `stream`, `duplex` | `deadline(Duration)` | the whole call | yes, as `deadline-ms` |
+| `request`, `send_stream` | `timeout(Duration)` | the whole call | yes, as `deadline-ms` |
+
+Each ends the call with the kind `Timeout`. An idle timeout is the client's alone, so its message is "no reply frame arrived within the stream's idle timeout". A deadline or a `send_stream` timeout is also sent to the server, which may end the call first.
+
+```rust
+let call = client.stream::<_, u32>("stream.stall", &()).idle_timeout(Bound::After(Duration::from_millis(150)));
+let call = client.stream::<_, u64>("stream.ticks", &()).deadline(Duration::from_millis(300));
+let total = client.send_stream::<_, i64>("stream.sum", items).timeout(Duration::from_millis(150)).await;
+```
+
+`timeout` exists on `request` and `send_stream` only, and `stream(..).timeout(d)` does not compile. `RpcClientModule::idle_timeout(..)` sets a default idle timeout for every stream the client makes; none is set unless configured. A lost connection fails a waiting stream with `Unavailable` whatever the idle timeout says.
+
+## Cancellation and backpressure
+
+Dropping a reply stream before it ends sends a `cancel` for the call, which cancels the handler's execution with the reason `ClientCancelled`. On the server a handler reading an `Inbound` sees the caller's `cancel` or a lost link the same way.
+
+Queues are bounded by count: the server holds up to `max_queued_items` unread items of one streamed request (1,024 by default), and the client holds the same number of unread reply items per stream. The item past the limit ends that call with `unavailable` and the reason `overflow`. See [Server](/docs/microservices/server) and [Client](/docs/microservices/client).
+
+## Links
+
+Every link except UDP carries all four shapes. A UDP server refuses a handler with a streamed shape at startup; see [UDP](/docs/microservices/udp).

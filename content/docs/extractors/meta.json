@@ -3,7 +3,7 @@
   "pages": [
     "index",
     "built-in",
-    "markers",
+    "validation",
     "custom",
     "multipart"
   ]

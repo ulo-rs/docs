@@ -1,416 +1,204 @@
 ---
 title: Error Handling
-description: "Domain errors with ulo::Error, canonical envelopes, the #[catch] handler chain, framework events, and panic recovery."
+description: Classified domain errors, the problem-details body, and the error handlers that can claim, pass on or reshape an error.
 ---
 
-Ulo's error story has four layers, from most common to most specialized:
+One error model serves every transport. A domain error says what kind of failure it is, the transport renders that kind its own way, and error handlers can intercept the error before it is rendered. The examples are `examples/15-http-requests` (classification and rendering) and `examples/16-http-enhancers` (error handlers).
 
-1. **Domain errors** — implement `ulo::Error` on your own types, return `Result<T, MyError>` from handlers, and the framework renders a canonical response with the right status on every transport.
-2. **`HttpError`** — a convenience type for trivial cases that don't warrant a dedicated error.
-3. **The error handler chain** — `#[catch(T)]` functions and `ErrorHandler` implementations that reshape specific errors into custom responses. The chain is the only error seam there is: handler errors and the framework's own events both travel it.
-4. **Panic recovery** — `catch_unwind` around every pipeline segment, so a panic becomes a typed event on that same chain instead of tearing down the server.
+## Classifying a domain error
 
-## Domain errors with `ulo::Error`
-
-The `ulo::Error` trait is `std::error::Error` plus the metadata the pipeline needs:
+An error becomes part of the model by implementing `Classify`, usually with the derive. `#[classify(not_found)]` is the whole mapping:
 
 ```rust
-pub trait Error: std::error::Error + Send + Sync + 'static {
-    /// Coarse classification — drives status codes and envelopes on every transport.
-    fn kind(&self) -> ErrorKind;
+#[derive(Debug, Classify)]
+#[classify(not_found)]
+pub struct NoteNotFound(pub u32);
 
-    /// Human-readable message for the client. Defaults to `Display`.
-    fn message(&self) -> Cow<'_, str> { /* ... */ }
-
-    /// Structured payload merged into the response under `details`.
-    fn details(&self) -> Option<serde_json::Value> { None }
-}
-```
-
-Derive it with `#[derive(ulo::Error)]` and tag variants with `#[error_kind(KIND)]`:
-
-```rust
-#[derive(Debug, ulo::Error)]
-enum UserError {
-    #[error_kind(NotFound)]
-    NotFound(String),
-
-    #[error_kind(BadRequest)]
-    InvalidId(String),
-
-    #[error_kind(Conflict)]
-    EmailTaken(String),
-}
-
-impl std::fmt::Display for UserError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotFound(id) => write!(f, "user {id} not found"),
-            Self::InvalidId(id) => write!(f, "invalid user id: {id}"),
-            Self::EmailTaken(email) => write!(f, "email already in use: {email}"),
-        }
+impl fmt::Display for NoteNotFound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "no note {}", self.0)
     }
 }
 
-impl std::error::Error for UserError {}
+impl std::error::Error for NoteNotFound {}
+
+#[ulo_http::get("/notes/{id}")]
+fn find(&self, Path(id): Path<u32>) -> Found {
+    let all = self.notes.all.lock().unwrap();
+    all.iter().find(|note| note.id == id).cloned().map(Json).ok_or(NoteNotFound(id))
+}
 ```
 
-The derive generates only the `kind()` impl — `Display` and `std::error::Error` stay yours (write them by hand or with `thiserror`). On an enum, a top-level `#[error_kind(...)]` is the default for untagged variants; without one, untagged variants fall back to `Internal`. Structs take a single top-level tag.
+A handler returns `Result<V, E>` for any `E` that is `Classify` or converts into a `CallError`, and the error reaches the error handlers. The spelling of the return type decides nothing, so an alias such as `type Found = Result<Json<Note>, NoteNotFound>` works the same.
 
-### ErrorKind
+On an enum the attribute goes on each variant, or on the enum as the default for variants without one. A variant with no kind is a compile error.
 
-`ErrorKind` is the transport-independent vocabulary. Each transport maps it to its own wire form — the HTTP layer owns the status mapping:
+The eleven kinds and what each renders as:
 
-| `ErrorKind` | HTTP status |
-|---|---|
-| `BadRequest` | 400 |
-| `Unauthorized` | 401 |
-| `Forbidden` | 403 |
-| `NotFound` | 404 |
-| `Conflict` | 409 |
-| `UnprocessableEntity` | 422 |
-| `TooManyRequests` | 429 |
-| `Timeout` | 504 |
-| `Unavailable` | 503 |
-| `Unimplemented` | 501 |
-| `Internal` | 500 |
+| `ErrorKind` | `#[classify(..)]` | HTTP | gRPC |
+|-------------|-------------------|------|------|
+| `BadRequest` | `bad_request` | 400 | `INVALID_ARGUMENT` |
+| `Unauthorized` | `unauthorized` | 401 with `WWW-Authenticate` | `UNAUTHENTICATED` |
+| `Forbidden` | `forbidden` | 403 | `PERMISSION_DENIED` |
+| `NotFound` | `not_found` | 404 | `NOT_FOUND` |
+| `Conflict` | `conflict` | 409 | `ABORTED` |
+| `Unprocessable` | `unprocessable` | 422 | `INVALID_ARGUMENT` with field violations |
+| `TooManyRequests` | `too_many_requests` | 429, `Retry-After` from a `RetryAfter` detail | `RESOURCE_EXHAUSTED` |
+| `Timeout` | `timeout` | 504 | `DEADLINE_EXCEEDED` |
+| `Unavailable` | `unavailable` | 503, `Retry-After` when a `RetryAfter` detail is present | `UNAVAILABLE` |
+| `Unimplemented` | `unimplemented` | 501 | `UNIMPLEMENTED` |
+| `Internal` | `internal` | 500 | `INTERNAL` |
 
-The variant name (`"NotFound"`) is the stable `kind` identifier used in RPC and WebSocket envelopes.
+WebSocket and RPC render a kind as an envelope `{ "kind", "message", "details" }`. `CallError::new(kind, message)` builds an error with no domain type behind it, and `CallError::unauthorized(challenge)` builds a 401 that carries its own `WWW-Authenticate` challenge. Without one the response carries the server's default, `Bearer` unless `Server::challenge(..)` set another.
 
-## Returning errors from handlers
+An error nothing classified, a plain `std::io::Error` for example, renders as `Internal` with its text withheld.
 
-Handlers return `Result<T, MyError>`. A blanket `From<E: ulo::Error>` impl lifts the error into the transport's handler error type (`HttpError`, `RpcError`, `WsError`), so `?` works on any `ulo::Error`:
+### Message and details
+
+`Classify` has two defaulted methods. `public_message()` is what the client reads, the error's `Display` text unless overridden, and `details()` returns typed `Detail` entries:
+
+```rust
+impl Classify for Throttled {
+    fn classify(&self) -> ErrorKind {
+        ErrorKind::TooManyRequests
+    }
+
+    fn public_message(&self) -> Cow<'_, str> {
+        Cow::Borrowed("slow down")
+    }
+
+    fn details(&self) -> Details {
+        Details::new().with(Detail::RetryAfter(Duration::from_millis(1500)))
+    }
+}
+```
+
+This is from `crates/ulo-http/tests/errors.rs`. The response is a 429 with `Retry-After: 2` (rounded up to whole seconds) and a `details` entry `{"type": "retry_after", "seconds": 2}`. The `Detail` variants are `FieldViolations`, `ErrorInfo`, `RetryAfter`, `Help` and `Json`.
+
+## The HTTP body is problem details
+
+An HTTP failure is an RFC 9457 document served as `application/problem+json`:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Not Found",
+  "status": 404,
+  "detail": "no note 7"
+}
+```
+
+`title` is the status's reason phrase, `status` the code, and `detail` the `public_message`. `details`, when the error carries any, is an extension member holding the typed entries. A validation failure names the field:
+
+{/* unverified: composed from the 422 test's asserted fields and FieldViolation's definition */}
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unprocessable Content",
+  "status": 422,
+  "detail": "`Json` failed 1 validation rule",
+  "details": [{ "type": "field_violations", "violations": [{ "field": "title", "description": "<the rule's message>" }] }]
+}
+```
+
+`examples/15-http-requests/tests/requests.rs` asserts the 404 document, the 422 document and the field name. See [Validation](/docs/extractors/validation) for how a rule failure becomes a 422.
+
+Extraction failures are classified too. A body that does not parse is 400, content that parses and does not fit its type is 422, an unsupported media type is 415 with an `Accept` header naming the one expected, and a body over its limit is 413.
+
+## Error handlers
+
+An error handler sees an error before it is rendered. It answers `Ok(reply)` to claim the error, or `Err(error)` to pass it on, the same error or a reshaped one.
+
+```rust
+pub trait ErrorHandler<T: Transport>: Send + Sync + 'static {
+    fn handle(&self, err: BoxError, cx: &T::Cx) -> impl Future<Output = Result<T::Reply, BoxError>> + Send;
+}
+```
+
+This one answers a guard's refusal in its own words and hands every other error on:
 
 ```rust
 #[injectable]
-pub struct UserService {}
-impl UserService {
-    fn find_user(&self, id: &str) -> Result<User, UserError> {
-        if id == "1" {
-            Ok(User { id: "1".into(), name: "John Doe".into() })
-        } else {
-            Err(UserError::NotFound(id.into()))
-        }
-    }
+pub struct Refusals {
+    trace: Dep<Trace>,
 }
 
-#[controller("/users")]
-pub struct UserController {
-    #[inject]
-    service: UserService,
-}
-
-#[routes]
-impl UserController {
-    #[get("/{id}")]
-    fn get_user(&self, Path(id): Path<String>) -> Result<Body, UserError> {
-        let user = self.service.find_user(&id)?;
-        Ok(Body::json(serde_json::to_value(user).unwrap()))
+impl ErrorHandler<Http> for Refusals {
+    async fn handle(&self, err: BoxError, cx: &HttpCx) -> Result<Response, BoxError> {
+        let Some(refused) = err.downcast_ref::<GuardRejected>() else { return Err(err) };
+        self.trace.push("error handler");
+        let needed = cx.exec().handler().and_then(|handler| handler.meta::<RequiresRole>()).map_or("-", |role| role.0);
+        let mut reply = Response::new(HttpBody::from(format!("{} needs role {needed}", refused.guard.rsplit("::").next().unwrap_or(refused.guard))));
+        *reply.status_mut() = StatusCode::FORBIDDEN;
+        Ok(reply)
     }
 }
 ```
 
-`GET /users/999` renders the canonical HTTP envelope:
+It is declared with `#[error_handlers(Refusals)]` on the impl, or on a handler, or as an `into AnyErrorHandler<Http>` entry in the module for the global tier.
 
-```json
-{ "statusCode": 404, "message": "user 999 not found", "error": "Not Found" }
-```
+### What a handler receives
 
-When `details()` returns `Some(value)`, it is merged into the body under a `details` key.
+The error is a `BoxError`. What it holds depends on where the failure happened:
 
-## HttpError
+| Failure | Arrives as |
+|---------|-----------|
+| a handler's `Err(e)` | `e` itself, wrapped in a `CallError` when it is `Classify`; reach it with `call.source_as::<E>()` |
+| a guard's `Ok(false)` | `GuardRejected { guard }` |
+| a panic in a guard, interceptor, handler or error handler | `PanicRecovered { stage, message }`, the message redacted |
+| a failed extractor | a `CallError` whose source is `ExtractError` |
+| a path no route matches | a `CallError` of kind `NotFound` whose source is `ulo_http::NoRoute` |
+| a known path with another method | a `CallError` of kind `BadRequest` whose source is `ulo_http::MethodNotAllowed`; unclaimed it renders 405 with `Allow` |
+| a middleware or tower layer `Err` | the `BoxError` it returned |
 
-For one-off cases, `HttpError` skips the dedicated type:
-
-```rust
-use ulo::errors::HttpError;
-
-#[get("/-/teapot")]
-fn teapot(&self) -> Result<Body, HttpError> {
-    Err(HttpError::custom(418, "I'm a teapot"))
-}
-```
-
-| Constructor | Status |
-|--------|--------|
-| `HttpError::bad_request(msg)` | 400 |
-| `HttpError::unauthorized(msg)` | 401 |
-| `HttpError::forbidden(msg)` | 403 |
-| `HttpError::not_found(msg)` | 404 |
-| `HttpError::conflict(msg)` | 409 |
-| `HttpError::unprocessable_entity(msg)` | 422 |
-| `HttpError::internal_server_error(msg)` | 500 |
-| `HttpError::custom(status, msg)` | any |
-
-`HttpError` renders the same `{statusCode, message, error}` envelope via `to_response()`. It also implements `IntoResponse`, and carries an `AppError` variant that wraps lifted domain errors — `status_code()`, `message()`, and rendering all delegate to the wrapped error's `kind`/`message`/`details`.
-
-## Custom rendering with `#[catch(T)]`
-
-When the canonical envelope isn't enough — extra headers, a domain-specific body shape — a `#[catch(T)]` function claims errors of type `T` and produces the response directly:
+`CallError::from_boxed(err)` recognises all of these and gives a `CallError` with a `kind()`. The global handler in `examples/16-http-enhancers/src/order.rs` uses it to answer one domain error and leave the rest:
 
 ```rust
-use serde_json::json;
-use ulo::{catch, Error, ErrorKind};
-use ulo::context::HttpContext;
-use ulo::HttpResponse;
-
-#[derive(Debug)]
-struct PaymentDeclined {
-    reason_code: &'static str,
-    retry_after_secs: u32,
-}
-
-impl std::fmt::Display for PaymentDeclined {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "payment declined ({})", self.reason_code)
-    }
-}
-impl std::error::Error for PaymentDeclined {}
-impl Error for PaymentDeclined {
-    fn kind(&self) -> ErrorKind {
-        ErrorKind::UnprocessableEntity
-    }
-}
-
-#[catch(PaymentDeclined)]
-async fn render_payment_declined(err: &PaymentDeclined, _ctx: &HttpContext) -> HttpResponse {
-    HttpResponse::builder()
-        .status(ulo::errors::http_status(err.kind()))
-        .header("Retry-After", err.retry_after_secs.to_string())
-        .json(json!({
-            "type": "payment_declined",
-            "reason_code": err.reason_code,
-            "retry_after_secs": err.retry_after_secs,
-        }))
-        .build()
-}
-```
-
-`#[catch(T)]` lowers a free `async fn (err: &T, ctx: &CtxType) -> ResponseType` into an `ErrorHandler` that downcasts the inbound error to `T` — non-matching errors fall through to the next handler. The function name becomes a unit struct. It is a value, not a provider, so attach it by instantiating it — `Name {}` — rather than by bare name, which asks the container for a token nothing registered:
-
-```rust
-#[controller("/billing")]
-pub struct BillingController {}
-
-#[routes]
-#[use_error_handlers(render_payment_declined {})]
-impl BillingController {
-    #[post("/charge")]
-    fn charge(&self) -> Result<Body, PaymentDeclined> {
-        Err(PaymentDeclined { reason_code: "insufficient_funds", retry_after_secs: 60 })
+impl ErrorHandler<Http> for Shape {
+    async fn handle(&self, err: BoxError, _cx: &HttpCx) -> Result<Response, BoxError> {
+        let call = CallError::from_boxed(err);
+        let Some(OutOfStock(sku)) = call.source_as::<OutOfStock>() else { return Err(Box::new(call)) };
+        self.trace.push("global");
+        let mut reply = Response::new(HttpBody::from(format!("sku {sku} is sold out")));
+        *reply.status_mut() = StatusCode::CONFLICT;
+        Ok(reply)
     }
 }
 ```
 
-The context parameter picks the transport, and the return type follows from it: `&HttpContext` returning `HttpResponse` for HTTP, `&RpcContext` returning `RpcData` for RPC, `&WsContext` returning `WsMessage` for WebSocket, `&GrpcContext` returning `GrpcStatus` for gRPC. These are the bare answer types, not the `*HandlerResult` aliases an interceptor returns on the same transport.
+`ulo::is_panic(&err)` answers true for a recovered panic whichever shape it arrives in, so one handler can map every panic to one status.
 
-## The ErrorHandler chain
+### Order
 
-`#[catch]` is sugar for the underlying trait:
+Handlers are asked method tier first, then controller, then global, and within a tier the last declared first. The first to answer `Ok` claims the error and the rest never see it. A handler that returns `Err` hands the next one the error it returned, so a handler can reshape an error for the tiers after it, or observe one and pass it on unchanged.
 
-```rust
-use ulo::traits_helpers::{ChainError, ErrorHandler};
+`order.rs` registers `Telemetry` and `Method` on one handler, in that order, and a controller and a global handler beside them. For `GET /stock/7` the handlers run:
 
-#[async_trait]
-pub trait ErrorHandler<C: ?Sized + HandlerContext, R>: Send + Sync {
-    async fn handle_error(&self, error: ChainError<'_>, ctx: &C) -> Option<R>;
-}
+```text
+method, telemetry: sku 7 is out of stock, controller, global
 ```
 
-`ChainError<'a>` is `&'a (dyn std::error::Error + Send + Sync + 'static)` — the chain owns the error and lends it to each handler in turn. Handlers downcast, then either claim the error (`Some(response)`) or fall through (`None`).
+`Method`, declared last, goes first; the global handler answers the 409. A handler that answers ends the search: with `#[error_handlers(Telemetry, Claimer)]` only `claimer` runs.
 
-Implementing the trait directly suits handlers that match on more than one type:
+An error no handler claims is rendered by the transport:
 
-```rust
-use ulo::HttpResponse;
-use ulo::context::HttpContext;
-use ulo::errors::HttpError;
+- a `GuardRejected` renders the transport's forbidden status, 403 on HTTP;
+- a `PanicRecovered` renders `Internal` with a generic message, 500 on HTTP;
+- a `CallError` renders by its kind.
 
-pub struct StatusPageErrorHandler;
+## Panics
 
-#[async_trait]
-impl ErrorHandler<HttpContext, HttpResponse> for StatusPageErrorHandler {
-    async fn handle_error(&self, error: ChainError<'_>, _ctx: &HttpContext) -> Option<HttpResponse> {
-        let http_error = error.downcast_ref::<HttpError>()?;
-        if http_error.status_code() != 404 {
-            return None; // pass to the next handler
-        }
-        Some(
-            HttpResponse::builder()
-                .status(404)
-                .text("Nothing to see here.")
-                .build(),
-        )
-    }
-}
-```
+A panic in a guard, an interceptor, the handler or an error handler is caught at its own stage and offered to the error handlers as `PanicRecovered`. The next request is served normally. The panic message is redacted before it reaches a handler, and an unclaimed panic renders a 500 that withholds it. `crates/ulo-http/tests/errors.rs` asserts that a handler's panic text never appears in the response and that the app keeps serving.
 
-### Order and registration
+A panic while the container builds an enhancer or the controller arrives as a lookup error rather than `PanicRecovered`; `is_panic` recognises both.
 
-Handlers are consulted most-specific first: **method → controller → global**. The first `Some` claims the error; if all return `None`, the transport's default rendering applies (the canonical envelope for `ulo::Error` / `HttpError` values, a 500 envelope for unknown errors).
+## Errors after a stream has started
 
-- Method level: `#[use_error_handlers(...)]` on a handler
-- Controller level: `#[use_error_handlers(...)]` on the `#[routes]` / `#[patterns]` / `#[subscriptions]` / `#[grpc_methods]` impl
-- Global: per transport on the factory —
+A streaming reply, SSE included, has sent its status by the time an item can fail, so an `Err` item cannot change it. Item errors go to the same handlers, with `cx.exec().is_late()` true:
 
-```rust
-factory.use_global_http_error_handler(Arc::new(StatusPageErrorHandler));
-// also: use_global_rpc_error_handler, use_global_ws_error_handler,
-//       use_global_grpc_error_handler
-```
+- A handler returning `Err(e)` reshapes the error, and the transport writes it in its mid-stream form: on SSE an event named `error` whose data is `{"kind", "message", "details"}`, after which the stream ends.
+- A handler returning `Ok(_)` is ignored and logged, and the original error is written. Ending cleanly on a failure would tell the client the stream completed.
+- A handler returning `Err(EndStream.into())` ends the stream as if it had returned `None`.
 
-The chain dispatches on handler-returned errors and framework events alike. For lifted domain errors, the chain sees the *underlying* error — `#[catch(UserError)]` matches a `UserError` returned through `?` even though the wire type wrapped it in `HttpError::AppError`.
-
-<FromNest>
-`#[catch(T)]` is the exception filter and `use_global_http_error_handler` is
-`useGlobalFilters`, but the two sit at opposite ends of the workflow. In NestJS a
-filter is where an error becomes a response, so most projects have one. In Ulo a
-`#[derive(ulo::Error)]` type already renders itself through its `ErrorKind`, and
-a handler is the override for the cases where that rendering is wrong.
-</FromNest>
-
-## Framework events
-
-When the framework itself is the source of an error, it raises a typed event implementing `ulo::Error`. Events travel the error handler chain alongside handler errors, so `#[catch]` handlers reshape them the same way:
-
-| Event | `kind` | Raised when | Transports |
-|---|---|---|---|
-| `GuardRejection` | `Forbidden` (403) | A guard returned `false`. Carries `guard_index` and an optional `reason`. | All four. A WebSocket *connect* is the exception: it refuses the upgrade instead of raising an event. |
-| `Unrouted` | `NotFound` (404) | Nothing is registered to answer the call. Carries the `target` as the caller named it. | RPC and WebSocket. HTTP's 404 and gRPC's `Unimplemented` are written inside routing the framework does not own, so neither raises an event. |
-| `MiddlewareFailure` | `Internal` (500) | Middleware returned `Err` before the handler ran. | HTTP, route-scoped middleware only. |
-| `PanicRecovered` | `Internal` (500) | A panic was caught in the pipeline. Carries the `PipelineSegment` it happened in. | All four. |
-
-All four are exported from `ulo::errors`; the crate root re-exports every one but `Unrouted`. Reshaping a guard rejection:
-
-```rust
-#[catch(ulo::errors::GuardRejection)]
-async fn auth_failure(err: &ulo::errors::GuardRejection, _ctx: &HttpContext) -> HttpResponse {
-    HttpResponse::builder()
-        .status(ulo::errors::http_status(err.kind()))
-        .json(json!({
-            "error": "auth_required",
-            "hint": "Send `x-auth-token: <token>`",
-            "detail": err.message(),
-        }))
-        .build()
-}
-```
-
-## Observing without shaping
-
-A handler that returns `None` sees the error and changes nothing — the rendering below it runs exactly as it would have. That is how logging, metrics, and tracing attach to the pipeline. The chain stops at the first `Some`, so a decliner registered globally is consulted for every error no more specific handler claimed:
-
-```rust
-use std::sync::Arc;
-use ulo::async_trait;
-use ulo::context::HttpContext;
-use ulo::traits_helpers::{ChainError, ErrorHandler};
-use ulo::HttpResponse;
-
-pub struct ErrorLogger;
-
-#[async_trait]
-impl ErrorHandler<HttpContext, HttpResponse> for ErrorLogger {
-    async fn handle_error(&self, error: ChainError<'_>, ctx: &HttpContext) -> Option<HttpResponse> {
-        tracing::error!(
-            error = %error,
-            path = %ctx.request().uri.path(),
-            "request error",
-        );
-        None
-    }
-}
-```
-
-```rust
-factory.use_global_http_error_handler(Arc::new(ErrorLogger));
-```
-
-### Reporting off the request path
-
-A handler runs where the error happened: on the request path, with the client waiting. Enriching a report, shipping it to Sentry, writing it to a store and alerting on it are all slow, and none of them should hold a response open.
-
-Publish the error onto a transport the app already speaks, and do the observing in a consumer. The publish is one socket write on the request path; everything after it happens in another process that can be slow, restarted, or scaled without the endpoint noticing.
-
-```rust
-use serde_json::json;
-use ulo::RpcClient;
-
-struct ErrorReporter {
-    client: RpcClient,
-}
-
-#[async_trait]
-impl ErrorHandler<HttpContext, HttpResponse> for ErrorReporter {
-    async fn handle_error(&self, error: ChainError<'_>, ctx: &HttpContext) -> Option<HttpResponse> {
-        let report = json!({
-            "message": error.to_string(),
-            "path": ctx.request().uri.path(),
-            "method": ctx.request().method.as_str(),
-        });
-
-        // Telemetry does not get to decide whether the client gets an answer:
-        // a broker that is down costs one failed write, logged and dropped.
-        if let Err(e) = self.client.emit_json("errors.reported", &report).await {
-            tracing::warn!(error = %e, "could not publish the error report");
-        }
-
-        None
-    }
-}
-```
-
-The consumer is an ordinary `#[event_pattern]` handler, and nothing waits on it:
-
-```rust
-use ulo::extractors::Payload;
-
-#[controller]
-pub struct ErrorConsumer {}
-
-#[patterns]
-impl ErrorConsumer {
-    #[new]
-    pub fn new() -> Self {
-        Self {}
-    }
-
-    #[event_pattern("errors.reported")]
-    async fn on_error_reported(
-        &self,
-        Payload(report): Payload<serde_json::Value>,
-    ) -> Result<(), RpcError> {
-        // ship, enrich, alert — this can take as long as it likes
-        println!("{report}");
-        Ok(())
-    }
-}
-```
-
-`examples/error_telemetry.rs` in the repository runs both halves in one process over RabbitMQ.
-
-## Panic recovery
-
-Every role a user writes — middleware, guards, interceptors, handlers, chain handlers, and response rendering — is wrapped in `catch_unwind` on every transport. A panic becomes a `PanicRecovered` event tagged with the segment it happened in, and the event is offered to the error handler chain. If nothing claims it, the transport renders `Internal`.
-
-`PipelineSegment` names the site: `handler`, `guard`, `middleware`, `error_handler`, `response_rendering`, or `other`. Interceptors and middleware chain steps share the `middleware` segment, so an interceptor panic reads back under that name.
-
-The recovery policy per segment:
-
-- **Guard panic** — a bug, not a verdict. The event goes to the chain and, unclaimed, renders `Internal` on all four transports. A WebSocket *connect* is the exception: there is no answer to shape on a refused upgrade, so the connection closes with 1011 and no chain runs.
-- **Interceptor panic** — the handler and the remaining inner steps are skipped; the event renders through the chain, tagged `middleware`.
-- **Handler panic** — same path as a returned error, with `kind = Internal`.
-- **Error handler panic** — that handler is skipped (`None`) and the chain continues, so one bad handler can't kill error recovery. The log line carries `chain_position`, counted from the most specific handler.
-- **Renderer panic** — the fallback keeps the canonical envelope, written as a literal so none of the user code the renderer was calling runs again: `{"statusCode":500,"message":"Internal Server Error","error":"Internal Server Error"}` as `application/json` on HTTP, `{"status":"error","kind":"Internal","message":"Internal Server Error"}` on RPC and WebSocket.
-
-### What gets logged
-
-An event the chain can reach is delivered and narrated at `debug` — someone is being told, and the log line is for the operator watching. `tracing::error!` is reserved for what can reach nobody: a panicking `#[catch]` handler, a panicking renderer, and an unhandled error in the global middleware chain. An `error!` from the framework means a failure that nothing downstream could be told about.
-
-## Other transports
-
-The same model runs everywhere; only the wire shape differs:
-
-- **RPC** — handlers return `Result<RpcData, RpcError>` or `Result<T, MyError>`; `RpcError::AppError` wraps lifted domain errors and renders `{"status": "error", "kind": "NotFound", "message": "..."}` as the reply payload. Chain handlers are `ErrorHandler<RpcContext, RpcData>`. A handler that answers with a sequence returns `RpcHandlerResult` instead, and an `Err` item ends the stream — see [RPC Controllers](/docs/microservices/rpc-controllers).
-- **WebSocket** — `WsError::AppError` plays the same role; chain handlers are `ErrorHandler<WsContext, WsMessage>` and produce the message sent back to the client.
-- **gRPC** — a `#[grpc_methods]` handler returns its own error implementing `ulo::Error`, or a `GrpcStatus` to name a code outside the eleven kinds. The error travels in `tonic::Status`'s source slot, so `#[catch(MyError)]` matches here as it does everywhere else. Chain handlers are `ErrorHandler<GrpcContext, GrpcStatus>` and can remap a status before it reaches the wire; gRPC registers per-method and per-service handlers via the same `#[use_error_handlers]` attribute on `#[grpc_methods]` impls.
+`EndStream` is `ulo::EndStream`, a unit struct.

@@ -1,354 +1,126 @@
 ---
 title: Built-in Extractors
-description: Type-safe request data extraction — path params, query strings, JSON body, raw bytes, streams, and validated inputs.
+description: The HTTP extractors, what each reads, and the status each answers when the call does not fit.
 ---
 
-Extractors pull typed data out of the HTTP request. They appear as handler parameters, and every one of them is read through a single trait — [`FromContext`](/docs/extractors/custom) — against the handler's context.
-
-Extractors come in two shapes:
-
-- **Metadata extractors** borrow the request parts (headers, path params, query params, extensions) and leave the body alone. `Path`, `Query`, `Request`, and `Extensions` work this way. Any number of them can sit on one handler.
-- **Body extractors** take the request body, which is single-use — it may be a stream. `Json`, `Body`, `Bytes`, `BodyStream`, `Multipart`, and `HttpRequest` work this way. Each declares `const CONSUMES: bool = true` on its `FromContext` impl.
-
-**Only one body extractor may appear per handler.** The controller macro reads `CONSUMES` off each parameter's written type and rejects a second body reader at compile time, naming both offending parameters:
-
-```
-`dto` and `raw` both read the request body, and it can only be read once.
-Keep one of them. If you need more than one view of the body, take `Bytes` (or `HttpRequest`) and parse it yourself.
-```
-
-Because the fact comes off the type rather than a list of names, an alias, an `Option`- or `Validated`-wrapped body extractor, a `#[body]` marker, and a [custom extractor](/docs/extractors/custom) that declares `CONSUMES` all count the same. What escapes the check is an extractor that calls `take_body` without declaring the const, and a guard that read the body before the handler ran — either way the second reader fails at request time with a `BodyAlreadyRead` error naming itself.
-
-Attribute markers (`#[body]`, `#[param]`, `#[query]`) offer a NestJS-style shorthand over these extractors — see [Attribute Markers](/docs/extractors/markers).
-
-## Path — route parameters
-
-Extracts typed values from URL path segments. Scalars parse from the raw segment (`Path<i32>`, `Path<bool>`, `Path<String>`); structs deserialize with each field typed:
+The code on this page is from `examples/15-http-requests`.
 
 ```rust
-use ulo::extractors::Path;
+#[routes]
+impl NotesController {
+    #[ulo_http::post("/notes")]
+    fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> { /* .. */ }
 
-// Single param
-#[get("/{id}")]
-fn find_one(&self, Path(id): Path<u32>) -> HttpResponse {
-    // id parsed to u32 from the URL segment
-}
+    #[ulo_http::get("/notes/{id}")]
+    fn find(&self, Path(id): Path<u32>) -> Found { /* .. */ }
 
-// Multiple params via a struct
-#[derive(serde::Deserialize)]
-struct PostParams {
-    user_id: u32,
-    post_id: u32,
-}
+    #[ulo_http::get("/notes")]
+    fn list(&self, Query(page): Query<Page>) -> WithHeaders<Json<Vec<Note>>> { /* .. */ }
 
-#[get("/{user_id}/posts/{post_id}")]
-fn find_post(&self, Path(params): Path<PostParams>) -> HttpResponse {
-    let user_id = params.user_id;
-    let post_id = params.post_id;
-    // ...
+    #[ulo_http::get("/agent")]
+    fn agent(&self, agent: Header<UserAgent>) -> String { /* .. */ }
 }
 ```
 
-A segment that fails to parse (e.g. `abc` for `Path<i32>`) returns a 400 — see [Extraction failures](#extraction-failures).
+A handler is a method. One without `&self` (or `self: Arc<Self>`) is refused at compile time.
 
-<FromNest>
-`@Param('id')` becomes a `Path<T>` parameter destructured in the handler
-signature, and the route spells the parameter `{id}` — `:id` is a compile error.
-The type is what parses: `Path<u32>` rejects a non-numeric segment before the
-handler runs, so there is no `ParseIntPipe` to add.
-</FromNest>
+## The extractors
 
-## Query — query string parameters
+| Type | Reads | Consumes the body |
+|------|-------|:-----------------:|
+| `Path<T>` | the route's `{param}` segments, as a struct by field name, a tuple by position, or a scalar | no |
+| `Query<T>` | the query string | no |
+| `Json<T>` | a JSON body: `application/json` or any `+json` media type | yes |
+| `Form<T>` | an `application/x-www-form-urlencoded` body | yes |
+| `Bytes` | the whole body | yes |
+| `BodyStream` | the body as a stream of chunks | yes |
+| `Multipart` | a `multipart/form-data` body, part by part; see [Multipart](/docs/extractors/multipart) | yes |
+| `Header<H>` | one typed header from the `headers` crate, such as `ulo_http::headers::UserAgent` | no |
+| `HeaderMap` | all the request headers | no |
+| `LastEventId` | the `Last-Event-ID` header an SSE client sends on reconnect; see [Streaming](/docs/techniques/sse) | no |
+| `HttpCx` | the call's context: head, method, URI, route, client address | no |
+| `Host<T>` | a value a [middleware](/docs/request-lifecycle/middleware#handing-a-value-to-a-handler) put in the request | no |
 
-Deserializes the query string into a typed struct:
+`Path<T>` is checked against its route at startup. A field the route does not name, a tuple of the wrong length, or a scalar on a route with other than one parameter is a startup error, not the first request's. A map, a `#[serde(flatten)]` struct and a hand-written `Deserialize` that calls `deserialize_any` ask for no names and are not checked.
 
-```rust
-use ulo::extractors::Query;
-use serde::Deserialize;
+### Reading the body as it arrives
 
-#[derive(Deserialize)]
-struct SearchQuery {
-    q: String,
-    page: Option<u32>,
-    limit: Option<u32>,
-}
-
-#[get("/search")]
-fn search(&self, Query(params): Query<SearchQuery>) -> HttpResponse {
-    let q = params.q;
-    let page = params.page.unwrap_or(1);
-    let limit = params.limit.unwrap_or(20);
-    // ...
-}
-```
-
-## Json — JSON body
-
-Deserializes the request body as JSON. The `Content-Type` header is not checked — the bytes are parsed as JSON regardless. An empty body is an error, as is malformed JSON; both produce a 400. An empty body reports `Request body is not JSON`, which is the message for that one case and not a content-type complaint.
+`BodyStream` yields chunks without holding the body whole. This handler counts what arrives (`examples/15-http-requests/src/intake.rs`):
 
 ```rust
-use ulo::extractors::Json;
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-struct CreateUserDto {
-    name: String,
-    email: String,
-}
-
-#[post("/")]
-fn create(&self, Json(dto): Json<CreateUserDto>) -> HttpResponse {
-    // dto is fully typed
-}
-```
-
-## Body — content-type-aware body
-
-Deserializes the body based on the `Content-Type` header:
-
-- `application/json` → JSON
-- `application/x-www-form-urlencoded` → form decoding
-- no `Content-Type` → tries JSON first, then form
-- any other content type → error (400)
-
-```rust
-use ulo::extractors::Body;
-
-#[post("/")]
-fn create(&self, Body(dto): Body<CreateUserDto>) -> HttpResponse {
-    // works for both JSON and form-encoded bodies
-}
-```
-
-Use `Json` when the endpoint only accepts JSON. Use `Body` when it also needs to support form submissions.
-
-Two different types are spelled `Body`: `ulo::extractors::Body<T>` is this extractor, and `ulo::Body` is the response body a handler returns. A handler that takes one and returns the other needs an alias on one of the imports — `use ulo::Body as UloBody;` — or two `use` statements naming the same identifier collide.
-
-## Bytes — raw binary data
-
-Buffers the entire request body into a `Vec<u8>`:
-
-```rust
-use ulo::extractors::Bytes;
-
-#[post("/upload")]
-fn upload(&self, Bytes(data): Bytes) -> HttpResponse {
-    let size = data.len();
-    HttpResponse::ok()
-        .json(serde_json::json!({ "received_bytes": size }))
-        .build()
-}
-```
-
-## BodyStream — unbuffered body stream
-
-Yields the body as a raw stream of chunks, never loading it into memory at once. Use it for large uploads:
-
-```rust
-use futures::StreamExt;
-use ulo::{Body, BodyStream};
-
-#[post("/upload")]
-async fn upload(&self, stream: BodyStream) -> Body {
-    let mut total = 0usize;
-    let mut s = Box::pin(stream.into_stream());
-    while let Some(chunk) = s.next().await {
-        total += chunk.unwrap().len();
+#[ulo_http::post("/count")]
+async fn count(&self, mut body: BodyStream) -> Result<String, BoxError> {
+    let (mut chunks, mut bytes) = (0, 0);
+    while let Some(chunk) = body.next().await {
+        chunks += 1;
+        bytes += chunk?.len();
     }
-    Body::text(format!("received {total} bytes"))
+    Ok(format!("{bytes} bytes in {chunks} chunks"))
 }
 ```
 
-`into_stream()` yields `Result<bytes::Bytes, _>` chunks. The stream it returns is not `Unpin`, so pin it — `Box::pin` above — before polling it with `next()`. `collect().await` buffers the whole body into a single `Bytes` and needs no pinning; reach for it when a code path turns out not to need streaming.
+`next` comes from `futures_util::StreamExt`. A stream that passes the body limit fails with a 413-class `ExtractError::TooLarge`.
 
-Extraction itself cannot fail on `BodyStream`'s own terms — its error type is `BodyExtractionError<Infallible>`, so the only possible failure is finding the body already read by another extractor.
-
-`ulo-http-actix` and `ulo-http-rocket` hand the framework a body that is already buffered. `BodyStream` and `Multipart` still work there, with the bytes wrapped as a single-chunk stream — but nothing is incremental, and the memory is spent before the handler runs. Stream on `ulo-http-axum`, `ulo-http-salvo`, or `ulo-http-poem`.
-
-## Multipart — form-data and file uploads
-
-Parses `multipart/form-data` bodies field by field. See [Multipart / File Upload](/docs/extractors/multipart).
-
-## HttpRequest — the whole request
-
-A plain `HttpRequest` parameter hands the handler the full request (metadata plus body). It counts as the body consumer for that handler.
-
-```rust
-use ulo::HttpRequest;
-
-#[post("/raw")]
-async fn raw(&self, req: HttpRequest) -> HttpResponse {
-    let (parts, body) = req.into_parts();
-    // parts.headers, parts.uri, parts.method; body.collect().await for the bytes
-}
-```
-
-## Request — request metadata without the body
-
-A `Request` parameter is a read-only view of the request metadata: method, URI, headers, path params, query params, and extensions. It never touches the body, so it sits beside any body extractor, and extraction is infallible.
-
-```rust
-use ulo::Request;
-
-#[get("/info")]
-fn info(&self, req: Request) -> Body {
-    let ua = req.header("user-agent").unwrap_or("unknown");
-    Body::text(format!("{} {} from {}", req.method(), req.uri(), ua))
-}
-```
-
-`Request` is also a built-in request-scoped provider — a controller can `#[inject]` it as a field instead of taking it per handler.
-
-## Extensions — the per-message bag
-
-`Extensions` is the typed key-value bag shared by everything handling the current message — a guard inserts a value, the handler reads it back by type. Extraction is infallible: a message with nothing attached yields an empty bag.
-
-```rust
-use ulo::context::Extensions;
-
-#[get("/me")]
-fn me(&self, ext: Extensions) -> Body {
-    match ext.get::<AuthUser>() {
-        Some(user) => Body::text(format!("Hello, {}", user.name)),
-        None => Body::text("anonymous"),
-    }
-}
-```
-
-The bag is behind a lock, so `get::<T>()` returns a clone and needs `T: Clone + Send + Sync + 'static`. For a payload that cannot clone, `with::<T, _>(|v| …)` and `with_mut` run a closure against the value in place instead, holding the lock for the duration — don't reach back into the same bag from inside one.
-
-Unlike the other extractors on this page, `Extensions` is not HTTP-specific — its one impl is generic over every handler context, so the same parameter means the same thing in a WebSocket or RPC handler.
-
-## Option — optional extraction
-
-Wrapping any extractor in `Option<T>` turns extraction failure into `None` instead of a 400 response:
-
-```rust
-#[get("/feed")]
-fn feed(&self, user: Option<CurrentUser>) -> Body {
-    match user {
-        Some(CurrentUser(user)) => Body::text(format!("Welcome back, {}", user.name)),
-        None => Body::text("Sign in for personalized content"),
-    }
-}
-```
-
-`CurrentUser` here is a [custom extractor](/docs/extractors/custom); `Option` wraps built-ins the same way. Several `Option`-wrapped extractors can coexist — useful for endpoints that accept JWT, API key, or anonymous access.
-
-An `Option`-wrapped body extractor still reads the body, so it counts as the handler's body reader — `Option<Json<T>>` beside `Bytes` is rejected at compile time like any other pair.
-
-## Validated — extraction + validation
-
-Wraps an extractor and runs `validator` crate validation on the inner value before the handler sees it:
-
-```rust
-use ulo::extractors::{Json, Validated};
-use serde::Deserialize;
-use validator::Validate;
-
-#[derive(Deserialize, Validate)]
-struct CreateUserDto {
-    #[validate(length(min = 2, max = 100))]
-    name: String,
-
-    #[validate(email)]
-    email: String,
-
-    #[validate(range(min = 13, max = 120))]
-    age: u32,
-}
-
-#[post("/")]
-fn create(&self, Validated(Json(dto)): Validated<Json<CreateUserDto>>) -> HttpResponse {
-    // If any rule fails, the handler is never called.
-    // dto.name is guaranteed 2-100 chars, dto.email a valid email, etc.
-    HttpResponse::created()
-        .json(serde_json::json!({ "name": dto.name }))
-        .build()
-}
-```
-
-`Validated` works with any extractor implementing `ValidatableExtractor` — provided for `Json`, `Path`, `Query`, `Body`, and `Payload`:
-
-```rust
-Validated<Json<Dto>>     // validate JSON body
-Validated<Path<Dto>>     // validate path params
-Validated<Query<Dto>>    // validate query params
-Validated<Body<Dto>>     // validate content-type-aware body
-Validated<Payload<Dto>>  // validate a WebSocket, RPC, or gRPC message
-```
-
-`Validated<E>` reads exactly what `E` reads. `Validated<Query<T>>` is a metadata extractor and leaves the body alone, so it can sit beside a body extractor on the same handler; `Validated<Json<T>>` counts as that handler's body reader:
-
-```rust
-#[post("/search")]
-fn search(
-    &self,
-    Validated(Query(params)): Validated<Query<SearchQuery>>,
-    Json(dto): Json<CreateUserDto>,
-) -> Body {
-    // the query is validated; Json still finds the body
-    Body::text(format!("q={} name={}", params.q, dto.name))
-}
-```
-
-A validation failure returns the same 400 shape as any other extraction failure, with the rule violations in `details`. To make a custom extractor validatable, see [Custom Extractors](/docs/extractors/custom#validation-support).
-
-`Validated<E>` is generic over the context, not tied to HTTP: its impl reads `E: FromContext<C> + ValidatableExtractor` for any handler context `C`. `Validated<Payload<T>>` is therefore the same wrapper in a `#[subscribe_message]`, `#[message_pattern]`, or `#[grpc_method]` handler, validating the message the transport delivered:
-
-```rust
-use ulo::extractors::{Payload, Validated};
-use ulo::{RpcData, RpcError};
-
-#[message_pattern("users.create")]
-async fn create_user(
-    &self,
-    Validated(Payload(dto)): Validated<Payload<CreateUserDto>>,
-) -> Result<RpcData, RpcError> {
-    // dto satisfied every #[validate] rule before this line
-    Ok(RpcData::json(serde_json::json!({ "email": dto.email })))
-}
-```
-
-Which inner extractors are available still depends on the transport — `Validated<Query<T>>` has no meaning off HTTP, and asking for it there is a trait-bound error.
-
-## Extraction failures
-
-<Callout type="info" title="Extraction failures bypass the error-handler chain">
-When an extractor fails (and is not `Option`-wrapped), the handler never runs and the client receives an inline **400** response:
-
-```json
-{
-  "error": "Extraction failed",
-  "details": "Failed to deserialize JSON body: missing field `email` at line 1 column 15"
-}
-```
-</Callout>
-
-This response is produced directly at the extraction site — it does not pass through the error-handler chain.
-
-## Multiple extractors
-
-Any number of metadata extractors can combine with at most one body consumer:
+### Forms
 
 ```rust
 #[derive(Deserialize)]
-struct PaginationQuery {
-    page: Option<u32>,
-    per_page: Option<u32>,
+pub struct Login {
+    pub user: String,
+    pub pw: String,
 }
 
-#[put("/{id}")]
-fn update(
-    &self,
-    Path(id): Path<u32>,
-    Query(pagination): Query<PaginationQuery>,
-    Validated(Json(dto)): Validated<Json<UpdateItemDto>>,
-) -> HttpResponse {
-    // Path and Query read metadata; Validated<Json<_>> consumes the body
+#[ulo_http::post("/login")]
+fn login(&self, Form(login): Form<Login>) -> String { /* .. */ }
+```
+
+JSON sent to a `Form` handler answers 415, and a form missing `pw` answers 422: it decodes, and it does not fit.
+
+## When extraction fails
+
+Every extractor fails with the same `ExtractError`, flat, each variant carrying the parameter's name. It is classified into an `ErrorKind` and rendered as [problem details](/docs/request-lifecycle/error-handling#the-http-body-is-problem-details).
+
+| Variant | Meaning | HTTP |
+|---------|---------|------|
+| `Missing` | a required header, query field, path segment, or a body that is empty | 400 |
+| `Malformed` | could not be decoded: wrong syntax, or cut off | 400 |
+| `Mismatched` | decoded, and does not fit the type | 422 |
+| `UnsupportedMediaType` | wrong `Content-Type` | 415, with `Accept` naming the media type expected |
+| `TooLarge` | over the body limit | 413 |
+| `Invalid` | validation rules failed; see [Validation](/docs/extractors/validation) | 422 |
+| `BodyTaken` | a guard or interceptor took the body first | 500, message withheld |
+| `HostMissing` | no value for `Host<T>`; a deployment fault | 500, message withheld |
+| `Overflowed` | a streamed body's unread items passed the transport's bound | 503 |
+
+What `examples/15-http-requests/tests/requests.rs` asserts:
+
+- `{not json` is a 400 whose `detail` starts with ``"`body` could not be decoded"``, and `text/plain` is a 415 with `accept: application/json`.
+- `GET /notes/seven` for a `Path<u32>` is a 400, and the handler never runs.
+- `GET /notes?limit=lots` is a 400, and `GET /agent` with no `user-agent` is a 400 with `detail` ``"`user-agent` is missing"``.
+
+A `Query<T>` or `Path<T>` value that does not parse is 400 where a body that does not fit is 422: the query and the path are the request's target rather than its content.
+
+An error handler reaches the original failure with `err.downcast_ref::<CallError>()?.source_as::<ExtractError>()`.
+
+### `Option<T>`
+
+`Option<E>` of an extractor is `None` only for a missing value. A value that is present and wrong still fails:
+
+```rust
+#[ulo_http::get("/whoami-or-guest")]
+fn whoami_or_guest(&self, caller: Option<Caller>) -> String {
+    caller.map_or_else(|| "guest".to_owned(), |Caller(name)| name)
 }
 ```
 
-## Custom extractors
+With no `Authorization` header this answers `guest`; with `Basic x` it answers 400, because present and wrong is not absent. For `Option<Json<T>>`, `None` is an empty body.
 
-Implement `FromContext` to create your own — a metadata extractor borrows `ctx.request()`; a body extractor calls `take_body` and declares `const CONSUMES: bool = true` so the one-body check covers it. See [Custom Extractors](/docs/extractors/custom).
+## One body, checked at compile time
+
+Two parameters that both consume the body fail to compile, and the error names both:
+
+```rust
+fn create(&self, note: Json<String>, raw: Bytes) -> String // does not compile
+```
+
+The check reads a constant each extractor declares, so it holds for aliases, for wrappers such as `Valid<Json<T>>` and `Option<Json<T>>`, and for extractors you write. A guard or interceptor that takes the body itself with `cx.take_body()` is the case the compiler cannot see: the extractors then fail with `BodyTaken`.

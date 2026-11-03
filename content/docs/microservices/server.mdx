@@ -1,0 +1,76 @@
+---
+title: Server
+description: Binding an RPC server to a link, its limits, what it refuses at startup, and how it drains.
+---
+
+`ulo_rpc::Server::new(link)` is the server for any link. It is attached to the app with `bind` after `connect`, and `listen` acquires the sockets or broker sessions.
+
+```rust
+let app = builder()
+    .runtime(Tokio::current())
+    .wire()?
+    .connect()
+    .await?
+    .bind(Server::new(Tcp::new("127.0.0.1:7000")))
+    .listen()
+    .await?;
+for bound in app.addresses() {
+    println!("listening on tcp://{}", bound.addr);
+}
+app.serve(shutdown_signal()).await?;
+```
+
+This is `examples/25-rpc-basics/src/main.rs`, trimmed. Broker links report no address.
+
+## Limits
+
+```rust
+Server::new(Tcp::new("127.0.0.1:7000"))
+    .max_inflight(Count::Max(256))
+    .max_queued_items(Count::Max(64))
+    .timeout_grace(Bound::After(Duration::from_secs(2)))
+```
+
+{/* unverified: assembled from the builder methods' signatures in crates/ulo-rpc/src/server.rs */}
+
+`Count` and `Bound` are re-exported from `ulo_rpc::config`.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `max_inflight(Count)` | 1,024 calls | calls running at once. Over the bound, a call is answered `unavailable` with a `RetryAfter` detail. `Count::Unlimited` removes the bound |
+| `max_queued_items(Count)` | 1,024 items | items of one streamed request waiting for the handler to read them. The item past the limit ends that call with `unavailable` and the reason `overflow` |
+| `timeout_grace(Bound)` | 1 second | how long error handlers may take with the `Timeout` a passed deadline offers them before the plain `timeout` error is sent |
+
+Two links apply `max_inflight` differently. RabbitMQ stops taking requests at the bound by setting its prefetch window, and Kafka pauses its partitions, so excess requests wait in the broker instead of being refused. `Count::Unlimited` leaves RabbitMQ a prefetch of 64. `Count::Unlimited` on `max_queued_items` lets a client that sends faster than its handler reads grow the server's memory without limit.
+
+## What `listen` refuses
+
+The server checks its configuration before it acquires anything and reports every problem together:
+
+- two handlers for one pattern,
+- a handler whose shape the link cannot carry, a streamed shape on UDP,
+- an `#[event]` handler with a streamed shape,
+- a handler with a binary payload on a link using the JSON codec,
+- `max_inflight(Count::Max(0))`, `max_queued_items(Count::Max(0))` and `timeout_grace(Bound::After(Duration::ZERO))`,
+- whatever the link finds wrong with its own settings: an unparsable endpoint, a TLS file that does not load, an empty group name.
+
+A link built outside a tokio runtime and never given one fails here too, naming `.with_handle(..)`. NATS and RabbitMQ wait for their broker at `listen` for at most `connect_within`, 30 seconds unset, and fail with `ConnectTimedOut` when it runs out.
+
+A server on a link that delivers every request to every instance, Redis, logs one warning naming how many request patterns it mounts.
+
+## Shutdown
+
+`serve(signal)` runs until the signal resolves, then the app drains and closes. For RPC:
+
+| Step | What happens |
+| --- | --- |
+| drain | the link stops taking new calls: TCP sends `goaway` on every connection, NATS drains, RabbitMQ cancels its consumers, Redis and MQTT unsubscribe and wait for the broker's acknowledgement, Kafka pauses its partitions |
+| drain window | calls in flight finish and streams end. A call arriving now is answered `unavailable` with the phrase "the server is shutting down" |
+| window ends | calls still running are cancelled with the reason `Drain` and answered `unavailable` |
+| close | the link closes. The server logs, at warn, how many refusals or deliveries were left unanswered |
+
+A link can lose a request that is already on its way when the drain begins, and the caller then sees its own `Timeout` instead of `Unavailable`. NATS and UDP declare that their drain is unconfirmed in this way; [Links](/docs/microservices/links) lists which links hold unserved requests instead (RabbitMQ and Kafka keep them for the next instance).
+
+A client built with `RpcClientModule` closes with the app. A client made with `RpcClient::new` closes its link when its last handle drops.
+
+Wiring the shutdown signal itself is covered in [Deployment](/docs/deployment).

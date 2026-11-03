@@ -1,118 +1,65 @@
 ---
 title: Documentation
-description: A modular Rust framework for server-side applications — modules, dependency injection, and one enhancer chain across every transport.
+description: A Rust framework for server applications that serve more than one kind of client, on a runtime and a server you choose.
 ---
 
-Ulo organizes a Rust application into **modules**, each holding **controllers** that answer requests and **services** that carry the logic. Dependencies arrive through a container. Every request passes through the same chain of middleware, guards, and interceptors, whether it arrived over HTTP, a WebSocket, an RPC transport, or gRPC.
+Ulo is a Rust framework for server applications that serve more than one kind of client. HTTP routes, WebSocket gateways, RPC handlers, gRPC services and GraphQL resolvers are declared on plain structs. They share one dependency-injection container, one configuration, one set of health probes and one shutdown.
 
-Ulo is not an HTTP server. Sockets, TLS, and parsing belong to the adapter you pick — five ship with the framework, and the seam is a trait you can implement yourself.
+The core owns no async runtime and no socket. A runtime crate (`ulo-runtime-tokio`, `ulo-runtime-smol`) and a transport crate (`ulo-http-hyper`, `ulo-rpc-nats`, and others) are added beside it, so the same application module runs on either runtime and behind any server.
 
-## Start here
+## Get it running
+
+The current release is `0.1.0-alpha.2`, on crates.io:
+
+```toml
+[dependencies]
+ulo = "0.1.0-alpha.2"
+```
 
 <Cards>
   <Card
+    title="Installation"
+    href="/docs/getting-started/installation"
+    description="The dependency lines for each runtime and server, Rust versions, and the CLI."
+  />
+  <Card
     title="Quick Start"
     href="/docs/getting-started/quick-start"
-    description="An empty directory to a running API with a controller, a service, and a wired module."
+    description="One module, one controller and one route, served on port 3000."
   />
   <Card
     title="Coming from NestJS"
     href="/docs/coming-from-nestjs"
-    description="The decorator-to-macro map, a small application ported line by line, and where Ulo diverges."
-  />
-  <Card
-    title="Installation"
-    href="/docs/getting-started/installation"
-    description="Add Ulo to an existing project, or scaffold one with the CLI."
-  />
-  <Card
-    title="Introduction"
-    href="/docs/getting-started"
-    description="What the framework does, what it leaves to you, and when it earns its keep."
+    description="A mapping from NestJS constructs to Ulo's, and the differences that change how code is written."
   />
 </Cards>
 
-## The model
+## What it serves
+
+| Transport | Crates |
+| --- | --- |
+| HTTP | `ulo-http` with a server: `ulo-http-hyper` (the reference), `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket` or `ulo-http-salvo` |
+| WebSocket | `ulo-ws` with `ulo-ws-hyper`; `ulo-ws-redis` carries a broadcast across processes |
+| RPC | `ulo-rpc` over TCP, UDP, NATS, Redis, MQTT, RabbitMQ or Kafka |
+| gRPC | `ulo-grpc`, with `ulo-build` generating the service shapes from a `.proto` |
+| GraphQL | `ulo-graphql` over HTTP and WebSocket, with `ulo-graphql-async-graphql` or `ulo-graphql-juniper` |
+
+Around them are `ulo-config` (layered configuration), `ulo-health` (probes), `ulo-db` with a store crate per database, `ulo-otel` (trace context across transports) and `ulo-cli`.
+
+## Will it work for me
+
+- Rust 1.88 is the floor for the workspace. Five crates need more; the table is on [Installation](/docs/getting-started/installation).
+- Runtimes are tokio and smol. Which one an application runs on is a few lines in `main`.
+- Every macro expands to calls on a public value API, so an application can be written without macros.
+- The release is an alpha: `0.1.0-alpha.2` on crates.io.
+
+## Where to go next
 
 <Cards>
-  <Card
-    title="Core Concepts"
-    href="/docs/core-concepts/modules"
-    description="Modules, controllers, services, the container, and the provider forms."
-  />
-  <Card
-    title="Request Lifecycle"
-    href="/docs/request-lifecycle"
-    description="The order every request travels, and what each layer is allowed to do."
-  />
-  <Card
-    title="Extractors"
-    href="/docs/extractors/built-in"
-    description="Typed access to path, query, body, and uploads — checked at compile time."
-  />
-  <Card
-    title="Lifecycle Hooks"
-    href="/docs/core-concepts/lifecycle-hooks"
-    description="Init, bootstrap, and shutdown, and how to trigger a graceful drain."
-  />
+  <Card title="Core Concepts" href="/docs/core-concepts" description="Modules, providers, scopes and executions." />
+  <Card title="Request Lifecycle" href="/docs/request-lifecycle" description="What runs between a request arriving and the handler." />
+  <Card title="Deployment" href="/docs/deployment" description="Release builds, graceful shutdown, containers and socket activation." />
+  <Card title="API Reference" href="/docs/api-reference" description="The public surface, crate by crate." />
 </Cards>
 
-## Transports
-
-<Cards>
-  <Card
-    title="HTTP Adapters"
-    href="/docs/http-adapters"
-    description="Axum, Actix, Salvo, Poem, and Rocket, with the feature matrix and the SPI for a sixth."
-  />
-  <Card
-    title="WebSocket"
-    href="/docs/websocket/gateways"
-    description="Gateways, rooms, broadcasting, and per-connection sessions."
-  />
-  <Card
-    title="Microservices"
-    href="/docs/microservices"
-    description="Pattern-matched RPC over TCP, UDP, NATS, Redis, RabbitMQ, MQTT, or Kafka."
-  />
-  <Card
-    title="gRPC"
-    href="/docs/grpc"
-    description="Contract-first services on tonic, including all four streaming modes."
-  />
-</Cards>
-
-## Around the application
-
-<Cards>
-  <Card
-    title="Database"
-    href="/docs/database/seaorm"
-    description="SeaORM, SQLx, Diesel, MongoDB, Redis, and Prisma, each behind a startup check."
-  />
-  <Card
-    title="Configuration"
-    href="/docs/configuration/config-module"
-    description="Typed configuration from the environment or a file, validated at load."
-  />
-  <Card
-    title="GraphQL"
-    href="/docs/graphql"
-    description="async-graphql or juniper, mounted as a module."
-  />
-  <Card
-    title="Techniques"
-    href="/docs/techniques/sse"
-    description="Server-sent events, health checks, logging, and socket hand-off."
-  />
-  <Card
-    title="Testing"
-    href="/docs/testing/unit"
-    description="Unit tests against plain structs, and integration tests against a bound application."
-  />
-  <Card
-    title="Deployment"
-    href="/docs/deployment/production"
-    description="Production builds, containers, and running behind a reverse proxy."
-  />
-</Cards>
+The repository's `examples/` directory holds 41 runnable applications, one concept each. Run one with `cargo run -p ex-01-hello`; each directory's `README.md` says what it shows and what it needs.

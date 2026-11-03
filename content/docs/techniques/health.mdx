@@ -1,271 +1,121 @@
 ---
-title: Health Checks
-description: Application health endpoints with ulo-health — liveness, readiness, and custom indicators.
+title: Health checks
+description: Liveness, readiness and startup probes over HTTP and gRPC, fed by checks that any module contributes.
 ---
 
-`ulo-health` provides a `HealthCheckService` and a set of built-in indicators for HTTP endpoints, memory, and disk. Database crates expose their own indicators behind an optional `health` feature flag.
+`ulo-health` answers three probes with Kubernetes' meanings. A module contributes a `Check`, `HealthModule` collects every check, and a transport crate serves the answers.
 
-## Installation
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo-health = { version = "0.1", features = ["http", "memory", "disk", "timeout"] }
-```
-
-All features are opt-in:
-
-| Feature   | What it adds                |
-|-----------|-----------------------------|
-| `http`    | `HttpHealthIndicator`       |
-| `memory`  | `MemoryHealthIndicator`     |
-| `disk`    | `DiskHealthIndicator`       |
-| `timeout` | `.timeout(Duration)` on the check builder |
+| Crate | Holds |
+| --- | --- |
+| `ulo-health` | `Check`, `Health`, `Probe`, `Readiness` and `HealthModule`. |
+| `ulo-health-http` | `HealthHttp`: the three probe routes. |
+| `ulo-health-grpc` | `HealthGrpc`: the overall `grpc.health.v1` status, written from readiness. |
 
 ## Setup
 
-Import `TerminusModule` once in your root module. It registers `HealthCheckService` globally, and each enabled feature registers its indicator:
+This is `examples/34-health`. The app imports the health module and one or both transports, and a module that owns a dependency contributes a check about it.
 
-```rust
-use ulo_health::TerminusModule;
+```rust title="examples/34-health/src/lib.rs"
+#[module(providers = [Cache, into dyn Check: [CacheCheck]], exports = [Cache])]
+pub struct CacheModule;
 
-#[module(
-    imports: [TerminusModule::new()],
-    controllers: [HealthController],
-)]
+#[module(imports = [
+    HealthModule::new().lag(LAG),
+    HealthHttp::new().detail(true),
+    HealthGrpc::new(),
+    CacheModule,
+])]
 pub struct AppModule;
 ```
 
-## Basic health controller
+`HealthModule` is global, so every module reads one `Readiness`. It requires the application's `Timer`, which a runtime crate supplies.
 
-```rust
-use std::time::Duration;
-use ulo::*;
-use ulo_health::{
-    HealthCheckService, HttpHealthIndicator, MemoryHealthIndicator, DiskHealthIndicator,
-};
+## Checks
 
-#[controller("/health")]
-pub struct HealthController {
-    #[inject]
-    health: HealthCheckService,
-    #[inject]
-    http: HttpHealthIndicator,
-    #[inject]
-    memory: MemoryHealthIndicator,
-    #[inject]
-    disk: DiskHealthIndicator,
-}
+A check is a named question about one dependency:
 
-#[routes]
-impl HealthController {
-    /// Liveness probe — is the process alive? No network calls.
-    #[get("/live")]
-    async fn liveness(&self) -> impl IntoResponse {
-        self.health
-            .check(vec![
-                self.memory.check_rss("memory", 512 * 1024 * 1024),
-            ])
-            .await
+```rust title="examples/34-health/src/lib.rs"
+impl Check for CacheCheck {
+    fn name(&self) -> &str {
+        "cache"
     }
 
-    /// Readiness probe — can the process serve traffic?
-    #[get("/ready")]
-    async fn readiness(&self) -> impl IntoResponse {
-        self.health
-            .check(vec![
-                self.http.ping_check("api", "https://api.example.com/health"),
-                self.memory.check_rss("memory", 512 * 1024 * 1024),
-                self.disk.check_storage("disk", "/", 5.0),
-            ])
-            .timeout(Duration::from_secs(5))
-            .await
+    fn check(&self) -> BoxFuture<'_, Health> {
+        let warm = self.cache.warm.load(Ordering::SeqCst);
+        Box::pin(async move { if warm { Health::Up } else { Health::down(Cold) } })
     }
 }
 ```
 
-All checks run concurrently. The response is HTTP 200 when every check passes, HTTP 503 if any fail. The body always has four keys — `status`, `info` (passing checks), `error` (failing checks), and `details` (the union of both) — each check keyed by the `key` string it was given:
+`Health::down` takes a reason, which is redacted before it is shown. The trait has two more methods with defaults:
 
-```json
-// 200 — all healthy
-{
-  "status": "ok",
-  "info": {
-    "api":    { "status": "up", "url": "https://api.example.com/health", "responseTime": 42 },
-    "memory": { "status": "up", "rss": 181239808, "threshold": 536870912 }
-  },
-  "error": {},
-  "details": {
-    "api":    { "status": "up", "url": "https://api.example.com/health", "responseTime": 42 },
-    "memory": { "status": "up", "rss": 181239808, "threshold": 536870912 }
-  }
-}
+| Method | Default | Meaning |
+| --- | --- | --- |
+| `bound()` | `Bound::Default`, 2 s | How long the check may take. A check that does not answer in time is down. `Bound::Unbounded` opts out and `Bound::After(Duration::ZERO)` fails `connect`. |
+| `probe()` | `Probe::Readiness` | Which probe the check feeds. |
+
+Checks run concurrently. A probe arriving while a run is in flight shares that run, and no result is kept between runs, so a probe never reads a stale "up". A check that panics is down for that run.
+
+A module contributes a check with `into dyn Check: [..]` in `providers`, or `m.contribute::<dyn Check>()` inside a `register` method. A keyed module's contribution keeps its key, so two keyed databases contribute two checks. Every [database module](/docs/database) contributes one named after the store, and `.without_health_check()` leaves it out.
+
+A module loaded lazily cannot contribute a check, because the collection is read at `connect`.
+
+## The probes
+
+| Probe | True when |
+| --- | --- |
+| Liveness | The process answers, and every check declared `Probe::Liveness` is up. Integrations never contribute to it. |
+| Readiness | The app is running and every readiness check is up. |
+| Startup | The app has finished `listen`. Always up when it can be asked. |
+
+Nothing answers a probe before `listen`. Readiness before it is read in process, through `Dep<Readiness>`:
+
+```rust title="examples/34-health/tests/probes.rs"
+let readiness = connected.get::<Readiness>().await.unwrap();
+let before = readiness.readiness().await;
+assert!(!before.is_up());
 ```
 
-```json
-// 503 — something down
-{
-  "status": "error",
-  "info": {
-    "memory": { "status": "up", "rss": 181239808, "threshold": 536870912 }
-  },
-  "error": {
-    "api": { "status": "down", "url": "https://api.example.com/health", "message": "connection refused" }
-  },
-  "details": {
-    "memory": { "status": "up", "rss": 181239808, "threshold": 536870912 },
-    "api":    { "status": "down", "url": "https://api.example.com/health", "message": "connection refused" }
-  }
-}
+### Shutdown
+
+Readiness turns false when the application reaches `Stopping`, in the health module's before-shutdown hook, which runs ahead of every check's hooks and before the first refusal. After `Stopping`, readiness answers one down entry named `lifecycle` with the reason `the app is stopping`, and liveness is unaffected.
+
+The hook then waits `HealthModule::lag`, zero by default, so the endpoint change reaches kube-proxy and the load balancers before the app refuses work. Kubernetes marks a pod's endpoints terminating before its `preStop` hook runs. Leave the lag at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. The hook is bounded at the lag plus one second, so a lag is not cut by the 10 second hook default, but a lag longer than the application's `shutdown_timeout` is cut by that cap.
+
+During the drain the HTTP server answers every request with its own 503 before routing, probes included. kubelet stops the liveness and startup probes at termination, so a liveness failure during the drain cannot kill the pod.
+
+## HTTP
+
+`HealthHttp::new()` serves `/health/live`, `/health/ready` and `/health/started`. Each path is configurable with `live_path`, `ready_path` and `started_path`.
+
+A route answers 200 when its probe passes and 503 when it does not. Kubernetes counts 200 to 399 as success. The body follows the shape of the IETF health-check draft, which expired in April 2022 and is a shape followed rather than a contract: media type `application/health+json` and a `status` of `pass` or `fail`.
+
+By default the body carries nothing else, because a list of failing checks tells an outsider about internals. `.detail(true)` adds a `checks` object mapping each check's name to an array of results, each down check with its redacted reason:
+
+```json title="examples/34-health/tests/probes.rs"
+{ "status": "fail", "checks": { "cache": [{ "status": "fail", "output": "the cache is cold" }] } }
 ```
 
-## Built-in indicators
+Once the cache is warm the same route answers 200 with `{ "status": "pass", "checks": { "cache": [{ "status": "pass" }] } }`.
 
-### HttpHealthIndicator
+## gRPC
 
-Requires the `http` feature.
+`HealthGrpc::new()` writes the overall `grpc.health.v1` status, the service name `""`, from readiness. It imports `ulo_grpc::GrpcHealth::module()` itself, so the gRPC server serves the reporter it writes.
 
-```rust
-// Passes on any 2xx or 3xx response
-self.http.ping_check("docs", "https://docs.example.com")
+The overall status is `NOT_SERVING` while any readiness check is down and turns `NOT_SERVING` when `Stopping` begins, so a `Watch` subscriber sees it as readiness flips. `grpc.health.v1`'s `Check` reads a stored status, so a task on the app's runtime re-evaluates readiness every interval and writes on change. `.interval(Bound)` sets it: `Bound::Default` is 5 s, `Bound::Unbounded` leaves statuses changing at lifecycle transitions alone, and `Bound::After(Duration::ZERO)` is refused by `wire()`.
 
-// Full control — inspect status, headers, or body
-self.http.response_check("api", "https://api.example.com/status", |resp| {
-    Box::pin(async move {
-        resp.json::<serde_json::Value>().await
-            .map(|v| v["ready"] == true)
-            .unwrap_or(false)
-    })
-})
-```
+`""` has one writer per application. Named services keep the server's writes at `bind` and `drain` and the application's through `GrpcHealth::set_named`. A `Watch` subscriber receives a message only when a status changes.
 
-### MemoryHealthIndicator
+tonic-health answers a `Watch` on a name nobody registered with `NOT_FOUND`, where the protocol streams `SERVICE_UNKNOWN` and keeps the call open. That is tonic-health's behaviour. Kubernetes' gRPC probe sends `Check` with the service name defaulting to `""`.
 
-Requires the `memory` feature.
+The example binds both servers and warms the cache after `listen`; `/health/ready` answers 503 until that line has run:
 
-```rust
-// Fail when process RSS ≥ threshold
-self.memory.check_rss("memory_rss", 512 * 1024 * 1024)
-
-// Fail when total system memory used ≥ threshold
-self.memory.check_heap("memory_heap", 1024 * 1024 * 1024)
-```
-
-### DiskHealthIndicator
-
-Requires the `disk` feature.
-
-```rust
-// Fail when the disk containing "/" has less than 10% free space
-self.disk.check_storage("disk", "/", 10.0)
-```
-
-### Timeout
-
-Requires the `timeout` feature. Applies independently to each check — a slow check doesn't block the others:
-
-```rust
-self.health
-    .check(vec![...])
-    .timeout(Duration::from_secs(3))
-    .await
-```
-
-## Database health indicators
-
-Each database crate provides a health indicator behind a `health` feature flag. Enable it alongside the rest of your database setup:
-
-```toml title="Cargo.toml"
-ulo-db-redis  = { version = "0.1", features = ["health"] }
-ulo-db-seaorm = { version = "0.1", features = ["sqlx-postgres", "runtime-tokio-rustls", "health"] }
-ulo-db-mongodb = { version = "0.1", features = ["health"] }
-ulo-db-sqlx   = { version = "0.1", features = ["postgres", "runtime-tokio-rustls", "health"] }
-ulo-db-diesel = { version = "0.1", features = ["postgres", "health"] }
-```
-
-When `health` is enabled, `for_root()` also registers the indicator alongside the connection; inject it directly. The indicator shares the registered connection and resolves it lazily on each check, so there is no second pool per database:
-
-| Crate         | Indicator type                  | Method            |
-|---------------|---------------------------------|-------------------|
-| `ulo-db-redis`  | `RedisHealthIndicator`          | `ping_check(key)` |
-| `ulo-db-seaorm` | `SeaOrmHealthIndicator`         | `ping_check(key)` |
-| `ulo-db-mongodb`| `MongoHealthIndicator`          | `ping_check(key)` |
-| `ulo-db-sqlx`   | `SqlxHealthIndicator<DB>`       | `ping_check(key)` |
-| `ulo-db-diesel` | `PgHealthIndicator` / `MySqlHealthIndicator` | `ping_check(key)` |
-
-```rust
-use ulo_db_redis::RedisHealthIndicator;
-use ulo_db_seaorm::SeaOrmHealthIndicator;
-
-#[controller("/health")]
-pub struct HealthController {
-    #[inject]
-    health: HealthCheckService,
-    #[inject]
-    redis: RedisHealthIndicator,
-    #[inject]
-    db: SeaOrmHealthIndicator,
-}
-
-#[routes]
-impl HealthController {
-    #[get("/ready")]
-    async fn readiness(&self) -> impl IntoResponse {
-        self.health
-            .check(vec![
-                self.redis.ping_check("redis"),
-                self.db.ping_check("database"),
-            ])
-            .await
-    }
-}
-```
-
-## Custom indicators
-
-Implement `HealthIndicator` for checks the built-ins don't cover. Clone all state before boxing the future so it is `'static`:
-
-```rust
-use futures::future::BoxFuture;
-use serde_json::json;
-use ulo_health::{HealthEntry, HealthIndicator, HealthIndicatorResult};
-
-pub struct MyServiceIndicator {
-    client: reqwest::Client,
-    url: String,
-}
-
-impl HealthIndicator for MyServiceIndicator {
-    fn check(&self, key: &str) -> BoxFuture<'static, HealthIndicatorResult> {
-        let key = key.to_string();
-        let client = self.client.clone();
-        let url = self.url.clone();
-        Box::pin(async move {
-            match client.get(&url).send().await {
-                Ok(r) if r.status().is_success() => Ok(HealthEntry::up(key)),
-                Ok(r) => Err(HealthEntry::down_with(
-                    key,
-                    json!({ "statusCode": r.status().as_u16() }),
-                )),
-                Err(e) => Err(HealthEntry::down_with(key, json!({ "message": e.to_string() }))),
-            }
-        })
-    }
-}
-```
-
-Pass it directly to `check` — no registration needed for one-off indicators:
-
-```rust
-self.health.check(vec![
-    MyServiceIndicator { client, url }.check("my-service"),
-]).await
-```
-
-## HealthEntry helpers
-
-```rust
-HealthEntry::up(key)                           // pass, no details
-HealthEntry::up_with(key, serde_json::Value)   // pass with detail object
-HealthEntry::down(key)                         // fail, no details
-HealthEntry::down_with(key, serde_json::Value) // fail with detail object
+```rust title="examples/34-health/src/main.rs"
+let app = connected
+    .bind(Server::new(format!("127.0.0.1:{port}")))
+    .bind(ulo_grpc::Server::new(format!("127.0.0.1:{grpc_port}")))
+    .listen()
+    .await?;
+// The probes answer from the moment the app listens; ready stays 503 until this line has run.
+cache.warm_up();
 ```

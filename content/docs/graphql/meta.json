@@ -2,7 +2,8 @@
   "title": "GraphQL",
   "pages": [
     "index",
-    "async-graphql",
-    "juniper"
+    "http",
+    "subscriptions",
+    "engines"
   ]
 }

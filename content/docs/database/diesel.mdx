@@ -1,183 +1,80 @@
 ---
 title: Diesel
-description: Integrating Diesel async with Ulo's module system for type-safe SQL.
+description: diesel-async pools for Postgres, MySQL and SQLite, and how a synchronous driver runs beside an async runtime.
 ---
 
-`ulo-db-diesel` provides a `DieselModule` with database-specific constructors that set up an async connection pool (via `deadpool`) at startup and make it available application-wide.
-
-Queries are validated against your schema at compile time, and `diesel-async` runs them without blocking the executor.
-
-## Setup
-
-Add the dependency with the appropriate feature for your database:
+`ulo-db-diesel` binds a deadpool `Pool` of diesel-async connections. It needs Rust 1.89.
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "0.2"
-ulo-db-diesel = { version = "0.1", features = ["postgres"] }
-diesel = { version = "2", features = ["postgres_backend"], default-features = false }
-diesel-async = { version = "0.8", features = ["postgres", "deadpool"] }
+ulo-db-diesel = { version = "0.1.0-alpha.2", features = ["sqlite"] }
+diesel = { version = "2", features = ["sqlite"] }
+diesel-async = { version = "0.9", features = ["sqlite"] }
 ```
 
-Available features: `postgres`, `mysql`.
+There is one feature per engine, `postgres`, `mysql` and `sqlite`, and none is on by default. The clients are `PgPool`, `MySqlPool` and `SqlitePool`, exported by the crate:
 
-## Registration
-
-Use the database-specific constructor in your root module's `imports`:
-
-```rust
-use ulo_db_diesel::DieselModule;
-
-// PostgreSQL
-#[module(
-    imports: [
-        DieselModule::postgres("postgresql://user:pass@localhost/mydb"),
-    ],
-    controllers: [UsersController],
-    providers: [UsersService],
-)]
-pub struct AppModule;
+```rust title="examples/37-db-diesel/src/lib.rs"
+m.import(DieselModule::<Sqlite>::from_config(&self.config, "database"));
+m.provide::<Counter>();
 ```
 
-```rust
-// MySQL
-DieselModule::mysql("mysql://user:pass@localhost/mydb")
-```
+A provider takes the pool and checks a connection out for diesel-async's `RunQueryDsl`:
 
-Each constructor returns a **global** `CheckedModule` — a `DynamicModule` carrying a configurable startup check. It works anywhere a module does: as an import or as the root module.
-
-The pool itself is constructed lazily, without dialing. What verifies the database is the [startup check](#startup-check): it probes the server in `on_module_init`, so an unreachable host surfaces as `Err(StartupError::HookFailed)` from `UloFactory::create` — naming the module, with any password in the connection URL redacted (`postgresql://user:***@localhost/mydb`) — rather than on the first query.
-
-## Startup check
-
-By default the module confirms the database answers before the application starts: 3 attempts, 2 seconds apart. Tune the schedule with `with_startup_check`:
-
-```rust
-use ulo::StartupCheck;
-
-DieselModule::postgres(url)
-    .with_startup_check(StartupCheck::default().attempts(5))
-```
-
-`StartupCheck` builders: `.attempts(u32)`, `.delay(Duration)`, `.timeout(Duration)`.
-
-`.attempts` and `.delay` apply here. `.timeout` does not: deadpool answers a failed create rather than retrying it, so an attempt is bounded by the connection attempt the driver makes, and against a host that drops packets rather than refusing it, one attempt can outlast the whole schedule.
-
-Opt out with `.without_startup_check()` — the application then starts without contacting the database, and failures surface where the pool is first used. Worth taking when a readiness probe already reports the database and the application should stay up while it recovers.
-
-A named pool (see below) runs the same check and reports failures under its name.
-
-## Injecting the pool
-
-The injected type is a `deadpool::Pool` over the async connection type:
-- `diesel_async::pooled_connection::deadpool::Pool<AsyncPgConnection>` for PostgreSQL
-- `diesel_async::pooled_connection::deadpool::Pool<AsyncMysqlConnection>` for MySQL
-
-```rust
-use ulo_db_diesel::PgPool; // re-exported from ulo_db_diesel
-use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
-
+```rust title="examples/37-db-diesel/src/lib.rs"
 #[injectable]
-pub struct UsersService {
-    #[inject]
-    pool: PgPool,
+pub struct Counter {
+    pool: Dep<SqlitePool>,
 }
 
-impl UsersService {
-    pub async fn find_all(&self) -> Result<Vec<User>, diesel::result::Error> {
-        let mut conn = self.pool.get().await
-            .map_err(|_| diesel::result::Error::DatabaseError(
-                diesel::result::DatabaseErrorKind::UnableToSendCommand,
-                Box::new("pool error".to_string()),
-            ))?;
-
-        users::table.load::<User>(&mut conn).await
-    }
-
-    pub async fn create(&self, new_user: NewUser) -> Result<User, diesel::result::Error> {
-        let mut conn = self.pool.get().await.unwrap();
-        diesel::insert_into(users::table)
-            .values(&new_user)
-            .get_result(&mut conn)
-            .await
+impl Counter {
+    pub async fn count_to(&self, n: i64) -> Result<i64, BoxError> {
+        let mut conn = self.pool.get().await?;
+        let query = format!("(with recursive c(x) as (select 1 union all select x + 1 from c where x < {n}) select count(*) from c)");
+        Ok(diesel::select(sql::<BigInt>(&query)).get_result(&mut *conn).await?)
     }
 }
 ```
 
-Obtain a connection from the pool with `.get().await` for each operation. The pool manages the connection lifecycle.
+## Options
 
-## Multiple pools
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `url` | required | `postgres://` or `postgresql://`, `mysql://`, or for SQLite a path, `:memory:`, a `file:` URI or `sqlite://<path>`. A `Secret`. |
+| `max_size` | deadpool's default | The pool's largest size. Zero is refused. |
+| `wait_timeout_secs` | none | How long a caller waits for a connection while the pool is at its size. Unset, the caller waits until one is returned. |
 
-Each constructor has a `_named` variant that registers an additional pool under a string name:
+A Postgres URL is validated with tokio-postgres's parser and a MySQL URL with mysql_async's, the parsers diesel-async connects through.
 
-```rust
-#[module(
-    imports: [
-        DieselModule::postgres("postgresql://localhost/app"),
-        DieselModule::postgres_named("analytics", "postgresql://localhost/analytics"),
-    ],
-)]
-pub struct AppModule;
+## A synchronous driver beside an async runtime
+
+diesel-async's Postgres and MySQL connections are async from end to end, so no query blocks a worker. SQLite is the case where the runtime matters: its connection blocks its thread for as long as a query runs. The SQLite store therefore runs each query on the blocking pool of the runtime the application was given, so the runtime's own threads keep polling other tasks meanwhile.
+
+The store passes that runtime to diesel-async explicitly. The runtime check proves the application's runtime is tokio, not that the thread polling a query has tokio's context, and diesel-async's default builds a hidden runtime of its own where it finds none. The store's `Given` is a `SpawnBlocking` over the handle of the runtime the application was given, so no runtime is found ambiently. Migrations run on the same blocking pool.
+
+`examples/37-db-diesel/tests/off_the_worker.rs` measures it: the app and a ticker share one thread, and during a query of a few hundred milliseconds the ticker's longest gap stays under a quarter of the query's duration. `EX_REPORT_TICKS=1` prints the measurement.
+
+```bash
+cargo test -p ex-37-db-diesel
+PORT=7000 cargo run -p ex-37-db-diesel
+curl http://127.0.0.1:7000/count/1000000
 ```
 
-```rust
-#[injectable]
-pub struct ReportsService {
-    #[inject]
-    pool: PgPool,             // default pool
-    #[inject("analytics")]
-    analytics: PgPool,        // named pool
-}
+The example reads `APP_DATABASE__URL` for a file and defaults to `:memory:` through a `Values` layer under the environment. It links the system `libsqlite3`.
+
+## Migrations
+
+`DieselMigrations::new(embed_migrations!())` runs `diesel_migrations`, which takes no lock, under `ulo-db`'s [lock](/docs/database/migrations): `pg_advisory_lock` and `GET_LOCK` on a session of their own, and for a SQLite file an OS lock on `<file>.ulo-migrate.lock` beside it, which is left in place.
+
+{/* unverified: the crate's own doc example, marked `ignore` because it needs diesel_migrations' embed_migrations!; no example runs Diesel migrations */}
+
+```rust title="crates/ulo-db-diesel/src/lib.rs"
+m.import(DieselModule::<Postgres>::from_config(&config, "database")
+    .migrate(DieselMigrations::new(diesel_migrations::embed_migrations!())));
 ```
 
-Names are global identifiers — two connections cannot share one, even across different integration crates. Two unnamed constructor calls with different URLs are refused at startup (one would shadow the other with no error), so every pool past the first needs a name. A named pool registers the pool only; the `health` feature's indicator stays on the default constructor's pool.
+## Errors
 
-## Using env vars
+diesel-async's errors lose the SQLSTATE, so wrong credentials and an unknown database arrive alike as `DatabaseError(Unknown, message)`. The store matches the message against fragments of the servers' English refusals to call a failure permanent. A server whose messages are not in English has bad credentials retried to the connect bound.
 
-```rust
-#[module(
-    imports: [
-        DieselModule::postgres(
-            std::env::var("DATABASE_URL").expect("DATABASE_URL must be set")
-        ),
-    ],
-)]
-pub struct AppModule;
-```
-
-## Shutdown
-
-`DieselModule` calls `pool.close()` when `app.close()` is called, draining the connection pool.
-
-## Health checks
-
-Enable the `health` feature to have each constructor also register a health indicator: `PgHealthIndicator` for PostgreSQL, `MySqlHealthIndicator` for MySQL. Both expose `ping_check(key)` for use with `ulo-health`. The indicator shares the registered pool and resolves it lazily on each check; enabling `health` opens no second pool. See [Health checks](/docs/techniques/health).
-
-## API reference
-
-```rust
-use ulo_db_diesel::DieselModule;
-
-DieselModule::postgres(url: impl Into<String>) -> CheckedModule
-DieselModule::mysql(url: impl Into<String>)    -> CheckedModule
-
-DieselModule::postgres_named(name: impl Into<String>, url: impl Into<String>) -> CheckedModule
-DieselModule::mysql_named(name: impl Into<String>, url: impl Into<String>)    -> CheckedModule
-```
-
-Each constructor is gated behind its database feature (`postgres`, `mysql`).
-
-Each returned `CheckedModule`:
-- provides the database-specific `deadpool::Pool<Connection>` type — by type for the default constructors, under the `name` token for the `_named` variants
-- exports the pool
-- is **global** (no need to import into feature modules)
-- carries the startup check — reconfigure with `.with_startup_check(StartupCheck)`, drop it with `.without_startup_check()`
-
-Re-exports available from `ulo_db_diesel` (feature-gated):
-- `PgPool` — `deadpool::Pool<AsyncPgConnection>` (feature: `postgres`)
-- `MySqlPool` — `deadpool::Pool<AsyncMysqlConnection>` (feature: `mysql`)
-- `AsyncPgConnection`, `AsyncMysqlConnection`
-- `diesel::prelude` as `prelude`
-- `DieselError`
-- `RunQueryDsl`
+No test exercises a TLS connection through this store.

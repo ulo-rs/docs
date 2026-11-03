@@ -1,304 +1,152 @@
 ---
 title: Middleware
-description: Request/response interception around the HTTP pipeline — logging, auth headers, rate limiting, Tower layers.
+description: The pre-dispatch stage on HTTP, where CORS, tower layers and path-scoped middleware run before a guard does.
 ---
 
-Middleware intercepts an HTTP request before it reaches the controller pipeline. Each middleware receives a `NextHandle` carrying the in-flight request: read it, pass it downstream with `next.run()`, replace it with `next.run_with(new_req)`, or return a response directly to short-circuit.
+Middleware is the one role that runs before the handler is chosen. It takes the whole HTTP request and either passes it on or answers it. Anything that needs a route, a context or a typed error belongs in a [guard](/docs/request-lifecycle/guards) or an [interceptor](/docs/request-lifecycle/interceptors) instead.
 
-Middleware runs at two positions:
+Middleware is HTTP-specific, and gRPC has a stage of the same shape (`PreDispatch<Grpc>`). The example for this page is `examples/17-http-pre-dispatch`.
 
-- **Global middleware** (`factory.use_global_middleware`) wraps the adapter's routing itself — it runs on every request, including 404s, 405s, and same-port WebSocket upgrades. Because it runs before routing, a request replaced via `next.run_with(new_req)` changes which route matches, and returning a response directly answers the request before routing happens at all — this is how the built-in [`CorsMiddleware`](/docs/techniques/cors) answers preflight.
-- **Module-scoped middleware** (`configure_middleware`) is matched to routes by path pattern and runs after routing, before guards and interceptors.
+## Writing a middleware
 
-## The Middleware trait
-
-```rust
-use ulo::async_trait;
-use ulo::middleware::{Middleware, MiddlewareResult, NextHandle};
-
-#[async_trait]
-pub trait Middleware: Send + Sync {
-    async fn handle(&self, next: NextHandle) -> MiddlewareResult;
-}
-```
-
-`MiddlewareResult` is `Result<HttpResponse, Box<dyn std::error::Error + Send + Sync>>`.
-
-`NextHandle` owns the request and the rest of the chain:
-
-| Method | Purpose |
-|--------|---------|
-| `next.request()` | `&HttpRequest` — read method, URI, headers |
-| `next.request_mut()` | `&mut HttpRequest` — mutate in place |
-| `next.run().await` | Pass the request downstream unchanged |
-| `next.run_with(req).await` | Pass a replacement request downstream |
-
-`HttpRequest` dereferences to `http::Request<RequestBody>`, so `next.request().method()`, `.uri()`, `.headers()`, and `.extensions()` are all available.
-
-## An authentication middleware
+A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`.
 
 ```rust
-use serde_json::json;
-use ulo::async_trait;
-use ulo::http_helpers::{Body, HttpResponse};
-use ulo::middleware::{Middleware, MiddlewareResult, NextHandle};
+use ulo_http::middleware::Next;
+use ulo_http::{CallError, Middleware, Request, Response};
 
-struct AuthMiddleware {
-    valid_token: String,
-}
-
-#[async_trait]
-impl Middleware for AuthMiddleware {
-    async fn handle(&self, next: NextHandle) -> MiddlewareResult {
-        let token = next
-            .request()
-            .headers()
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "));
-
-        if token == Some(self.valid_token.as_str()) {
-            return next.run().await;
-        }
-
-        // Short-circuit: return a response without calling next.run()
-        let mut response = HttpResponse::new();
-        response.status = 401;
-        response.body = Some(Body::json(json!({
-            "statusCode": 401,
-            "error": "Unauthorized",
-            "message": "Missing or invalid Bearer token"
-        })));
-        Ok(response)
-    }
-}
-```
-
-## A logging middleware
-
-Code after `next.run()` sees the response — the standard onion model:
-
-```rust
-pub struct LoggerMiddleware;
-
-#[async_trait]
-impl Middleware for LoggerMiddleware {
-    async fn handle(&self, next: NextHandle) -> MiddlewareResult {
-        let method = next.request().method().clone();
-        let uri = next.request().uri().clone();
-
-        let response = next.run().await?;
-        println!("{method} {uri} -> {}", response.status);
-
-        Ok(response)
-    }
-}
-```
-
-## Registering middleware
-
-### Global middleware
-
-Registered on the factory; runs before routing on every request:
-
-```rust
-use std::sync::Arc;
-use ulo::UloFactory;
-
-let mut factory = UloFactory::new();
-factory.use_global_middleware(Arc::new(LoggerMiddleware));
-
-let mut app = factory.create_with(AppModule).await?;
-app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000))?;
-app.start().await?;
-```
-
-### Module-scoped middleware
-
-Modules declare route-matched middleware in a `configure_middleware` method — use the `#[module]` attribute on an `impl` block:
-
-```rust
-use ulo::traits_helpers::MiddlewareConsumer;
-
-#[module(controllers: [ApiController], providers: [])]
-impl AppModule {
-    fn configure_middleware(&self, consumer: &mut MiddlewareConsumer) {
-        consumer
-            .apply(LoggerMiddleware)
-            .for_routes(vec!["/api/*"]);
-
-        consumer
-            .apply(AuthMiddleware { valid_token: "secret".into() })
-            .exclude(vec!["/api/public/*", "/api/health"])
-            .for_routes(vec!["/api/*"]);
-    }
-}
-```
-
-Route patterns support globs and HTTP-method filtering:
-
-| Pattern | Matches |
-|---------|---------|
-| `"/users"` | Exact path, all methods |
-| `"/api/*"` | Everything under `/api/`, all methods |
-| `("/users", "POST")` | Only POST to `/users` |
-| `("/api/*", ["GET", "POST"])` | Only GET and POST under `/api/` |
-
-Patterns are trailing-slash-normalized to match registered routes, which never carry one — `for_route("/app/")` matches `/app`.
-
-`apply` starts a configuration; `for_routes(vec![...])` finalizes it. `apply_also` groups several middleware onto the same routes; `for_route` / `exclude_route` add single patterns and chain, ending with `.done()` or a `for_routes` call.
-
-### DI middleware
-
-Middleware with injected dependencies is declared as an `#[injectable]` provider, listed in `providers`, and applied by type token — the instance is resolved from the container:
-
-```rust
 #[injectable]
-pub struct AuthCheckMiddleware {
-    #[inject]
-    auth_service: AuthService,
+pub struct ApiKey {
+    hits: Dep<Hits>,
 }
 
-impl AuthCheckMiddleware {
-    #[new]
-    pub fn new(auth_service: AuthService) -> Self {
-        Self { auth_service }
-    }
-}
-
-#[async_trait]
-impl Middleware for AuthCheckMiddleware {
-    async fn handle(&self, next: NextHandle) -> MiddlewareResult {
-        if !self.auth_service.verify(next.request()).await {
-            let mut response = HttpResponse::new();
-            response.status = 401;
-            return Ok(response);
+impl Middleware for ApiKey {
+    async fn handle(&self, req: Request, next: Next<'_>) -> Result<Response, BoxError> {
+        self.hits.count.fetch_add(1, Ordering::SeqCst);
+        if req.headers().get("x-api-key").is_none_or(|key| key != "sesame") {
+            return Err(CallError::unauthorized("ApiKey").into());
         }
-        next.run().await
+        next.run(req).await
     }
 }
 ```
 
+A middleware does not render its own failures. It returns `Err`, and the application's [error handlers](/docs/request-lifecycle/error-handling) shape the answer; unclaimed, `CallError::unauthorized("ApiKey")` becomes a 401 with `WWW-Authenticate: ApiKey`. A panic in a middleware is caught at the entry's boundary and arrives as `PanicRecovered`.
+
+`next.run(req)` answers `Ok` with the response of everything inside, including the response an inner failure was already rendered into. An outer middleware therefore decorates the 401 an inner one produced: a CORS entry adds its headers to it, which a browser needs to read the status.
+
+## Declaring the stage
+
+The stage is module metadata, `m.meta::<PreDispatch>()`. The `#[module]` macro has no slot for it, so a module that declares one implements `Module` by hand.
+
 ```rust
-#[module(controllers: [ProtectedController], providers: [AuthCheckMiddleware, AuthService])]
-impl ProtectedModule {
-    fn configure_middleware(&self, consumer: &mut MiddlewareConsumer) {
-        consumer
-            .apply_token::<AuthCheckMiddleware>()
-            .for_routes(vec!["/protected/*"]);
+impl Module for EdgeModule {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_type::<Self>()
+    }
+
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        m.provide::<Hits>();
+        m.provide::<ApiKey>();
+        m.export::<Hits>();
+        m.meta::<PreDispatch>()
+            .layer(served_by())
+            .apply_value(TagTenant)
+            .apply_value(Cors::new().allow_origin("https://app.example").allow_methods([Method::GET]))
+            .apply_for::<ApiKey>(["/admin/*"])
+            .exclude(["/admin/health"]);
     }
 }
 ```
 
-`apply_token_also::<M>()` stacks additional DI middleware onto the same routes.
+| Method | Effect |
+|--------|--------|
+| `apply::<M>()` | the middleware `M`, resolved through the container, for every request |
+| `apply_value(m)` | a middleware value built at the declaration site |
+| `apply_for::<M>(patterns)` | `M` for requests whose path matches one of the patterns |
+| `layer(l)` | a `tower::Layer` for every request |
+| `layer_for(patterns, l)` | a tower layer scoped by pattern |
+| `exclude(patterns)` | removes paths from the entry written just before it |
+| `adopt::<T>()` | copies a `T` the request carries in its `http::Extensions` into the execution |
+| `supplies::<T>()` | declares that the entry before it inserts a `T`; read only by an embedding |
 
-### Functional middleware
+Several modules may declare entries. The stage runs them in the order written, with modules in collection order.
 
-For one-off logic, a closure can stand in for a trait impl:
+### Scopes
 
-```rust
-use std::sync::Arc;
-use ulo::middleware::{FunctionalMiddleware, MiddlewareFn};
+A scope is a route pattern whose last segment may be `*` or `{*name}`, matching one or more segments. `/admin/*` matches `/admin/users` and `/admin/7/notes`, not `/admin`. The scope is matched against the request path whether or not a route matches it, so an anonymous `/admin/x` answers 401 from `ApiKey` and the status does not tell a caller which admin routes exist.
 
-let log_fn: MiddlewareFn = Arc::new(|next| {
-    Box::pin(async move {
-        println!("-> {}", next.request().uri());
-        next.run().await
-    })
-});
-factory.use_global_middleware(Arc::new(FunctionalMiddleware::new(log_fn)));
-```
+The server refuses to start when a scope shares no path with any route, so `["/admin/*", "/typo"]` fails for `/typo`. An empty pattern list is refused too.
 
-## Execution order
+In the example, `/admin/panel` runs the entry and `/admin/health` skips it. `tests/pre_dispatch.rs` asserts that neither the excluded route nor a route outside `/admin/*` increments the counter.
 
-Middleware executes in registration order on the way in and unwinds in reverse on the way out:
+### Two sub-steps
 
-```
-Request:  Global chain → routing → route-scoped chain → guards → interceptors → handler
-Response: handler → interceptors → route-scoped chain (reverse) → Global chain (reverse)
-```
+The stage runs in two sub-steps because a path rewrite has to happen before routing, while a scoped entry's failure goes to the matched handler's error tiers.
 
-<FromNest>
-`configure_middleware` with a `MiddlewareConsumer` is `NestModule.configure`, and
-`apply` / `for_routes` / `exclude` translate one for one. The global chain is
-where they diverge: middleware registered on the factory runs *before* route
-resolution on every adapter, so it sees 404s, 405s, and WebSocket upgrades, and a
-URI it rewrites changes which route matches. Module-scoped middleware stays
-post-routing, on the matched route only.
-</FromNest>
+1. Unscoped entries run first. They can rewrite the path with `req.set_path(..)`, they see misses, and they can answer without calling `next`, which is how a CORS preflight is answered.
+2. The route is matched. Entries whose scope matches the path run next, and a request no route matches runs them too, before its 404 or 405.
 
-## Reading the request body
-
-The body arrives as `RequestBody::Streaming` — a one-time consumable stream. Middleware that only reads headers should pass the request through untouched. Middleware that must inspect the body has to buffer it and put it back, otherwise the handler receives an empty body:
-
-```rust
-use ulo::http_helpers::{HttpRequest, RequestBody};
-
-#[async_trait]
-impl Middleware for BodyInspector {
-    async fn handle(&self, mut next: NextHandle) -> MiddlewareResult {
-        let placeholder: HttpRequest = HttpRequest::builder()
-            .method("GET")
-            .uri("/")
-            .body(RequestBody::empty())
-            .unwrap()
-            .into();
-        let (parts, body) = std::mem::replace(next.request_mut(), placeholder).into_parts();
-
-        let bytes = body.collect().await?;
-        // inspect bytes...
-
-        let new_req = HttpRequest::from_parts(parts, RequestBody::Buffered(bytes));
-        next.run_with(new_req).await
-    }
-}
-```
-
-## Erroring from middleware
-
-Returning `Err` from route-scoped middleware raises a `MiddlewareFailure` event and offers it to the error handler chain, so `#[catch(MiddlewareFailure)]` can reshape it. Unclaimed, it renders the canonical 500 envelope. If the boxed error is an `HttpError`, it is rendered directly with its own status instead.
-
-A panic in route-scoped middleware takes the same route: it is caught, boxed as `PanicRecovered { during: PipelineSegment::Middleware }`, and offered to the chain, so `#[catch(PanicRecovered)]` claims it.
-
-The global chain sits outside the dispatcher, and outside is also outside the chain: it has no error handlers to offer anything to. An unhandled `Err` there — a panic among them — is logged at `error!` and answered with the canonical envelope:
-
-```json
-{ "statusCode": 500, "message": "Internal Server Error", "error": "Internal Server Error" }
-```
-
-See [Error Handling](/docs/request-lifecycle/error-handling).
+An unscoped entry's failure reaches only the global error handlers. A scoped entry's failure reaches the matched handler's tiers first.
 
 ## Tower layers
 
-With the `tower-compat` feature enabled on `ulo`, `tower::Layer` middleware plugs into the consumer directly:
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = { version = "0.2", features = ["tower-compat"] }
-```
+`.layer(l)` takes any `tower::Layer` over `ulo_http::Service`, and `.layer_for(patterns, l)` scopes one by pattern. Layers are composed once at startup. An unscoped layer wraps the whole stage, so it sees misses and preflights.
 
 ```rust
-use tower::ServiceBuilder;
-use tower_http::cors::CorsLayer;
-use tower_http::trace::TraceLayer;
-
-fn configure_middleware(&self, consumer: &mut MiddlewareConsumer) {
-    // single layer
-    consumer
-        .apply_tower(CorsLayer::permissive())
-        .for_routes(vec!["/*"]);
-
-    // composed stack
-    let stack = ServiceBuilder::new()
-        .layer(TraceLayer::new_for_http())
-        .layer(CorsLayer::permissive())
-        .into_inner();
-    consumer
-        .apply_tower(stack)
-        .for_routes(vec!["/*"]);
+pub fn served_by() -> tower::util::MapResponseLayer<fn(Response) -> Response> {
+    tower::util::MapResponseLayer::new(|mut reply: Response| {
+        reply.headers_mut().insert("x-served-by", HeaderValue::from_static("ulo"));
+        reply
+    })
 }
 ```
 
-`apply_tower` is sugar for `.apply(TowerLayer::new(layer))`; `apply_also_tower` is the chained counterpart. `TowerLayer` is re-exported at the crate root when the feature is on, so a wrapped layer can also be registered globally via `use_global_middleware`.
+In the example this layer stamps every answer, a 401 refusal, a 404 and a CORS preflight included.
 
-For CORS specifically, the built-in [`CorsMiddleware`](/docs/techniques/cors) on the global chain needs no tower dependencies.
+Two limits come with tower:
+
+- A layer's `Err` and panic reach the error handlers. A response a layer builds itself, such as tower-http's auth layer answering 401, is a response, not an error, and the handlers do not see it.
+- The chain behind a layer is one-shot. A layer that calls its inner service twice for one request, a retry layer for example, or that builds a new request without the original's extensions, gets a bare 500 and an `error` log line. Retries belong in a client.
+
+## Handing a value to a handler
+
+A middleware that authenticates a request often has a value to pass on. It inserts the value into the request's `http::Extensions`, and a handler takes it as `Host<T>`.
+
+```rust
+#[derive(Clone)]
+pub struct Tenant(pub String);
+
+impl Middleware for TagTenant {
+    async fn handle(&self, mut req: Request, next: Next<'_>) -> Result<Response, BoxError> {
+        if let Some(tenant) = req.headers().get("x-tenant").and_then(|value| value.to_str().ok()).map(str::to_owned) {
+            req.head.extensions.insert(Tenant(tenant));
+        }
+        next.run(req).await
+    }
+}
+```
+
+```rust
+#[ulo_http::get("/tenant")]
+fn tenant(&self, Host(tenant): Host<Tenant>) -> String {
+    tenant.0
+}
+
+#[ulo_http::get("/tenant-or-none")]
+fn tenant_or_none(&self, tenant: Option<Host<Tenant>>) -> String {
+    tenant.map_or_else(|| "none".to_owned(), |Host(tenant)| tenant.0)
+}
+```
+
+A request without the header is a 500 for `Host<Tenant>`, because the missing value is a deployment fault and the type stays server-side. `Option<Host<Tenant>>` reads `None` instead.
+
+`.adopt::<T>()` copies a value from the request's extensions into the execution at its place in the declaration order, so downstream code reads it as `Ext<T>`. It adds an entry and does not insert anything itself.
+
+## CORS
+
+`Cors` is a middleware that ships with `ulo-http`. [CORS](/docs/techniques/cors) covers its options.
+
+## What is not here
+
+There is no per-module middleware. Auth for a group of routes is a pattern-scoped entry, which runs before guards and can hand a value to the handler. Logging, metrics or transforming responses is an [interceptor](/docs/request-lifecycle/interceptors), and rejecting a call by a rule is a [guard](/docs/request-lifecycle/guards).

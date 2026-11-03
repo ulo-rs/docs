@@ -1,152 +1,41 @@
 ---
 title: Redis
-description: Integrating Redis with Ulo's module system via the managed ConnectionManager.
+description: redis-rs's ConnectionManager as a store, built lazily so the module's ping is the one retry policy.
 ---
 
-`ulo-db-redis` provides a `RedisModule` that opens a managed Redis connection at startup and makes `redis::aio::ConnectionManager` available application-wide.
+`ulo-db-redis` binds redis-rs's `ConnectionManager`. Redis has no migrator, so the module has no `.migrate(..)`.
 
-## Setup
-
-Add the dependency:
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-db-redis = "0.1"
-redis = { version = "1", features = ["tokio-comp", "connection-manager"] }
+```rust title="crates/ulo-db-redis/src/lib.rs"
+m.import(RedisModule::from_config(&config, "redis"));
 ```
 
-## Registration
+## Options
 
-Call `RedisModule::for_root` in your root module's `imports`:
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `url` | required | `redis://` or `rediss://`. A `Secret`. `rediss://` needs the crate's `tls` feature. |
+| `connection_timeout_secs` | 5 | The bound on one connection attempt, which the retry loop repeats under `connect_within`. |
+| `response_timeout_secs` | redis-rs's 500 ms | The bound on one command once connected, the health ping included. |
 
-```rust
-use ulo_db_redis::RedisModule;
+Both timeouts are whole seconds and must not be zero.
 
-#[module(
-    imports: [
-        RedisModule::for_root("redis://127.0.0.1:6379"),
-    ],
-    controllers: [CacheController],
-    providers: [CacheService],
-)]
-pub struct AppModule;
-```
+## Features
 
-`for_root` returns a **global** `CheckedModule` — a `DynamicModule` carrying a configurable startup check. It works anywhere a module does: as an import or as the root module.
+| Feature | Effect |
+| --- | --- |
+| `tls` | `rediss://`, through rustls with the webpki roots. |
+| `smol-comp` | Compiles redis-rs's `smol-comp` beside `tokio-comp` and calls `prefer_tokio()` once per process. Off by default. |
 
-The `ConnectionManager` itself is constructed lazily, without dialing. What verifies the server is the [startup check](#startup-check): it probes Redis in `on_module_init`, so an invalid URL or an unreachable server surfaces as `Err(StartupError::HookFailed)` from `UloFactory::create` — naming the module, with any password in the connection URL redacted (`redis://user:***@host:6379`) — rather than on the first command.
+## Connecting
 
-## Startup check
+The manager is built with `ConnectionManager::new_lazy_with_config`, which connects nothing; the first command makes the connection. `create` therefore cannot fail on an unreachable server, `.lazy()` is offered, and under the default start the first ping is the first connection, retried under `connect_within`. A wrong password is permanent and ends the start at its first attempt.
 
-By default the module confirms Redis answers before the application starts: 3 attempts, 2 seconds apart, each bounded to 5 seconds — worst case ≈ 19 s. Tune the schedule with `with_startup_check`:
+redis-rs's own reconnect count is set to 0 so the module's ping is the one retry policy. A wrong password fails in 2 ms at 0, 1.2 s at 3 and 9.5 s at redis-rs's default of 6. A brief outage costs one failed command at every setting and recovery takes the same time, so the library's retries only lengthen the wait before a failure.
 
-```rust
-use ulo::StartupCheck;
+## The runtime preference
 
-RedisModule::for_root(url)
-    .with_startup_check(StartupCheck::default().attempts(5))
-```
+The crate enables redis-rs's `tokio-comp` alone. When another crate in the build compiles in `smol-comp`, redis-rs chooses a runtime through a process-global preference: `prefer_tokio()` or `prefer_smol()` if some crate set one, otherwise tokio where a tokio context exists, which the app's runtime provides.
 
-`StartupCheck` builders: `.attempts(u32)`, `.delay(Duration)`, `.timeout(Duration)`.
+With the `smol-comp` feature on, the crate calls `prefer_tokio()` once per process. A refusal, because another crate set a preference first, is logged at `warn` and the start continues. With the feature off nothing is called, and a dependency that calls `prefer_smol()` is not detected: redis-rs then spawns onto smol's global executor, not the app's runtime.
 
-Opt out with `.without_startup_check()` — the application then starts without contacting Redis, and failures surface where the connection is first used. Worth taking when a readiness probe already reports Redis and the application should stay up while it recovers.
-
-A named connection (see below) runs the same check and reports failures under its name.
-
-## Injecting the connection
-
-The default connection's `ConnectionManager` is injected by type:
-
-```rust
-use redis::aio::ConnectionManager;
-use redis::AsyncCommands;
-
-#[injectable]
-pub struct CacheService {
-    #[inject]
-    redis: ConnectionManager,
-}
-
-impl CacheService {
-    pub async fn get(&self, key: &str) -> redis::RedisResult<Option<String>> {
-        let mut conn = self.redis.clone();
-        conn.get(key).await
-    }
-
-    pub async fn set(&self, key: &str, value: &str, ttl_secs: u64) -> redis::RedisResult<()> {
-        let mut conn = self.redis.clone();
-        conn.set_ex(key, value, ttl_secs).await
-    }
-
-    pub async fn del(&self, key: &str) -> redis::RedisResult<()> {
-        let mut conn = self.redis.clone();
-        conn.del(key).await
-    }
-}
-```
-
-`ConnectionManager` is `Clone` — all clones share the same underlying multiplexed connection. Clone it before calling async commands (the `AsyncCommands` trait requires `&mut self` on the connection handle).
-
-## Multiple connections
-
-`for_root_named` registers an additional connection under a string name, injected via its name token:
-
-```rust
-#[module(
-    imports: [
-        RedisModule::for_root("redis://127.0.0.1:6379"),
-        RedisModule::for_root_named("cache", "redis://10.0.0.5:6379"),
-    ],
-)]
-pub struct AppModule;
-```
-
-```rust
-#[injectable]
-pub struct CacheService {
-    #[inject]
-    redis: ConnectionManager,        // default connection
-    #[inject("cache")]
-    cache: ConnectionManager,        // named connection
-}
-```
-
-Names are global identifiers — two connections cannot share one, even across different integration crates. Two unnamed `for_root` calls with different URLs are refused at startup (one would shadow the other with no error), so every connection past the first needs a name. A named connection registers the connection only; the `health` feature's indicator stays on the default `for_root` connection.
-
-## Using env vars
-
-```rust
-#[module(
-    imports: [
-        RedisModule::for_root(
-            std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".to_string())
-        ),
-    ],
-)]
-pub struct AppModule;
-```
-
-## Shutdown
-
-`RedisModule` registers no shutdown hook. The `ConnectionManager` closes by being dropped, along with the last clone of it held anywhere in the application. Nothing waits for a command in flight.
-
-## Health checks
-
-Enable the `health` feature to have `for_root` also register a `RedisHealthIndicator`, which exposes `ping_check(key)` for use with `ulo-health`. The indicator shares the registered connection — enabling `health` opens no second client — and resolves it lazily on each check. See [Health checks](/docs/techniques/health).
-
-## API reference
-
-```rust
-use ulo_db_redis::RedisModule;
-
-RedisModule::for_root(url: impl Into<String>) -> CheckedModule
-RedisModule::for_root_named(name: impl Into<String>, url: impl Into<String>) -> CheckedModule
-```
-
-The returned `CheckedModule`:
-- has identity base `RedisModule`, fingerprinted by the connection URL; the rendered key is `RedisModule#<16 hex digits>`, which is what startup errors print and what `get_module_by_id` accepts
-- provides `redis::aio::ConnectionManager` — by type for `for_root`, under the `name` token for `for_root_named`
-- exports `ConnectionManager`
-- is **global** (no need to import into feature modules)
-- carries the startup check — reconfigure with `.with_startup_check(StartupCheck)`, drop it with `.without_startup_check()`
+`ConnectionManager` has no close, so the module's destroy hook drops the handle. No test exercises `rediss://`.

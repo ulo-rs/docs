@@ -1,47 +1,42 @@
 ---
-title: Actix-web Adapter
-description: Using the ulo-http-actix adapter — setup, graceful shutdown, and its buffering and WebSocket limitations.
+title: actix-web
+description: Running a ulo application inside an actix-web server with ulo-http-actix.
 ---
 
-The `ulo-http-actix` crate integrates Ulo with [Actix-web](https://actix.rs/) 4. It implements `HttpAdapter` only — no WebSocket support — and buffers request and response bodies. Reach for it when you're integrating Ulo into an existing Actix-web deployment.
+`ulo-http-actix` is a native embedding: the adapter implements `HttpServiceFactory`, and the app mounts as a scope or the default service. The app's pipeline runs inside actix's single-threaded workers, so actix's per-core runtime model is kept.
 
-## Installation
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-actix = "0.1"
-actix-web = "4"
-```
-
-## Basic setup
+## Mounting
 
 ```rust
-use ulo::*;
-use ulo_http_actix::ActixAdapter;
+let server = ulo_http_actix::Embedded::new().nested_at("/api");
+let embedded = server.handle();
+let app = App::builder(AppModule).runtime(ulo_runtime_tokio::Tokio::current()).wire()?.connect().await?.bind(server).listen().await?;
 
-#[actix_web::main]
-async fn main() -> anyhow::Result<()> {
-    let mut app = UloFactory::new().create_with(AppModule).await?;
-    app.use_http_adapter(ActixAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await?;
-    Ok(())
-}
+let host = {
+    let embedded = embedded.clone();
+    actix_web::HttpServer::new(move || actix_web::App::new().service(ulo_http_actix::scope("/api", &embedded)))
+        .bind(("0.0.0.0", 8080))?
+};
+ulo_http_actix::run(app, &embedded, host, ulo_runtime_tokio::shutdown_signal()).await?;
 ```
 
-The Ulo API surface is identical to the other adapters — controllers, guards, interceptors, extractors, and global middleware all work the same. Ulo and Actix share `{param}` path syntax, so routes mount unchanged.
+(From the crate documentation of `ulo-http-actix`.)
 
-## Graceful shutdown
+`run` disables actix's own signal handling, sets `shutdown_timeout` to the app's drain window rounded up to the second, and stops the server with `stop(true)` when the app drains. It must be called inside a tokio runtime. `scope("", &embedded)` mounts the app as the default service.
 
-The adapter forwards Ulo's shutdown signal to Actix's server handle with graceful stop, so worker threads finish in-flight requests before exiting. Trigger it via the application's [`shutdown_handle()`](/docs/deployment/production#graceful-shutdown) — the framework installs no signal handlers of its own.
+## What it declares
 
-## Limitations
+- **No WebSocket upgrades.** A gateway on the HTTP port is refused at `listen`. A gateway declared [`port = own`](/docs/websocket/separate-port) is served by `ulo-ws-hyper`, which works beside any host.
+- **The app strips the prefix.** `web::scope` leaves the path whole, so the adapter declares `STRIPS_PREFIX: false` and the app removes the `nested_at` prefix.
+- **No host extensions.** A value in actix's request store reaches the app only through a `forward` copy over `HttpRequest`.
+- No miss forwarding and no TLS information.
+- **Request payload pumped through a channel.** actix's payload is not `Send` and the app's body is, so a worker-local task pumps it through a bounded channel.
+- A dropped response body is observed at the next failed write, so an idle stream is not cancelled until it has something to send.
+- `OriginalPath` is a built-in forward, read from `req.path()`. Of the app's response extensions, only `Routing` is copied into actix's own store.
 
-- **No WebSocket.** The adapter implements neither same-port upgrades nor the `WebSocketAdapter` trait. A `#[websocket_gateway]` cannot be served through `ulo-http-actix` on the HTTP port; pair it with a separate-port WebSocket adapter ([`ulo-ws-tungstenite`](/docs/websocket/separate-port)) for gateways declared with `port = N`.
-- **Buffered request bodies, capped at 256 KiB.** The full body is read into memory before the handler runs, and a request over 262 144 bytes is answered `413 Payload Too Large` before any handler, guard or middleware sees it. The ceiling is actix-web's `PayloadConfig` default, which this adapter never raises, so there is no ulo knob for it — a handler that accepts uploads on axum starts refusing them here at a threshold 128× smaller than rocket's. The `BodyStream` extractor still works, but sees the payload as a single chunk.
-- **Buffered response bodies.** The response body is collected in full before it is sent. Streaming responses — [SSE](/docs/techniques/sse), large downloads built with `Body::stream` — do not work on this adapter; an unbounded stream never completes. Use `ulo-http-axum`, `ulo-http-salvo`, or `ulo-http-poem` for streaming workloads.
+## Drain
 
-## When to choose Actix
+- **A request whose head is still arriving** gets a closed connection rather than the app's 503. From actix-web 4.15 actix's graceful stop reaches every HTTP/1 connection, and one with no complete request in progress closes at once. A request pipelined behind one in flight is dropped the same way.
+- **HTTP/2** is `DrainHttp2::Reset`. The adapter builds actix-web without its `http2` feature, so on its own it serves HTTP/1.1. Cargo unifies features: any crate in the application that enables actix-web's `http2` turns it on here, and a server listening with `listen_auto_h2c` or over TLS with ALPN then serves HTTP/2. actix sends such a connection no GOAWAY. It stays open, its requests answered 503 by the draining app, until `shutdown_timeout` resets it, and the app's `close` takes the whole window while one is open.
 
-- You're migrating from or embedding into an existing Actix-web application
-- Your workload is plain request/response JSON with no streaming or WebSocket needs
+The `conformance-http2` feature exists for the conformance suite only. An application serving HTTP/2 enables actix-web's `http2` itself.

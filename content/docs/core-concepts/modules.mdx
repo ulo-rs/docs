@@ -1,257 +1,121 @@
 ---
 title: Modules
-description: The organizational unit of a Ulo application — how modules group, share, and isolate application components.
+description: "Imports, exports and visibility: what a module can see and what leaves it."
 ---
 
-Modules are the primary organizational unit in Ulo. Each module is a struct annotated with `#[module]` that declares:
+A module is a Rust type that declares what it imports, what it binds, which controllers it mounts and what it exports. Modules are how an application keeps a private binding private.
 
-- **`controllers`** — the dispatch targets owned by this module: HTTP controllers, RPC controllers, gRPC services
-- **`providers`** — the services and values managed by this module's DI scope
-- **`imports`** — other modules whose exported providers this module needs
-- **`exports`** — the providers this module makes available to importing modules
+This page follows `examples/06-modules`.
 
-## Basic module
+## Declaring a module
 
 ```rust
-use ulo::module;
-
-#[module(
-    controllers: [UsersController],
-    providers: [UsersService],
-)]
+#[module(providers = [PasswordHasher, UserService], exports = [UserService])]
 pub struct UsersModule;
-```
 
-The `#[module]` macro transforms this struct into a full module definition. You don't write methods on the struct — the macro generates everything needed for the DI scanner.
+/// Sees what `UsersModule` exports and nothing else of it.
+#[module(imports = [UsersModule], providers = [InvoiceService], controllers = [InvoiceController])]
+pub struct BillingModule;
 
-`controllers:` takes every dispatch target, not only HTTP. All three are `#[controller]` structs; the handler impl names the transport — `#[routes]` for HTTP, `#[patterns]` for RPC, `#[grpc_methods(proto::Trait)]` for gRPC. WebSocket gateways stay in `providers:`.
-
-```rust
-#[module(
-    controllers: [UsersController, UsersRpcController, UsersGrpcService],
-    providers: [UsersService, ChatGateway],
-)]
-pub struct UsersModule;
-```
-
-A `#[controller]` with no handler impl is valid; it dispatches nothing.
-
-## Imports and exports
-
-Modules can import providers from other modules. The exporting module must explicitly list what it shares.
-
-```rust title="database/database_module.rs"
-#[module(
-    providers: [DatabaseService],
-    exports: [DatabaseService],   // available to any module that imports DatabaseModule
-)]
-pub struct DatabaseModule;
-
-// users/users_module.rs
-#[module(
-    imports: [DatabaseModule],    // DatabaseService is now injectable here
-    controllers: [UsersController],
-    providers: [UsersService],    // UsersService can #[inject] DatabaseService
-)]
-pub struct UsersModule;
-```
-
-`exports` lists providers from this module's `providers` by type name. Only exported providers are visible outside the module; everything else is private to that module's scope.
-
-`controllers:` and `exports:` take a bare name, not a path: `exports: [inner::Svc]` fails to parse with ``error: expected `,` `` at the first `::`. `use` the type and list its name. `providers:` does take a path, and also takes the provider macros.
-
-## The module tree
-
-Every application has a root module. `UloFactory::create` starts scanning from there, recursively resolving the full module graph.
-
-```rust title="app_module.rs"
-#[module(
-    imports: [
-        DatabaseModule,
-        UsersModule,
-        AuthModule,
-    ],
-)]
-pub struct AppModule;
-
-// main.rs
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let mut app = UloFactory::create(AppModule).await?;
-    app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000))?;
-    app.start().await?;
-    Ok(())
-}
-```
-
-The root module itself typically has no controllers or providers — it composes feature modules.
-
-`create` accepts any module — a `#[module]` struct or a `DynamicModule` — so a worker that only needs one integration can pass `SeaOrmModule::for_root(url)` directly as the root.
-
-## Global modules
-
-Marking a module `global: true` makes its exports available to every module in the tree without importing it:
-
-```rust title="infrastructure/infrastructure_module.rs"
-#[module(
-    global: true,
-    providers: [LoggerService, ConfigService, MetricsService],
-    exports: [LoggerService, ConfigService, MetricsService],
-)]
-pub struct InfrastructureModule;
-
-// app_module.rs — imported once, at the root
-#[module(
-    imports: [InfrastructureModule, UsersModule, AuthModule],
-)]
+#[module(imports = [BillingModule])]
 pub struct AppModule;
 ```
 
-Every module in the application can now inject `LoggerService`, `ConfigService`, or `MetricsService` without listing `InfrastructureModule` in its own `imports`. Reserve this for cross-cutting infrastructure — explicit imports keep dependencies visible.
+| Key | Meaning |
+| --- | --- |
+| `imports` | Modules whose exports this module can read. |
+| `providers` | Types, values, factories and collection contributions this module binds. |
+| `controllers` | Handler types this module mounts on their transports. See [request lifecycle](/docs/request-lifecycle). |
+| `exports` | The bindings that leave the module. |
+| `global` | A flag, covered in [Configured modules](/docs/core-concepts/configured-modules). |
 
-## Lifecycle hooks on modules
+`App::builder(AppModule)` takes the root. Anything reachable through `imports` is registered.
 
-Attach lifecycle callbacks directly to the module by switching from `pub struct` to `impl` and declaring the hooks inside that block. Module hooks share the provider hook shape — `async fn`, with startup hooks returning `ulo::InitResult` — and run before the provider hooks of the same phase:
+## Visibility
 
-```rust
-#[module(
-    providers: [DatabaseService],
-    exports: [DatabaseService],
-)]
-impl DatabaseModule {
-    #[on_module_init]
-    async fn init(&self) -> ulo::InitResult {
-        println!("DatabaseModule initialized");
-        Ok(())
-    }
-}
-```
+A module sees three things: its own bindings, the exports of its direct imports, and the exports of global modules. That is all. An export is the only way a binding leaves its module.
 
-See [Lifecycle Hooks](/docs/core-concepts/lifecycle-hooks) for the full sequence.
+In the example `UsersModule` binds `PasswordHasher` and `UserService` and exports only the second. `BillingModule` imports `UsersModule`, so `InvoiceService` can read `Dep<UserService>`. `PasswordHasher` stays private to `UsersModule`.
 
-## Module-scoped middleware
+Imports are not transitive. `AppModule` imports `BillingModule` and does not see `UserService` unless `BillingModule` re-exports it.
 
-The `impl` form also accepts a `configure_middleware` method for applying middleware to route patterns:
+### Re-exporting
+
+A module passes an import's export onward with `reexport`. In `#[module]` an export entry is `Type` or `reexport Type`, and a qualified one is `reexport Type @ Q`. In the value API it is `m.reexport::<T>()`. The test below, from `crates/ulo/tests/modules.rs`, re-exports `Svc` through `B` and shows that only that key passes:
 
 ```rust
-use ulo::traits_helpers::MiddlewareConsumer;
-
-#[module(controllers: [UsersController], providers: [RequestTrackingMiddleware])]
-impl UsersModule {
-    fn configure_middleware(&self, consumer: &mut MiddlewareConsumer) {
-        consumer
-            .apply(LoggerMiddleware::new())
-            .for_routes(vec!["/users/*"]);
-
-        // DI-resolved middleware (constructor dependencies injected)
-        consumer
-            .apply_token::<RequestTrackingMiddleware>()
-            .exclude(vec!["/users/public/*"])
-            .for_routes(vec!["/users/*"]);
-    }
-}
+Mod::<A>::new(|m| {
+    m.import(Mod::<B>::new(|m| {
+        m.import(Mod::<C>::new(|m| {
+            m.singleton(|| async { Svc(3) });
+            m.singleton(|| async { Other });
+            m.export::<Svc>();
+            m.export::<Other>();
+        }));
+        m.reexport::<Svc>();
+    }));
+    m.singleton(|svc: Dep<Svc>| async move { Pool(svc.0) });
+})
 ```
 
-See [Middleware](/docs/request-lifecycle/middleware) for route patterns and the `Middleware` trait.
+`A` reads `Svc` and gets the instance `C` built. `Other` stops at `B`, because `B` re-exported `Svc` alone. A re-export is allowed only for a key the module can see without ambiguity.
 
-## Dynamic modules
+### No shadowing
 
-For cases where a module's configuration depends on runtime values (connection strings, API keys, feature flags), a function builds the module at runtime and the call goes directly in `imports`:
+A key a module binds and also sees through an import is ambiguous. One binding reached by two routes is one source. Two different bindings under one key visible to the same module are an `Ambiguous` error that names every source module and the line where each exported it.
+
+### Lookups outside a module
+
+`app.get::<T>()` and `exec.get::<T>()` inside an execution the app opened use the root module's visibility. A subtree's private service is reached through `app.module::<M>()?`, which returns a [`ModuleRef`](/docs/core-concepts/dynamic-and-lazy-modules) limited to what `M` sees. Inside a transport call, the handler and the services it reads see what the controller's module sees.
+
+Collections are the exception: `Many<T>` gathers contributions from every module.
+
+## What is refused
+
+Reading a binding the module cannot see fails `wire()`. The reader is named, with its module:
 
 ```rust
-#[module(
-    imports: [
-        SeaOrmModule::for_root("postgres://localhost/mydb"),
-        UsersModule,
-    ],
-)]
-pub struct AppModule;
-```
-
-`DynamicModule` is a first-class framework type: a module whose providers and exports are determined at runtime rather than compile time. All integration crates (`ulo-db-seaorm`, `ulo-db-redis`, …) implement their `for_root` functions with it, and you can build your own:
-
-```rust
-use ulo::DynamicModule;
-
-pub struct FeatureFlagsModule;
-
-impl FeatureFlagsModule {
-    pub fn for_root(api_key: &str) -> DynamicModule {
-        DynamicModule::builder("FeatureFlagsModule")
-            .provider(FeatureFlagsClientFactory::new(api_key))
-            .export::<FeatureFlagsClient>()
-            .build()
-    }
-}
-```
-
-The builder's `export::<T>()` exports by type, `export_token("NAME")` exports a string-token provider, and `global()` marks the module global.
-
-### Identity and deduplication
-
-A dynamic module's identity is its builder name plus the configuration of its providers. Importing the same module twice — say two feature modules each list `SeaOrmModule::for_root("postgres://localhost/app")` — registers it once; the second import dedups.
-
-An identity renders as `base` on its own, or `base#<16 hex digits>` once configuration is folded in. That rendered key is the module's public address: the registry token, the `Display` string, the name in the scan log and in a clash refusal, and the argument [`get_module_by_id`](/docs/core-concepts/dependency-injection#scoping-a-lookup-to-one-module) takes. For a `#[module]` struct the base is the fully-qualified type path; for a `DynamicModule` it is the string the builder was given.
-
-Two calls with **different** configuration are different modules. If both export the same token (two unnamed `for_root` calls of one integration), startup is refused with an error naming both modules; one would shadow the other and nothing would report it. Integrations expose named constructors (`for_root_named`) for this; a custom multi-instance module opts into the same identity machinery by implementing `identity_hint()` on its `ProviderFactory`, returning a string that distinguishes one configuration from another.
-
-## Implementing `ModuleMetadata` by hand
-
-`#[module]` and `DynamicModule` both produce a `ModuleMetadata` implementation. Writing one directly is the third option, and the one to reach for when a module has to answer differently depending on what it was constructed with — a different identity, a different provider set, a conditional export.
-
-The trait is five required methods plus defaulted ones:
-
-```rust
-use ulo::ModuleIdentity;
-use ulo::traits_helpers::{ControllerFactory, ModuleMetadata, ProviderFactory};
-
-pub struct MetricsModule {
-    endpoint: String,
+#[injectable]
+struct Snooper {
+    _hasher: Dep<PasswordHasher>,
 }
 
-impl MetricsModule {
-    pub fn for_root(endpoint: impl Into<String>) -> Self {
-        Self { endpoint: endpoint.into() }
-    }
-}
+#[module(imports = [UsersModule], controllers = [Snooper])]
+struct SnoopingModule;
 
-impl ModuleMetadata for MetricsModule {
-    fn identity(&self) -> ModuleIdentity {
-        // Two endpoints are two modules; the same endpoint imported twice dedups.
-        ModuleIdentity::named("MetricsModule").fingerprinted(&self.endpoint)
-    }
-
-    fn is_global(&self) -> bool {
-        true
-    }
-
-    fn imports(&self) -> Option<Vec<Box<dyn ModuleMetadata>>> {
-        None
-    }
-
-    fn controllers(&self) -> Option<Vec<Box<dyn ControllerFactory>>> {
-        None
-    }
-
-    fn providers(&self) -> Option<Vec<Box<dyn ProviderFactory>>> {
-        Some(vec![Box::new(MetricsSinkFactory::new(&self.endpoint))])
-    }
-
-    fn exports(&self) -> Option<Vec<String>> {
-        Some(vec![ulo::di::token_of::<MetricsSink>()])
-    }
-}
+let Err(StartupError::Wiring(errors)) = App::builder(SnoopingModule).wire() else {
+    panic!("wiring should fail");
+};
+let report = errors.to_string();
+assert!(report.contains("missing dependency `PasswordHasher`"), "{report}");
+assert!(report.contains("needed by Snooper (field `_hasher`) in SnoopingModule"), "{report}");
 ```
 
-Import it like any other module — the expression in `imports:` is the module value itself:
+The printed block is:
 
-```rust
-#[module(imports: [MetricsModule::for_root("http://collector:4317"), UsersModule])]
-pub struct AppModule;
+```text
+  × missing dependency `PasswordHasher`
+    ├─ needed by Snooper (field `_hasher`) in SnoopingModule
+    └─ help: import a module that exports `PasswordHasher`, or provide it in SnoopingModule
 ```
 
-Two details are easy to get wrong. Exports are **tokens**, not types, so build them with `token_of::<T>()` rather than formatting a name by hand — that is the function registration uses, and the two sides agree only because they share it. And the trait is declared `#[async_trait(?Send)]` for the sake of its lifecycle hooks: a plain `impl` is enough while you override none of them, and the attribute goes on the impl block the moment you override one.
+When the key exists in an import under a near spelling, the help line says which: for instance `UsersModule exports `dyn Repo + Send + Sync`; the injection point reads `dyn Repo``.
 
-`ModuleIdentity::named` is for a module identified by a string. A module identified by its own type uses `ModuleIdentity::of_type::<Self>()`, which derives the base from `token_of::<Self>()`; `.fingerprinted(&config)` then folds configuration into either form.
+| Mistake | Reported as |
+| --- | --- |
+| Reading a key the module cannot see | `Missing` |
+| Two modules in view export one key | `Ambiguous`, naming each exporter |
+| `exports = [X]` for a key the module does not bind | `ExportNotBound`; the help suggests `reexport` when an import provides it |
+| A re-export of a key the module cannot see, or sees from several sources | `ReexportNotVisible`, `ReexportAmbiguous` |
+| Modules importing each other in a loop | `ImportCycle`, printing the path of module names |
+| A binding that is not a controller reads a controller's key | `ControllerRead`: a controller is the edge of the application, reached by its transport alone. Move the shared logic into a provider both read. |
 
-The providers a module hands back are `ProviderFactory` values — see [writing a provider factory by hand](/docs/core-concepts/provider-patterns#writing-a-provider-by-hand).
+All of these come from the one `wire()` pass, together with every other problem; see [The wiring report](/docs/core-concepts/wiring-report).
+
+## Running the example
+
+```
+cargo run -p ex-06-modules
+```
+
+`GET /` answers `invoice for ada registered with hashed:secret`.

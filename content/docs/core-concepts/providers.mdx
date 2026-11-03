@@ -1,0 +1,118 @@
+---
+title: Providers
+description: Declaring a provider, injecting it with Dep, and what happens when its constructor fails.
+---
+
+A provider is a type the container builds once and hands to everything that asks for it. You ask by writing `Dep<T>` as a field or a parameter. The container reads the type, finds the binding, and fills it in.
+
+This page follows `examples/02-providers`.
+
+## Two ways to declare one
+
+Put `#[injectable]` on a struct and every field is injected. A field marked `#[injectable(default)]` is the type's own state and is set from `Default`.
+
+Put `#[injectable]` on an `impl` block and the constructor is the function named `new`, or the one marked `#[construct]`. Its parameters are injected. It may be `async` and it may return `Self` or `Result<Self, E>`.
+
+```rust
+use ulo::{App, AppBuilder, Dep, injectable, module, routes};
+
+/// A value the module binds; `Greeter::new` reads it like any provider.
+pub struct Settings {
+    pub salutation: &'static str,
+}
+
+/// Struct style: every field is injected unless marked `default`, which owns its state.
+#[injectable]
+pub struct Counter {
+    #[injectable(default)]
+    hits: AtomicU64,
+}
+
+pub struct Greeter {
+    counter: Dep<Counter>,
+    salutation: &'static str,
+}
+
+/// Constructor style: the parameters are injected, and the body may await and fail.
+#[injectable]
+impl Greeter {
+    pub async fn new(counter: Dep<Counter>, settings: Dep<Settings>) -> Result<Self, EmptySalutation> {
+        if settings.salutation.is_empty() {
+            return Err(EmptySalutation);
+        }
+        Ok(Greeter { counter, salutation: settings.salutation })
+    }
+}
+```
+
+A controller is declared the same way and listed under `controllers`. Providers go under `providers`:
+
+```rust
+#[module(
+    providers = [Counter, Greeter, Settings { salutation: "Hello" }],
+    controllers = [HelloController],
+)]
+pub struct AppModule;
+```
+
+`Settings { salutation: "Hello" }` is a value. An expression in a `providers` list binds the value it evaluates to, under its own type. A bare path reads as a type, so a constant is written with a block, `{ LIMITS }`. An expression followed by `?` binds the `Ok` value, and an `Err` is reported by `wire()` with the other wiring errors.
+
+## What `Dep<T>` is
+
+`Dep<T>` holds an `Arc<T>`. Every holder of a binding holds the same `Arc`, whether the binding was aliased, exported or re-exported. A service is never cloned; `Dep` clones the pointer. Mutation goes through interior mutability, which is why `Counter` holds an `AtomicU64`.
+
+The example's test reads the counter from outside the application and checks that it is the instance the requests used:
+
+```rust
+let counter: Dep<Counter> = server.handle.get().await.unwrap();
+assert_eq!(counter.next(), 3);
+let again: Dep<Counter> = server.handle.get().await.unwrap();
+assert!(Arc::ptr_eq(counter.arc(), again.arc()));
+```
+
+`T` must be `Send + Sync`. For a trait, make both supertraits of the trait (`trait UserRepo: Send + Sync`), as [Traits and qualifiers](/docs/core-concepts/traits-and-qualifiers) shows.
+
+## A provider that reads another type
+
+Every injection point is its type. A field of a type the container cannot provide, such as a bare `u32`, is a compile error that tells you to write `Dep<T>` or to mark the field `#[injectable(default)]`. A missing or ambiguous binding is not a compile error, because the compiler sees one type at a time. The container finds those when the application starts, in `wire()`, and reports them all together: see [The wiring report](/docs/core-concepts/wiring-report).
+
+## When a constructor fails
+
+Singletons are built during `connect()`, after `wire()` has checked the graph. A constructor that returns `Err`, panics or exceeds its time limit fails `connect()` with `StartupError::Connect(ConnectError::Construct { key, module, reason })`.
+
+```rust
+#[module(
+    providers = [Counter, Greeter, Settings { salutation: "" }],
+    controllers = [HelloController],
+)]
+struct EmptySalutationModule;
+
+let Err(error) = ulo::App::builder(EmptySalutationModule)
+    .runtime(Tokio::current())
+    .wire()
+    .unwrap()
+    .connect()
+    .await
+else {
+    panic!("connect should fail");
+};
+let StartupError::Connect(ConnectError::Construct { key, module, reason }) = &error else {
+    panic!("expected a construct failure, got {error}");
+};
+assert_eq!(key.to_string(), "Greeter");
+assert_eq!(module.to_string(), "EmptySalutationModule");
+assert_eq!(reason.to_string(), "the salutation is empty");
+```
+
+`error.to_string()` reads ``failed to construct `Greeter` in EmptySalutationModule: the salutation is empty``. The error that comes from your constructor passes through the container's redaction first: a registered `Secret<_>` in its text is replaced, and so is the userinfo of anything shaped like a URL.
+
+A constructor's wait is bounded. The default is `construct_timeout`, 30 seconds, and `#[injectable(timeout = Duration::from_secs(5))]` sets one for a type. Bounds need a clock; see [Application phases](/docs/core-concepts/application-phases).
+
+## Running the example
+
+```
+cargo run -p ex-02-providers
+curl http://127.0.0.1:3000/    # Hello #1, then Hello #2
+```
+
+The server listens on `PORT`, default 3000.

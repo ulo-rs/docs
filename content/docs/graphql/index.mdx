@@ -1,41 +1,84 @@
 ---
-title: GraphQL Overview
-description: Ulo offers two official GraphQL integrations — choose based on your schema style.
+title: GraphQL
+description: Serve a GraphQL schema over HTTP, with the schema's context built from the DI container once per request.
 ---
 
-Ulo ships with two GraphQL integrations as separate crates. Both register their endpoint through the same module system, DI container and lifecycle hooks as the rest of the application.
+GraphQL in Ulo is an engine bound under one key and a module that serves it. The engine is `async-graphql` or `juniper`, the module is `GraphqlModule`, and the same engine can be served over HTTP, over a WebSocket gateway for subscriptions, or from an ordinary handler on another transport.
 
-## Choosing an integration
+| Crate | Holds |
+| --- | --- |
+| `ulo-graphql` | The `Engine` trait, `GqlRequest` and `GqlResponse`. No transport. |
+| `ulo-graphql-http` | `GraphqlModule` and `GraphqlConfig`: the endpoint, its status rules and the playground. |
+| `ulo-graphql-ws` | The `graphql-transport-ws` gateway, mounted by `GraphqlModule` when subscriptions are enabled. |
+| `ulo-graphql-async-graphql` | `AsyncGraphql<Schema, Context>`, the async-graphql engine. Needs Rust 1.89. |
+| `ulo-graphql-juniper` | `Juniper<Query, Mutation, Subscription>`, the juniper engine. |
 
-| | `ulo-graphql-async-graphql` | `ulo-graphql-juniper` |
-|---|---|---|
-| **Library** | [async-graphql](https://github.com/async-graphql/async-graphql) | [Juniper](https://github.com/graphql-rust/juniper) |
-| **Context type** | Type-erased (`Data` container) | Concrete, user-defined struct |
-| **Schema style** | Code-first via macros | Code-first via macros |
-| **Subscriptions** | `graphql-transport-ws` over WebSocket | none |
-| **Best for** | Flexible context, large teams | Type-safe context, smaller teams |
+## A first endpoint
 
-Both support:
-- An HTTP endpoint at `/graphql` (configurable) — POST for queries and mutations, GET for the playground
-- Built-in GraphQL Playground (disabled in release builds)
-- Injecting Ulo services into resolvers via the DI container
+This is `examples/31-graphql`. The module binds the schema, the context type and the engine, and exports the engine so `GraphqlModule` can read it.
 
-## Common architecture
+```rust title="examples/31-graphql/src/lib.rs"
+pub type Api = Schema<Query, Mutation, EmptySubscription>;
 
-Both integrations expose a `GraphQLModule` you import like any other module. It registers:
-- A `GraphQLController` handling `/graphql` (configurable path)
-- A `GraphQLService` for executing queries, exported under the token `"GraphQLService"`
-- Context building infrastructure
+#[module(
+    providers = [
+        Notes,
+        Gql,
+        with = || -> Api { Schema::new(Query, Mutation, EmptySubscription) },
+        AsyncGraphql<Api, Gql> as dyn Engine,
+    ],
+    exports = [dyn Engine, Notes, Gql],
+)]
+pub struct ApiModule;
 
-Your resolvers access services through the GraphQL context, which is populated by a `ContextBuilder` you provide.
+#[module(imports = [GraphqlModule::for_root(GraphqlConfig::at("/graphql").playground(false).engine_from(ApiModule))])]
+pub struct AppModule;
+```
 
-## Enhancers on the endpoint
+`engine_from(ApiModule)` names the module that binds and exports `dyn Engine`. `GraphqlModule` imports it. A module sees its own bindings, its imports' exports and the globals' exports, and `AppModule`, which imports `GraphqlModule`, is none of those, so without `engine_from` the engine would have to be exported from a global module.
 
-The module owns the controller, so there is no struct of yours to hang `#[use_guards]` or `#[use_interceptors]` on: the GraphQL routes carry no controller- or method-level enhancers. Global HTTP middleware, guards and interceptors registered on `UloFactory` do run on them, and everything past that belongs in the `ContextBuilder` — it reads the request headers and decides what the resolvers are given.
+```bash
+cargo run -p ex-31-graphql
+curl -H 'content-type: application/json' \
+  -d '{"query":"{ greeting(name: \"ulo\") }"}' http://127.0.0.1:3000/graphql
+```
 
-## Sections in this chapter
+The response is `{"data":{"greeting":"hello ulo"}}`.
+
+## The context
+
+The second type parameter of `AsyncGraphql<Api, Gql>` is the schema's context. It is an ordinary injectable with execution scope, built once for each request:
+
+```rust title="examples/31-graphql/src/lib.rs"
+/// Built once per GraphQL execution, so every field of one request reads the same `id`.
+pub struct Gql {
+    pub id: u64,
+}
+
+#[injectable(execution)]
+impl Gql {
+    fn new(notes: Dep<Notes>) -> Self {
+        Gql { id: notes.executions.fetch_add(1, Ordering::SeqCst) + 1 }
+    }
+}
+```
+
+Two fields of one request read the same instance, and the next request gets a new one. A resolver reads the context with `ctx.data::<Dep<Gql>>()`, and any other provider with `ulo_graphql_async_graphql::dep::<T>(ctx)`:
+
+```rust title="examples/31-graphql/src/lib.rs"
+async fn notes(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<String>> {
+    Ok(dep::<Notes>(ctx).await?.texts.lock().expect("the notes lock").clone())
+}
+```
+
+The engine resolves the context in the module that binds the engine, so the context need not be exported. `dep::<T>` resolves with the visibility of the module that serves the endpoint, which is why `Notes` is in the `exports` list above. The context's binding is read at each call and not checked when the application wires: a context that is not bound fails every call with a logged error and a 500 answer.
+
+A context built in the call's execution can read `Option<Dep<RequestHead>>`, which is `Some` over HTTP and `None` over the subscription gateway and RPC.
+
+## The rest
 
 <Cards>
-  <Card title="async-graphql" href="/docs/graphql/async-graphql" description="Schema mounting, playground, and WebSocket subscriptions." />
-  <Card title="Juniper" href="/docs/graphql/juniper" description="Schema mounting for juniper, and how it differs from async-graphql." />
+  <Card title="GraphQL over HTTP" href="/docs/graphql/http" description="Status codes, content negotiation, the playground, a second schema." />
+  <Card title="Subscriptions" href="/docs/graphql/subscriptions" description="graphql-transport-ws on a gateway beside the endpoint." />
+  <Card title="Engines" href="/docs/graphql/engines" description="Where async-graphql and juniper differ." />
 </Cards>

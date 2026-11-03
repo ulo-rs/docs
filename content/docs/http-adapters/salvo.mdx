@@ -1,59 +1,33 @@
 ---
-title: Salvo Adapter
-description: Using the ulo-http-salvo adapter — setup, WebSocket support, streaming, graceful shutdown, and the TRACE/CONNECT quirk.
+title: salvo
+description: Running a ulo application inside a salvo server with ulo-http-salvo.
 ---
 
-The `ulo-http-salvo` crate wraps [Salvo](https://salvo.rs) 0.92 to handle HTTP for Ulo applications. It implements both `HttpAdapter` and `WebSocketAdapter`, so a single adapter type covers HTTP routes, same-port WebSocket upgrades, and separate-port WebSocket servers. Bodies stream in both directions.
+`ulo-http-salvo` is a native embedding: the adapter implements `salvo::Handler`, nested under a path or as the catch-all. It builds against salvo 0.92 with the `server`, `server-handle`, `http1` and `http2` features. Its MSRV is **1.92**, above the workspace's 1.88, so an application using it needs that toolchain.
 
-## Installation
-
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "0.2"
-ulo-http-salvo = "0.1"
-tokio = { version = "1", features = ["full"] }
-```
-
-Salvo 0.92 raises the toolchain floor: this adapter declares Rust 1.92, against 1.88 for the
-rest of the framework.
-
-## Basic setup
+## Mounting
 
 ```rust
-use ulo::*;
-use ulo_http_salvo::SalvoAdapter;
+use salvo::prelude::*;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let mut app = UloFactory::new().create_with(AppModule).await?;
-    app.use_http_adapter(SalvoAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-    app.start().await?;
-    Ok(())
-}
+let server = ulo_http_salvo::Embedded::new().nested_at("/api");
+let embedded = server.handle();
+let app = App::builder(AppModule).runtime(ulo_runtime_tokio::Tokio::current()).wire()?.connect().await?.bind(server).listen().await?;
+
+let router = Router::new().push(Router::with_path("api/{**rest}").goal(ulo_http_salvo::handler(&embedded)));
+let acceptor = salvo::conn::TcpListener::new("0.0.0.0:8080").bind().await;
+let server = Server::new(ulo_http_salvo::Closing::new(&embedded, acceptor));
+ulo_http_salvo::run(app, &embedded, server, Service::new(router), ulo_runtime_tokio::shutdown_signal()).await?;
 ```
 
-Ulo and Salvo share `{param}` path syntax, so routes mount unchanged. A catch-all at `{**rest}` returns Ulo's standard 404 envelope for unmatched paths, with the global middleware chain applied.
+(From the crate documentation of `ulo-http-salvo`.)
 
-## WebSocket support
+The server is built over `Closing`, which drops the acceptor it wraps when the drain begins and so closes its listener. salvo keeps its acceptor until every connection has closed, so without it a connection arriving during the drain would be taken by the kernel and never served. `run`'s parameter type, `salvo::Server<Closing<A>>`, requires it, and `run` closes the app and answers `Err` for a server built from another embedding's handle. The rest of the server is configured as usual: `with_http_builder`, `http1_mut`, `http2_mut` and `fuse_factory` are kept.
 
-Same-port gateways (`#[websocket_gateway("/path")]`) upgrade on the HTTP listener automatically. Separate-port gateways (`port = N`) need a second instance registered as the WebSocket adapter:
+## What it declares
 
-```rust
-app.use_http_adapter(SalvoAdapter::new(), ("127.0.0.1", 3000)).unwrap();
-app.use_websocket_adapter(SalvoAdapter::new()).unwrap();
-```
-
-`port = 0` lets the OS assign a distinct listener. Sub-protocols are negotiated by echoing the first protocol the client offers in `Sec-WebSocket-Protocol`.
-
-## Streaming bodies
-
-- **Requests** are forwarded as a stream rather than buffered. `BodyStream` receives frames as they arrive; `Bytes`, `Json`, and friends collect on demand. Salvo's default 64 KiB body cache is bypassed — **there is no built-in size limit** on what reaches the handler. Add a limit via middleware or a reverse proxy if you need one.
-- **Responses** built with `Body::stream(...)` are forwarded as chunks, so [SSE](/docs/techniques/sse) and long-lived streaming responses work without buffering.
-
-## Graceful shutdown
-
-The adapter forwards Ulo's shutdown signal to `salvo::Server::handle().stop_graceful(None)`. The HTTP server and every separate-port WebSocket listener stop in response to a single signal. Trigger it via the application's [`shutdown_handle()`](/docs/deployment/production#graceful-shutdown) — the framework installs no signal handlers of its own.
-
-## TRACE and CONNECT quirk
-
-GET, POST, PUT, DELETE, PATCH, HEAD, and OPTIONS dispatch through Salvo's exact-method router filters. Salvo's `Router` exposes no `.trace()` or `.connect()`, so TRACE and CONNECT routes are attached via `Router::goal()` — **the handler runs on a path match regardless of method**. Don't give a TRACE or CONNECT route the same path as handlers that expect exact-method dispatch.
+- **The app strips the prefix.** salvo hands its handler the full path. A request outside the `nested_at` prefix is answered with the app's 404 and logged at `warn` once.
+- The peer address from `Request::remote_addr`, and WebSocket upgrades through the `OnUpgrade` salvo leaves in the extensions.
+- **Host extensions** are copied from `Request::extensions`. A value a middleware put in the `Depot` crosses through a `forward` copy over `SalvoRequest`, which holds the request and the `Depot`.
+- No miss forwarding and no TLS information. Bodies are streamed, and a dropped response body is observed at the disconnect.
+- `OriginalPath` is a built-in forward, read from `req.uri().path()`. The app's response, `Routing` included, goes into salvo's response extensions, where a hoop after the handler reads it.

@@ -1,152 +1,90 @@
 ---
 title: Operations
-description: Graceful shutdown and drain, backpressure caps, TLS, tracing, reflection and health, non-DI services, and bound-address discovery.
+description: Server settings, TLS, reflection, health checks, deadlines on the wire and graceful shutdown for gRPC.
 ---
 
-Runtime knobs on `GrpcAdapter` and how the adapter behaves in production. All snippets run inside the [LocalSet block](/docs/grpc/quick-start#the-localset-requirement) from the quick start.
+`ulo_grpc::Server::new(endpoint)` is an HTTP/2 server on tokio. The endpoint is text, a `SocketAddr` or an `Endpoint`, and can be an inherited socket. TLS and socket activation work as they do for HTTP.
 
-## Graceful shutdown and drain
+## Settings
 
-Shutdown is signalled through the application's `ShutdownHandle` — the framework installs no signal handlers, so wire them yourself:
+| Method | Default | Effect |
+| --- | --- | --- |
+| `endpoint(..)` | | one more endpoint the same server listens on |
+| `tls(Tls)` | none | TLS on every endpoint, ALPN `h2`, loaded when the server prepares |
+| `max_inflight(Count)` | 1,024 | calls in flight across the server. Over it a call gets `UNAVAILABLE` |
+| `max_per_connection(Count)` | none of its own | calls in flight per connection |
+| `max_concurrent_streams(Count)` | hyper's | `SETTINGS_MAX_CONCURRENT_STREAMS`. Excess streams get `REFUSED_STREAM` |
+| `handshake_timeout(Bound)` | 30 seconds | how long a TLS handshake may take |
+| `timeout_grace(Bound)` | 1 second | how long error handlers may take with a passed deadline's `Timeout` before `DEADLINE_EXCEEDED` is sent |
+| `reflection(bool)` | on in debug builds | serves reflection in release builds when `true` |
+| `file_descriptor_set(&'static [u8])` | none | the descriptor set reflection serves |
 
-```rust
-let mut app = UloFactory::create(AppModule).await.unwrap();
-app.use_grpc_adapter(ulo_grpc::GrpcAdapter::new(addr)).unwrap();
+`Count::Max(0)` and `Bound::After(Duration::ZERO)` are refused when the server prepares. `Count`, `Bound`, `Endpoint`, `EndpointSpec` and `Tls` are re-exported from `ulo_grpc::config`.
 
-app.bind().await.unwrap();
-let shutdown = app.shutdown_handle();
-tokio::task::spawn_local(async move {
-    tokio::signal::ctrl_c().await.ok();
-    shutdown.shutdown();
-});
-app.run().await;
-```
-
-On shutdown the adapter signals tonic's `serve_with_incoming_shutdown` and starts a drain timer. Tonic stops accepting connections and waits for in-flight calls — including open streams — to finish. The default budget is 10 seconds:
-
-```rust
-use std::time::Duration;
-
-let adapter = ulo_grpc::GrpcAdapter::new(addr)
-    .with_drain_timeout(Duration::from_secs(30));
-
-// Wait without bound:
-let adapter = adapter.with_drain_timeout(None);
-```
-
-When the timer elapses with calls still running, the deadline **ends** each reply still in flight rather than dropping the server under it. Every one of them closes with `UNAVAILABLE`, so the caller is told why instead of losing the connection, and a streaming handler's [cancellation token](/docs/grpc/streaming#a-reply-the-caller-abandons) fires as its reply ends. The serve future is then awaited — for the drain timeout again or two seconds, whichever is shorter — so shutdown reports complete only once tonic has closed the connections, and `close()` returns within twice the timeout you set.
-
-The deadline is what ends a call; it does not reach inside one. A streaming handler goes on producing until its reply is ended, which is why the cancellation token is the thing to select on in a producer that would otherwise run forever.
-
-The timer starts when shutdown is signalled, not at startup — a long-lived server is unaffected until drain begins. A never-closing bidirectional stream is the case this exists for: without the budget, one parked client would pin shutdown indefinitely.
-
-## Backpressure
-
-Two concurrency caps, off by default, both surfacing as `RESOURCE_EXHAUSTED`:
-
-```rust
-let adapter = ulo_grpc::GrpcAdapter::new(addr)
-    .with_max_inflight(1024)        // across the whole server
-    .with_max_per_connection(64);   // per client connection
-```
-
-- `with_max_inflight(n)` bounds in-flight handlers across all connections. At the cap, additional requests are **rejected immediately** (load-shed), not queued — a misbehaving client can't pin server memory by spawning unlimited calls. Permits release as calls complete.
-- `with_max_per_connection(n)` bounds one connection's parallel calls, so a single client opening many streams can't monopolise the server even below the global cap.
-
-The two stack; reaching either limit rejects the call. Pass `None` to remove a cap.
+Over a limit, a call gets `UNAVAILABLE` ("the server is at its in-flight limit") before an execution opens. Clients treat it as retryable.
 
 ## TLS
 
-`with_tls` takes `tonic::transport::ServerTlsConfig` as it is. Where certificates come from, how they rotate, and whether client certificates are demanded differ per deployment, so the configuration is passed through rather than wrapped:
-
 ```rust
-use std::fs;
-use tonic::transport::{Identity, ServerTlsConfig};
-
-let identity = Identity::from_pem(fs::read("server.pem")?, fs::read("server.key")?);
-let adapter = ulo_grpc::GrpcAdapter::new(addr)
-    .with_tls(ServerTlsConfig::new().identity(identity));
+ulo_grpc::Server::new("127.0.0.1:0").reflection(false).tls(Tls::from_pem(cert.cert_pem(), cert.key_pem()))
 ```
 
-mTLS is `ServerTlsConfig::client_ca_root`; the rest of the surface is tonic's.
+This is from `crates/ulo-codegen-tests/tests/grpc_tls.rs`. `Tls::from_pem_files(cert, key)` reads files instead. The bound address is marked secure, a plaintext client does not reach a handler, and a certificate or key that does not load is a startup error that keeps its `TlsError` cause. The server verifies no client certificate. A client's side is [`ClientTls`](/docs/grpc/client).
 
-The method is behind a cargo feature naming the crypto provider — the same choice tonic asks for, left where the deployment can make it. With both enabled, tonic resolves to ring.
+## Reflection
 
-```toml title="Cargo.toml"
-ulo-grpc = { version = "0.1", features = ["tls-ring"] }   # or "tls-aws-lc"
-```
-
-The acceptor is built during `app.bind()`, so a certificate the process cannot read is a `StartupError::Adapter` from `bind()` and the socket is never opened — the first connection is not where you find out.
-
-## Tracing
-
-Every dispatched call runs inside a span:
-
-```
-rpc.request{transport="grpc", pattern="ulo_examples.orders.Orders/Create", id=..., peer=...}
-```
-
-`pattern` is the full proto method path; `id` is the caller's `x-request-id` metadata, falling back to `grpc-trace-id` (gRPC has no built-in correlation id); `peer` is the remote address. Events emitted from handlers and enhancers inherit these fields, so log lines correlate back to the originating call without threading context by hand.
-
-The span surfaces out of the box: `UloFactory::create*` installs a default `tracing` subscriber (stderr, `RUST_LOG` filter, `info` fallback). To customize output, install your own subscriber before `create` — it wins over the default. See [Logging](/docs/techniques/logging).
-
-The same `rpc.request` span shape (with `transport = "tcp"` / `"udp"`) is emitted by the RPC adapters; the repository's `rpc_tracing` example runs all three side by side.
-
-## Mixing DI and plain tonic services
-
-`GrpcAdapter::add_service` accepts any tonic-generated service handle, so manually built services can sit alongside the ones `#[controller]` + `#[grpc_methods]` registers:
-
-```rust
-let adapter = ulo_grpc::GrpcAdapter::new(addr)
-    .add_service(SomeOtherServer::new(other_handler));
-app.use_grpc_adapter(adapter).unwrap();
-```
-
-Services added this way are a passthrough to tonic — no DI, no guards, no interceptors, no error handlers, no panic recovery. A handler there reaches the execution's context, when there is one, through `GrpcContext::of(request.extensions())`; a service registered this way has none, so it answers `None`. Stock services are the usual reason to reach for it.
-
-## Reflection and health
-
-Both are ordinary tonic services, so both arrive through `add_service`. Neither is a dependency of `ulo-grpc` and neither has a builder knob on the adapter.
-
-Reflection lets `grpcurl` and its kin explore the server without a local `.proto`. What it serves is the compiled schema, so `build.rs` has to write the descriptor set out:
+`grpc.reflection.v1` and `v1alpha` serve the descriptor set, so `grpcurl` can list services without the proto. Ask `ulo-build` to write the set, and hand it to the server:
 
 ```rust title="build.rs"
-let descriptor = std::path::PathBuf::from(std::env::var("OUT_DIR")?)
-    .join("orders_descriptor.bin");
-tonic_prost_build::configure()
-    .file_descriptor_set_path(&descriptor)
-    .compile_protos(&["proto/orders.proto"], &["proto"])?;
-ulo_build::shapes("ulo_examples.orders")?;
+ulo_build::configure().file_descriptor_set_path("users.bin").compile(&["proto/users.proto"], &["proto"])?;
 ```
+
+{/* unverified: composed from Builder::file_descriptor_set_path in crates/ulo-build/src/lib.rs */}
 
 ```rust
-const DESCRIPTOR: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/orders_descriptor.bin"));
-
-let reflection = tonic_reflection::server::Builder::configure()
-    .register_encoded_file_descriptor_set(DESCRIPTOR)
-    .build_v1()?;
-let adapter = ulo_grpc::GrpcAdapter::new(addr).add_service(reflection);
+ulo_grpc::Server::new(addr).file_descriptor_set(pb::FILE_DESCRIPTOR_SET).reflection(true)
 ```
 
-`grpcurl -plaintext 127.0.0.1:50051 list` then answers with the services the framework registered from `#[grpc_methods]` — reflection and DI discovery reach the same route set.
+{/* unverified: composed from Server::file_descriptor_set and Server::reflection; tests/builtins.rs uses the same two calls with a probe set */}
 
-Register the versions the callers need: newer tooling speaks `grpc.reflection.v1`, older speaks `grpc.reflection.v1alpha`, and `build_v1alpha()` is the other constructor. Which schemas a server exposes is a policy decision, which is why it is written out rather than switched on.
+`include_proto!` exposes the set as `FILE_DESCRIPTOR_SET` when the build wrote one. Reflection is on in debug builds and behind `reflection(true)` in release builds. With reflection on and no set, the two services describe only themselves. A set that does not decode fails startup.
 
-`tonic-health` works the same way. `tonic_health::server::health_reporter()` hands back a service and a reporter; the service goes to `add_service`, and the reporter is what your own code drives as dependencies come and go. For health over HTTP instead, see [health checks](/docs/techniques/health).
+Reflection lists every service and method. Scoped pre-dispatch entries whose scope matches its path run before it, so `apply_for::<ApiKeyAuth>(["/*"])` refuses an anonymous listing.
 
-## Bound address
+## Health
 
-The socket binds synchronously inside `app.bind()`, so a port conflict surfaces there as `Err` rather than a panic in the serve loop. The bound address comes back in `BoundAdapters`:
+`grpc.health.v1` answers without any setup. The server reports `SERVING` for every service its handlers name once it has bound, and `NOT_SERVING` for each of them and for the overall status `""` from the start of the drain, before the GOAWAY, so a client polling health stops sending first. A service no handler names answers `NOT_FOUND` to `Check`.
+
+To set a status per service, import `GrpcHealth::module()` and inject `Dep<GrpcHealth>`:
 
 ```rust
-let bound = app.bind().await.unwrap();
-let grpc_addr = bound.grpc.expect("gRPC adapter registered");
-println!("gRPC listening on {grpc_addr}");
+let health = app.handle.get::<GrpcHealth>().await?;
+health.set_named(VAULT, ServingStatus::NotServing).await;
 ```
 
-`bound.grpc` is `Option<SocketAddr>` — `None` when no gRPC adapter is registered. Binding to port 0 and reading the real port back from `bound.grpc` is the pattern the integration suite uses for test isolation.
+From `crates/ulo-codegen-tests/tests/builtins.rs`. `set::<S>(status)` takes a tonic service type, `status(name)` reads a status back.
 
-## Adopting a pre-bound listener
+`ulo-health-grpc` writes the overall status `""` from the application's readiness: `NOT_SERVING` at shutdown and whenever a health check is down, `SERVING` otherwise.
 
-`GrpcAdapter::from_listener(std::net::TcpListener)` serves on a socket the caller already bound and put into listening state instead of binding one — the route to systemd socket activation and zero-downtime restarts, where a supervisor holds the socket across process restarts. Pair with the `listenfd` crate to claim an inherited descriptor; see [Bind targets](/docs/techniques/bind-targets).
+```rust
+m.import(ulo_health::HealthModule::new());
+m.import(ulo_health_grpc::HealthGrpc::new());
+```
+
+It re-evaluates every 5 seconds, since gRPC's `Check` reads a stored status. `HealthGrpc::new().interval(Bound)` changes that; `Bound::Unbounded` leaves statuses changing at lifecycle transitions only. Readiness checks themselves are covered under [Techniques](/docs/techniques).
+
+Health is never behind a scoped pre-dispatch entry: Kubernetes' gRPC probe and load balancers call it without credentials. `Watch` on a name nothing has written answers `NOT_FOUND` and ends, where the specification streams `SERVICE_UNKNOWN`; this is tonic-health's behaviour. The Kubernetes probe sends `Check`.
+
+## Deadlines on the wire
+
+The server parses `grpc-timeout` itself, as `1` to `8` digits and a unit from `H`, `M`, `S`, `m`, `u` or `n`, and turns it into the execution's deadline. A value off that grammar is answered `INTERNAL`, quoting up to 64 characters of the value, before any handler or error handler runs. A zero amount such as `0S` is a spent budget and is answered `DEADLINE_EXCEEDED` with no handler run. When a positive deadline passes first, the handler is dropped, the execution is cancelled with the reason `Deadline`, and error handlers get the `Timeout`. A deadline passing while a reply stream is open ends it with `DEADLINE_EXCEEDED` trailers.
+
+## Messages and compression
+
+Requests decode under tonic's 4 MiB limit, and the server has no setting for it. A request whose `grpc-encoding` is not `identity` is answered `UNIMPLEMENTED` with `grpc-accept-encoding: identity` before dispatch.
+
+## Shutdown
+
+On shutdown the server sends GOAWAY, and calls in flight finish within the drain window. A call that arrives after the drain begins gets `UNAVAILABLE`, "the server is shutting down". A call or reply stream still running when the window ends is cancelled with the reason `Drain` and ends `UNAVAILABLE` with the same phrase in its trailers. `close` then gives the connections up to 500 ms to finish writing before it aborts them.
+
+Wiring the shutdown signal is covered in [Deployment](/docs/deployment).

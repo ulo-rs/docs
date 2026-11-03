@@ -1,0 +1,98 @@
+---
+title: Client
+description: RpcClient and RpcClientModule, the five call builders, headers, timeouts and the errors a caller sees.
+---
+
+`RpcClient` calls patterns on a server over any link. It connects on its first call, so building one does no network I/O. One client multiplexes all its calls over one connection or one broker session.
+
+## In an application
+
+`RpcClientModule::for_root(link)` binds an `RpcClient` and exports it. Keying it with a marker type lets two clients coexist. This is `examples/27-rpc-deadlines`:
+
+```rust title="src/lib.rs"
+/// Names the pricing service's client where more than one is injected.
+pub struct Pricing;
+
+#[injectable]
+pub struct Gateway {
+    pricing: Dep<RpcClient, Pricing>,
+    timer: Dep<dyn Timer>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+#[module(
+    imports = [RpcClientModule::for_root(Tcp::new(self.callee)).keyed::<Pricing>()],
+    controllers = [Gateway],
+)]
+pub struct GatewayModule {
+    pub callee: SocketAddr,
+}
+```
+
+The client spawns its tasks on the app's runtime and times its calls with the app's timer, so the app must have a runtime. The module's destroy hook closes the link when the app closes. A link that can never connect, such as a tokio link built outside a tokio runtime, fails `connect` with `UnusableLink` naming `.with_handle(..)`.
+
+Module settings:
+
+| Method | Default | Effect |
+| --- | --- | --- |
+| `timeout(Bound)` | 5 seconds | the whole-call bound of every `request` and `send_stream` that sets none, sent as `deadline-ms`, and the bound on an `emit`'s publish |
+| `idle_timeout(Bound)` | none | the longest silence between reply frames of every `stream` and `duplex` that sets none |
+| `max_queued_items(Count)` | 1,024 | unread reply items held per stream |
+
+`Bound::After(Duration::ZERO)` and `Count::Max(0)` are refused when the app wires.
+
+## Outside an application
+
+`RpcClient::new(link, runtime)` takes the link by value and the runtime as `Arc<dyn Runtime>`. From `examples/25-rpc-basics/tests/rpc.rs`:
+
+```rust
+fn client(addr: SocketAddr) -> RpcClient {
+    RpcClient::new(Tcp::new(addr), Arc::new(Tokio::current())).expect("the link is usable")
+}
+```
+
+`RpcClient::timeout(Bound)`, `idle_timeout(Bound)` and `max_queued_items(Count)` on the handle return a `Result` and mirror the module's settings.
+
+## Calls
+
+| Method | Sends | Returns | Per-call options |
+| --- | --- | --- | --- |
+| `request(pattern, &req)` | one request | one reply | `header`, `timeout`, `within` |
+| `emit(pattern, &data)` | one event | when the link has published it | `header`, `within` |
+| `stream(pattern, &req)` | one request | a stream of replies | `header`, `idle_timeout`, `deadline`, `within` |
+| `send_stream(pattern, items)` | a stream of items | one reply | `header`, `timeout`, `within` |
+| `duplex(pattern, items)` | a stream of items | a stream of replies | `header`, `idle_timeout`, `deadline`, `within` |
+
+Each is a builder that sends when awaited. `request::<Req, Res>` takes the reply type as its second parameter. Calls are described in [Streaming](/docs/microservices/streaming) and [Deadlines](/docs/microservices/deadlines).
+
+Headers travel with the call, in the frame on TCP, UDP and Redis and as the broker's own headers on NATS, RabbitMQ, MQTT and Kafka. The handler reads them through `CallHeaders` or `RpcCx::headers()`. From `examples/25-rpc-basics/tests/rpc.rs`:
+
+```rust
+client.request::<_, usize>("calc.clear", &()).header("x-role", "admin").await
+```
+
+Some headers are the client's:
+
+- `deadline-ms` carries the remaining time. A caller that sets it with `.header` fails the call when it is awaited, before connecting, with `BadRequest` and the reason `reserved_header`.
+- On a call made `.within` an execution that carries a trace context, `traceparent` is written from that context and a caller-set `traceparent` is refused the same way. Outside such a call it is an ordinary header.
+
+## Errors
+
+Every failure is an `RpcError` with `kind()`, `message()`, `details()` and `reason()`. The server's `err` frame arrives as the same type, so a handler's error keeps its kind. The client adds the failures a link can signal, mapped the same on every link:
+
+| Condition | Kind | Reason |
+| --- | --- | --- |
+| no one is listening (see [Links](/docs/microservices/links)) | `Unavailable` | `pattern_unhandled` or `no_destination` |
+| connection lost, or a broker refused | `Unavailable` | |
+| the client's timeout passed | `Timeout` | |
+| payload over the link's frame limit | `BadRequest` | `payload_too_large` |
+| binary payload on a JSON link | `BadRequest` | `binary_unsupported` |
+| a reply stream the caller read too slowly | `Unavailable` | `overflow` |
+| a link misconfiguration found at connect, such as `mqtts://` with no usable root certificates | `Internal` | `misconfigured_link` |
+| the app's runtime has shut down | `Unavailable` | `runtime_shut_down` |
+
+Any other failed connect is `Unavailable`; the next call tries again.
+
+## Codec
+
+Every link is JSON unless built with `.codec(Codec::Cbor)`. CBOR carries `Bytes` and `Payload<Bytes>` as raw byte strings and is chosen per link, on both sides: a server and a client must agree. A handler with a binary payload on a JSON link is refused when the server prepares, and a client call with one fails before any I/O.

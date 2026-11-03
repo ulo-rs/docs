@@ -1,0 +1,61 @@
+---
+title: Validation
+description: Declarative rules on a request type, checked by Valid before the handler runs.
+---
+
+Validation is opt-in through the parameter type. `Valid<P>` extracts `P`, runs `P`'s rules, and fails the call with a 422 that names each failing field. The example is `examples/15-http-requests`.
+
+```rust
+/// The body of `POST /notes`; a title outside 1 to 20 characters is refused before the handler runs.
+#[derive(Deserialize, Validate)]
+pub struct NewNote {
+    #[validate(length(min = 1, max = 20))]
+    pub title: String,
+}
+
+#[ulo_http::post("/notes")]
+fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> { /* .. */ }
+```
+
+`Valid` wraps any extractor whose value implements `Validate`. `Json`, `Form`, `Query` and `Path` implement it by delegating to what they wrap, so `Valid<Query<Page>>` works the same way. A custom extractor under `Valid` writes its own impl. `Valid` forwards the wrapped extractor's body consumption, so `Valid<Json<T>>` counts as the one body reader.
+
+## Rules
+
+`#[derive(Validate)]` takes three rules in `#[validate(..)]`:
+
+| Rule | Applies to |
+|------|------------|
+| `length(min = .., max = ..)` | either bound optional; counts characters for text and items for a collection |
+| `range(min = .., max = ..)` | numbers |
+| `email` | a shape check, not RFC 5322 |
+
+Several rules may share one attribute. An unknown rule is a compile error naming the three. A violation's `field` is the name serde gives the field, with `rename` and `rename_all` applied. Nested structs and `flatten` are not followed.
+
+Teams that already derive `validator::Validate` can enable the `validator` feature on `ulo-transport`, which exposes a bridge from `ValidationErrors` to violations; the `Validate` impl is three lines calling it.
+
+## What a failure looks like
+
+A title of zero or 21 characters answers:
+
+```text
+HTTP/1.1 422
+content-type: application/problem+json
+```
+
+{/* unverified: composed from the 422 test's asserted fields and FieldViolation's definition */}
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unprocessable Content",
+  "status": 422,
+  "detail": "`Json` failed 1 validation rule",
+  "details": [{ "type": "field_violations", "violations": [{ "field": "title" }] }]
+}
+```
+
+The `violations` entries also carry a `description`. `detail` names the outermost extractor, `Json` for `Valid<Json<NewNote>>`. The refusal happens before the handler and before any per-execution controller is built, so a refused note is never created: `tests/requests.rs` lists the notes afterwards and finds none.
+
+An error handler sees the failure as `ExtractError::Invalid { param, violations }` through `CallError::source_as`, and can reshape it. See [Error Handling](/docs/request-lifecycle/error-handling).
+
+`Valid<P>` is defined for any transport whose extractor `P` implements `Validate`; it is not specific to HTTP.

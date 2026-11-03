@@ -1,0 +1,33 @@
+---
+title: RabbitMQ
+description: The RabbitMQ link, a queue per pattern with reply_to, correlation_id and publisher confirms.
+---
+
+The RabbitMQ link speaks AMQP 0-9-1. Each pattern is a queue on the default exchange, the payload is the body with AMQP headers, and replies come back through RabbitMQ's direct reply-to using `reply_to` and `correlation_id`.
+
+```rust
+app.bind(ulo_rpc::Server::new(ulo_rpc_rabbitmq::RabbitMq::url("amqp://guest:guest@mq:5672/%2f")));
+```
+
+## Settings
+
+| Method | Effect |
+| --- | --- |
+| `RabbitMq::url(url)` | `amqp://` or `amqps://` |
+| `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
+| `connect_within(Duration)` | how long a server's `listen` and a client's connect wait for the broker. 30 seconds unset. A wait that runs out fails with `ConnectTimedOut` |
+| `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
+
+A server's `listen` needs the app's `Timer`.
+
+## Behaviour
+
+- **Handlers must be idempotent.** Delivery is at least once: the ack is sent after the handler completes, so a request delivered again after a failure runs again. An unhandled event is rejected without requeue.
+- **In-flight limit.** One prefetch window serves every pattern and follows the server's `max_inflight` (1,024 unset, 64 under `Count::Unlimited`). A request over the bound waits in its queue instead of being refused.
+- **Misses.** The client publishes in confirm mode with `mandatory`. A pattern whose queue no server ever declared is returned by the broker and maps to `unavailable` with the reason `no_destination`.
+- **Queues outlive servers.** A queue is neither auto-delete nor exclusive. A request sent while no instance is consuming waits in the queue for the next one, and its caller sees its own `Timeout`. The link declares this as `holds_unserved`.
+- **Ordering.** Per queue, with a single consumer.
+- **Lost connection.** A call waiting when the client's connection drops fails `Unavailable`, since a direct reply-to address dies with its channel.
+- **Streams.** A streamed request opens with `ulo-t: open` and is answered `ulo-t: opened`. Items, end and `cancel` travel through the fanout exchange `ulo.rpc.control`, which binds one queue per server instance.
+- **Drain.** The server cancels its consumers (`basic.cancel`) and waits for each acknowledgement.
+- **Connect limit.** lapin cannot stop a connection that has not finished connecting. A `listen` that runs out against a broker that accepts the socket and never answers the handshake leaves one I/O thread and one socket until the process exits, so a supervisor retrying the start in-process against a silent broker leaks one of each per attempt.

@@ -3,10 +3,10 @@
   "pages": [
     "index",
     "gateways",
-    "broadcasting",
-    "rooms",
     "with-di",
+    "rooms",
+    "redis-broadcast",
     "separate-port",
-    "redis-broadcast"
+    "limits-and-shutdown"
   ]
 }

@@ -1,20 +1,15 @@
 ---
 title: API Reference
-description: The surfaces docs.rs cannot describe on its own — macro forms, wire envelopes, and adapter behaviour.
+description: The crate map, the macros, the core types, the error catalogue and the feature and environment tables.
 ---
 
-[docs.rs](https://docs.rs/ulo) is the complete, generated reference for every type in every crate, and it is always current with the published version. These pages exist for what a generated reference cannot show: the shape a procedural macro expects, the JSON an RPC transport puts on the wire, and the behaviour an adapter has that its type signature does not state.
-
-A crate has a page here when an application writes its names directly and that surface is more than one constructor call — the framework crates, the tools, and the adapters and transports carrying knobs, a wire format, or capability gaps of their own. Every adapter and transport also has a guide chapter: [HTTP adapters](/docs/http-adapters) and [Microservices](/docs/microservices) carry the choice between them and the worked setup, and for the crates without a page here they are the whole reference alongside docs.rs.
+[docs.rs](https://docs.rs/ulo) holds the generated reference for every public item. These pages carry what a generated reference does not: how the crates fit together, what each macro accepts and refuses, the core types an application names, the text of every diagnostic, and the flags and variables the framework reads. Each is written from the design and the code.
 
 <Cards>
-  <Card title="ulo (core)" href="/docs/api-reference/core" description="The factory, application lifecycle, contexts, enhancer traits, extractors, and errors." />
-  <Card title="ulo-macros" href="/docs/api-reference/macros" description="Every attribute, derive, and function-like macro, with the forms each accepts." />
-  <Card title="ulo-grpc" href="/docs/api-reference/grpc" description="The gRPC adapter's knobs, the request extractors, and the build-script step." />
-  <Card title="ulo-http-axum" href="/docs/api-reference/axum" description="The default HTTP adapter, including separate-port WebSocket." />
-  <Card title="ulo-http-actix" href="/docs/api-reference/actix" description="The Actix-web adapter and the buffering it imposes." />
-  <Card title="ulo-rpc-tcp" href="/docs/api-reference/tcp" description="The TCP RPC adapter, client transport, and wire envelope." />
-  <Card title="ulo-rpc-nats" href="/docs/api-reference/nats" description="The NATS adapter, subject mapping, and response envelope." />
-  <Card title="ulo-config" href="/docs/api-reference/config" description="ConfigModule, ConfigService, and the error type." />
-  <Card title="ulo-cli" href="/docs/api-reference/cli" description="Every command and flag the CLI accepts." />
+  <Card title="Crate map" href="/docs/api-reference/crate-map" description="Every crate by role, with features, MSRV, runtime level and dependencies." />
+  <Card title="Macros" href="/docs/api-reference/macros" description="injectable, module, routes, the enhancer attributes and the two derives." />
+  <Card title="Handler attributes" href="/docs/api-reference/handler-attributes" description="The HTTP, RPC, WebSocket and gRPC attributes and their grammars." />
+  <Card title="Core types" href="/docs/api-reference/core-types" description="App, AppBuilder, Dep, Many, scopes, hooks, modules, executions and TestApp." />
+  <Card title="Errors and diagnostics" href="/docs/api-reference/errors" description="Every error type and the wiring report, by the phase that raises it." />
+  <Card title="Features and environment" href="/docs/api-reference/features-and-environment" description="Cargo features and environment variables." />
 </Cards>

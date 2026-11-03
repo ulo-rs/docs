@@ -2,11 +2,15 @@
   "title": "HTTP Adapters",
   "pages": [
     "index",
+    "hyper",
+    "tls",
+    "runtimes",
+    "embedding",
     "axum",
     "actix",
     "salvo",
     "poem",
     "rocket",
-    "custom"
+    "writing-a-server"
   ]
 }

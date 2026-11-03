@@ -1,12 +1,80 @@
 ---
 title: Configuration
-description: Typed configuration loaded from the environment or a file, and validated before the application starts.
+description: Layer defaults, files, the environment and explicit values into one typed value, and have wire() report every problem with its source.
 ---
 
-Configuration is a struct you derive `Config` on. Fields map to environment variables or file keys, defaults are declared inline, and the whole thing is injected as `ConfigService<T>` — so a typo in a variable name is a startup failure rather than a `None` discovered in production.
+`ulo-config` builds a `Config` in `main` from sources the application names. Each source overrides the ones before it. The `Config` is handed to the modules that read it, and every problem in it is reported by `wire()` in one report, with the field's path and the file and line, or the variable, that supplied the value.
+
+```toml title="Cargo.toml"
+[dependencies]
+ulo-config = "0.1.0-alpha.2"
+```
+
+## Layers
+
+This is `examples/33-config`. Each source overrides the ones added before it:
+
+```rust title="examples/33-config/src/lib.rs"
+pub fn config(dir: &Path, env: Env, explicit: Values) -> Config {
+    Config::builder()
+        .source(Defaults::of::<Fallbacks>())
+        .source(File::toml(dir.join("app.toml")))
+        .source(DotEnv::file(dir.join(".env")).optional().prefix("APP_").separator("__"))
+        .source(env.prefix("APP_").separator("__"))
+        .source(explicit)
+        .load()
+}
+```
+
+`load()` never fails. A source that cannot be read or does not parse is recorded inside the value and reported by `wire()`.
+
+`main` decides where the process environment and the explicit values enter. No source finds the environment on its own, and a `.env` file is read into the layer and never into the process environment:
+
+```rust title="examples/33-config/src/main.rs"
+// The process environment is read here and nowhere else: no source finds it by itself.
+let config = ex_33_config::config(&dir, Env::process(), Values::new().set("http.host", "127.0.0.1").set("http.port", port));
+```
+
+A test passes `Env::from_map([...])` instead.
+
+## Reading the configuration
+
+`ConfigModule::<T>::new(&config)` registers the whole tree as one binding of type `T` and exports it. The module that imports it holds the `Config`, because `ConfigModule` reads its sections while the module registers:
+
+```rust title="examples/33-config/src/lib.rs"
+#[derive(Clone, Debug, Deserialize)]
+pub struct AppConfig {
+    pub greeting: String,
+    pub http: Http,
+    pub database: Database,
+}
+
+pub struct AppModule {
+    config: Config,
+}
+
+impl Module for AppModule {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_type::<Self>()
+    }
+
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        m.import(ConfigModule::<AppConfig>::new(&self.config).deny_unread());
+        m.controller::<SettingsController>();
+    }
+}
+```
+
+A provider then takes `Dep<AppConfig>`. `T` must be `Deserialize + Clone`.
+
+An integration reads its own section by path, without knowing the application's type. `SqlxModule::<Postgres>::from_config(&config, "database")` deserialises the `database` section at its own registration and records a failure through the same report. See [Databases](/docs/database).
+
+## Loading happens in `main`
+
+Registration is synchronous and does no I/O, so configuration cannot load while the application wires. Loading in `main` also keeps every blocking file read off a runtime worker.
 
 <Cards>
-  <Card title="Config Module" href="/docs/configuration/config-module" description="Declaring a config struct, loading it, and injecting it." />
-  <Card title="Environment Variables" href="/docs/configuration/environment" description="Reading the environment directly, and detecting the current one." />
-  <Card title="Validation" href="/docs/configuration/validation" description="Constraints checked at load, so bad config never reaches a handler." />
+  <Card title="Sources" href="/docs/configuration/sources" description="Defaults, files, .env, the environment and explicit values." />
+  <Card title="Validation and problems" href="/docs/configuration/validation" description="What the report holds, a validation hook, and unread keys." />
+  <Card title="Secrets" href="/docs/configuration/secrets" description="Keeping a value out of reports, Debug output and logs." />
 </Cards>

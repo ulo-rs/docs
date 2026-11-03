@@ -1,472 +1,348 @@
 ---
-title: ulo-macros
-description: Reference for all procedural macros provided by the ulo-macros crate.
+title: Macros
+description: The core attributes of ulo-macros and the derives of ulo-transport-macros, with the arguments each takes, what it lowers to and what it refuses.
 ---
 
-All macros are re-exported through the `ulo` crate — no direct `ulo-macros` dependency is needed.
+Every macro is sugar over the value API in [Core types](/docs/api-reference/core-types): an attribute lowers to calls on `ModuleDef`, `Construct` and `Mount`, and an integration crate calls those directly. The handler attributes of the four transports (`get`, `message`, `gateway`, `method` and the rest) are on [Handler attributes](/docs/api-reference/handler-attributes).
 
-There are no `#[guard]` / `#[interceptor]` / `#[middleware]` / `#[error_handler]` marker macros. Enhancer roles are detected from the trait impl: declare `#[injectable]`, implement `Guard<C>` / `Interceptor<C, R>` / `ErrorHandler<C, R>` / `Middleware`, list the type in `providers`, and apply it with `#[use_*]` or a factory `use_global_*` call.
+`ulo` re-exports `injectable`, `construct`, `module`, `routes`, `guards`, `interceptors`, `error_handlers` and `meta`. The compile-time diagnostics each macro raises are collected, with the other refusals, on [Errors and diagnostics](/docs/api-reference/errors).
 
-## Module
+| Macro | Kind | Goes on | Crate |
+| --- | --- | --- | --- |
+| `#[injectable]` | attribute | a struct, or an inherent impl holding the constructor | `ulo-macros` |
+| `#[construct]` | attribute | one fn inside an `#[injectable]` impl | `ulo-macros` |
+| `#[module]` | attribute | a struct | `ulo-macros` |
+| `#[routes]` | attribute | a controller's inherent impl of handlers | `ulo-macros` |
+| `#[guards]`, `#[interceptors]`, `#[error_handlers]` | attribute | a `#[routes]` impl, or a method of one | `ulo-macros` |
+| `#[meta]` | attribute | a `#[routes]` impl, or a method of one | `ulo-macros` |
+| `#[derive(Classify)]` | derive | an error struct or enum | `ulo-transport-macros` |
+| `#[derive(Validate)]` | derive | a struct with named fields | `ulo-transport-macros` |
 
-### `#[module]`
+## `#[injectable]`
 
-**Target:** unit struct (`pub struct AppModule;`) or an impl block.
+A type the container builds. It writes `impl Construct for T`: the `dependencies` declaration, the `construct` body, the `Scope` and the `hooks` list.
 
-```rust
-#[module(
-    imports: [OtherModule, SeaOrmModule::for_root(url)],  // expressions — module types or DynamicModule calls
-    controllers: [UsersController],                        // identifiers
-    providers: [UserService, provide!("KEY", value)],      // identifiers or provider-macro calls
-    exports: [UserService],                                // identifiers
-    global: true,                                          // optional bool; exports visible everywhere
-)]
-pub struct AppModule;
-```
+**On a struct**, every field is an injection point (a type that implements `FromContainer`: `Dep`, `Many`, `Ext`, `Option` of those, `ModuleRef`, `ExecutionRef`) except a field marked `#[injectable(default)]`, which is set from `Default::default()`.
 
-All keys are optional. Modules pass directly to the factory: `UloFactory::create(AppModule).await?`.
+**On an impl block**, the constructor is the fn named `new`, or the one marked `#[construct]`. Its parameters are injection points. It may be `async`, and it may return `Self` or `Result<Self, E>`. An `Err(e)` is mapped through `ConstructError::failed`, so the error is redacted and reported as `FailureReason::Errored`.
 
-The impl form allows two kinds of methods:
+Arguments, written in any order, each at most once:
 
-- lifecycle hooks (`#[on_module_init]`, etc. — same signatures as on providers),
-- `fn configure_middleware(&self, consumer: &mut MiddlewareConsumer)` for module-scoped middleware.
+| Argument | Meaning |
+| --- | --- |
+| `singleton` | `Scope = Singleton`. Refused at `wire()` when anything below the type reads execution data. |
+| `execution` | `Scope = PerExecution`. Built once per execution, shared inside it. |
+| `transient` | `Scope = Transient`. Built at every injection point. |
+| `timeout = <Duration expression>` | Writes `CONSTRUCT_TIMEOUT` as `Bound::After(..)`. Combines with a scope. |
 
-```rust
-#[module(controllers: [UsersController], providers: [UserService])]
-impl AppModule {
-    #[on_module_init]
-    async fn init(&self) -> ulo::InitResult { Ok(()) }
-}
-```
+No scope word means `Auto`: a provider is a singleton, and a controller or enhancer is a singleton unless something below it needs an execution, in which case it is built per execution. See [Scopes](/docs/core-concepts/scopes).
 
-## Providers and controllers
+`Construct::hooks` is filled by probing the five lifecycle traits at the concrete type, so implementing `OnModuleInit` (and the others) is all a type does to register a hook. The probes are named with a `__ulo_` prefix, which keeps a user trait with a method every type has from meeting them.
 
-Providers, controllers, gateways, RPC controllers, and gRPC services all share one declaration shape: the attribute goes on the struct; handlers live in a separately-attributed impl block, and that impl's attribute names the transport — `#[routes]` for HTTP, `#[patterns]` for RPC, `#[subscriptions]` for WebSocket, `#[grpc_methods(proto::Trait)]` for gRPC. One transport per struct: a second handler impl collides on the dispatch entry point the first one wrote. No form takes a struct inline in the attribute.
-
-### `#[injectable]`
-
-**Target:** struct.
-
-```rust
-#[injectable]                          // singleton (default)
-#[injectable(scope = "request")]       // or "transient"
-#[injectable(init = "create")]         // assemble via Self::create(...) — prefer #[new] instead
-pub struct UserService {
-    #[inject] repo: UserRepo,          // dependency, resolved by type
-    #[inject("TOKEN")] key: String,    // dependency, resolved by custom token
-    #[default(1000)] max: u32,         // owned state; untagged fields get Default::default()
-}
-```
-
-Adds the `Clone` impl the container needs. Construction logic (`#[new]`) and lifecycle hooks live on the struct's plain `impl`.
-
-### `#[derive(InjectFields)]`
-
-Keeps `#[inject]` and `#[default]` valid as inert field attributes. `#[injectable]`, `#[controller]`, `#[websocket_gateway]` and the rest re-emit your struct with this derive on it and run their own provider codegen, so the derive itself emits nothing. It appears in expanded code rather than in what you write.
-
-### `#[inject]` / `#[default]` (field attributes)
-
-- `#[inject]` — resolve by type (token is the fully qualified `type_name`).
-- `#[inject("TOKEN")]` — resolve by custom token; also accepts a type or a `SCREAMING_SNAKE_CASE` const.
-- `#[default(expr)]` — owned field initialized with `expr`.
-
-A field cannot carry both `#[inject]` and `#[default]`.
-
-### `#[new]`
-
-**Target:** `fn name(deps…) -> Self` in the struct's impl. Not auto-detected — a bare `new()` without the attribute is ignored by DI.
-
-Each parameter is resolved from the container (by type, or `#[inject("TOKEN")]` on the parameter), so a dependency can be a constructor argument without being a stored field.
+Struct form and impl form, from `examples/05-scopes`:
 
 ```rust
 #[injectable]
-pub struct Server { port: u16 }
+pub struct Ids {
+    #[injectable(default)]
+    next: AtomicU64,
+}
 
-impl Server {
-    #[new]
-    fn new(config: ConfigService) -> Self {      // config injected, not stored
-        Self { port: config.port() }
+#[injectable(execution)]
+impl PerCall {
+    fn new(ids: Dep<Ids>) -> Self {
+        PerCall(ids.next.fetch_add(1, Ordering::SeqCst) + 1)
     }
 }
 ```
 
-### `#[controller]`
+Refused:
 
-**Target:** struct. Same field rules as `#[injectable]`; `init = "…"` is rejected (use `#[new]`).
+| Input | Diagnostic |
+| --- | --- |
+| anything but a struct or an inherent impl | `#[injectable] goes on a struct, whose fields are injected, or on an impl block holding its constructor` |
+| a trait impl | `#[injectable] goes on the type's inherent impl block holding its constructor, not on a trait impl` |
+| an unknown argument | ``expected `singleton`, `execution`, `transient` or `timeout = <Duration>` `` |
+| two scopes | `a scope is written once` |
+| `timeout` twice | `` `timeout` is written once `` |
+| a field attribute other than `#[injectable(default)]` | ``a field takes `#[injectable(default)]` alone, which sets it from `Default`; every other field is injected`` |
+| `#[injectable(default)]` twice on a field | `` `#[injectable(default)]` is written once `` |
+| an impl with no `new` and no `#[construct]` | ``no constructor: name it `new`, or mark the fn that builds the type #[construct]`` |
+| two `#[construct]` fns | `a second #[construct] fn; a type has one constructor, so mark one fn only` |
+| a constructor with a `self` receiver | ``a constructor takes no `self`: it builds the instance from its parameters, each an injection point`` |
+| a constructor parameter that is not a plain identifier | `a constructor parameter is named by a plain identifier, which diagnostics print as the parameter's name` |
+| a field or parameter that is not an injection point | rustc E0277 ``` `String` cannot be obtained from the container ```, with the notes ``write `Dep<String>` to share the container's instance`` and `or set it inside the #[construct] fn / mark the field #[injectable(default)]` |
+| `Ext<T>` or `ExecutionRef` in a type declared `singleton` | rustc E0277 ``` a `ulo::scope::Singleton` type cannot read `Ext<CurrentUser>` ```, with the note `declare the type #[injectable(execution)] or #[injectable(transient)]` |
+| a lifecycle hook on a type declared `execution` or `transient` | rustc E0277 `lifecycle hooks are only allowed on singletons`, with the note `remove the scope argument from #[injectable], or move the hook to a singleton` |
+| `Dep<T>` where `T` is not `Send + Sync` | rustc's own `cannot be sent between threads safely` or `cannot be shared between threads safely`, with no ulo note |
+| a constructor whose future is not `Send` | rustc E0277 `future cannot be sent between threads safely`, pointing at the constructor |
+
+The macro emits one `quote_spanned!` assertion per field and parameter, so each E0277 diagnostic points at the offending field or parameter and not at the attribute.
+
+## `#[construct]`
+
+Marks the constructor inside an `#[injectable]` impl when it is not named `new`. It takes no arguments and is written once per fn.
+
+| Input | Diagnostic |
+| --- | --- |
+| outside an `#[injectable]` impl | `#[construct] marks the constructor inside an #[injectable] impl block` |
+| with arguments | `#[construct] takes no arguments` |
+| twice on one fn | `#[construct] is written once on a fn` |
+
+## `#[module]`
+
+A module, written on a struct. It lowers to `impl Module` whose `register` calls the `ModuleDef` API in a fixed order: `global`, the secrets, the imports, the providers, the controllers, the exports. Imports and providers keep the order written, which is part of collection order.
+
+A unit struct is identified by type (`ModuleIdentity::of_type::<Self>()`). A struct with fields is a configured module, identified by value (`ModuleIdentity::of_value(self)`), so it must be `Clone + Eq + Hash`, and every field whose type is named `Secret` is registered with `m.secret(..)` for redaction.
+
+Arguments, in any order, each at most once:
+
+| Argument | Value | Lowers to |
+| --- | --- | --- |
+| `global` | a bare flag | `m.global()` |
+| `imports = [..]` | expressions that evaluate to a `Module` | `m.import(expr)` |
+| `providers = [..]` | provider entries, below | `provide`, `value`, `with`, `contribute` and the rest |
+| `controllers = [..]` | types that implement `Controller` | `m.controller::<C>()` |
+| `exports = [..]` | `Type`, `Type @ Q`, `reexport Type`, `reexport Type @ Q` | `export`, `export_qualified`, `reexport`, `reexport_qualified` |
+
+Provider entries:
+
+| Entry | Lowers to |
+| --- | --- |
+| `Type` | `m.provide::<Type>()` |
+| `Type as dyn Trait` | `m.provide::<Type>()` then `.also_as::<dyn Trait>(\|a\| a)`; the concrete type stays bound too |
+| `expr` | `m.value(expr)` |
+| `expr?` | `m.try_value(expr)`; an `Err` is reported by `wire()` beside the other wiring errors |
+| `{ CONST }` | `m.value(CONST)`; the braces tell a constant from a type |
+| `with = closure` | `m.with(closure)`, or `m.try_with(..)` when the closure answers a `Result` |
+| `with(singleton) = closure`, `with(execution) = ..`, `with(transient) = ..` | `m.singleton(..)`, `m.execution(..)`, `m.transient(..)`, or the `try_` form |
+| a bare closure | shorthand for `with = closure` |
+| `dyn Trait: with = closure` | the same binding, also bound under the trait key with `also_as` |
+| `into dyn Trait: [..]` | one `m.contribute::<dyn Trait>()` call per item |
+| `Type`, `Type as dyn Trait`, `expr` or `expr?`, then `@ Q` | the same call followed by `.qualified::<Q>()` |
+
+An `into K: [..]` list takes a type, `value = expr`, `value = expr?`, `with = closure` and `with(scope) = closure`. A global enhancer is a contribution under a role key: `into AnyGuard<Http>: [AuthGuard]`. A `K` that implements `Meta`, such as `ulo_http::PreDispatch`, is module metadata and not a contribution key.
+
+A closure's body extends as far as it can, which is why the key comes first in `dyn Trait: with = closure`: in `with = |cfg| RedisCache::new(cfg) as dyn Cache` the `as` would parse as a cast inside the body.
+
+`with` says how a binding is built and nothing about how long it lives. `with = ..` is `Auto`. Inference reads what the closure takes, not what it does, so a closure that creates per-call state but reads nothing per call is written `with(execution) = || RequestTimer::start()`.
+
+`#[module]` has no spelling for a readiness check (`.ready(..)`), a closure hook (`.on_init(..)`, `.on_destroy(..)`), a qualified closure binding, the `enhancer` mark or module metadata. A module that needs one implements `Module` by hand; it imports and is imported by attribute-written modules like any other. See [Without macros](/docs/core-concepts/without-macros).
+
+Unit module, qualified values and exports, from `examples/03-traits-and-qualifiers`:
 
 ```rust
-#[controller("/users")]                       // route prefix
-#[controller("/users", scope = "request")]    // per-request controller instance
-pub struct UsersController {
-    #[inject] svc: UserService,
+#[module(
+    providers = [Db("primary") @ Primary, Db("replica") @ Replica],
+    exports = [Db @ Primary, Db @ Replica],
+)]
+pub struct DbModule;
+
+#[module(
+    imports = [DbModule],
+    providers = [PgUserRepo as dyn UserRepo],
+    controllers = [UserController],
+)]
+pub struct AppModule;
+```
+
+Global flag and `keyed` instances of a configured module, from `examples/07-configured-modules`:
+
+```rust
+#[module(global, providers = [AppConfig { name: "ledger" }], exports = [AppConfig])]
+pub struct ConfigModule;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+#[module(providers = [Store { url: self.url }], exports = [Store])]
+pub struct StoreModule {
+    url: &'static str,
+}
+
+#[module(imports = [ConfigModule, primary(), replica()], controllers = [LedgerController])]
+pub struct AppModule;
+```
+
+Collection contributions from two modules, from `examples/04-collections-and-optional`:
+
+```rust
+#[module(providers = [into dyn Plugin: [ExtraPlugin]])]
+pub struct ExtrasModule;
+
+#[module(
+    imports = [ExtrasModule],
+    providers = [Host, into dyn Plugin: [MetricsPlugin, TracingPlugin]],
+    controllers = [HostController],
+)]
+pub struct AppModule;
+```
+
+Refused:
+
+| Input | Diagnostic |
+| --- | --- |
+| an unknown argument | ``expected `global`, `imports`, `providers`, `controllers` or `exports` `` |
+| an argument twice | `` `providers` is written once `` (the name varies) |
+| a second `@` on an entry | ``an entry takes one `@` qualifier`` |
+| `@` after a closure binding | ``a closure binding takes no `@` qualifier; write the binding in a `ModuleDef` with `.qualified::<Q>()`, or bind a value, `Db(..) @ Primary` `` |
+| `@` after an `into` item | ``an `into` item takes no `@` qualifier; a qualified collection is written in a `ModuleDef`, `m.contribute::<K>().qualified::<Q>()` `` |
+| a qualifier naming no type | rustc E0425 on the qualifier: ``cannot find type `Primary` in this scope`` |
+| `X as AnyGuard<Http>` in `providers` | ``a role key takes contributions, and `as` binds a single instance; a global enhancer is written `into AnyGuard<Http>: [AuthGuard]` `` |
+| `AnyGuard<Http>: with = ..` | ``a role key takes contributions, and `K: with = ..` binds a single instance; a global enhancer is written `into AnyGuard<Http>: [with = ..]` `` |
+| an `into` item that is none of the four forms | ``an `into` entry is a type, `value = expr`, `with = \|..\| ..` or `with(<scope>) = \|..\| ..` ``, followed, when the item parses as an expression, by ``; an expression is contributed with `value = ..` `` |
+| `with` whose right side is not a closure | ``` `with` takes a closure whose parameters are injection points, as in `with = \|cfg: Dep<MetricsConfig>\| MetricsPlugin::new(cfg)` ``` |
+| a scope on a `value` | ``a `value` is built once and shared, so it takes no scope; write `value = ..` `` |
+| `into` over a `Meta` type | rustc E0277 ``` `ulo_http::PreDispatch` is module metadata, not a contribution key ```, with the note ``write this module with `ModuleDef` and configure `ulo_http::PreDispatch` through `m.meta::<ulo_http::PreDispatch>()` `` |
+| a provider type that is not `Construct` | rustc E0277 ``` `X` is not a type the container can construct ```, with the note `add #[injectable] to the type, or bind it with a factory` |
+| `X as dyn Trait` where `X` does not implement the trait | rustc E0277 ``the trait bound `Memory: Repo` is not satisfied``, noting the cast from `Arc<Memory>` to `Arc<dyn Repo>` |
+
+The wiring errors a module can produce (`DuplicateBinding`, `Missing`, `Ambiguous` and the rest) are on [Errors and diagnostics](/docs/api-reference/errors).
+
+## `#[routes]`
+
+Goes on a controller's inherent impl of handlers. It writes `impl Controller for T`, whose `mount` registers each handler, and leaves every other item as written. It runs before the transport attributes on the methods and hands them each handler's enhancers and metadata through a doc-hidden `__handler` attribute.
+
+Takes no arguments.
+
+A method is a handler when it carries an attribute outside the language's own (`doc`, `allow`, `warn`, `deny`, `expect`, `cfg`, `cfg_attr`, `inline`, `must_use`, `deprecated`, `track_caller`) and the enhancer and `#[meta]` attributes. A helper carrying `#[tracing::instrument]` is read as a handler and fails; helpers go in a separate `impl` block. Attributes are read through `cfg_attr` at any depth. A handler behind `#[cfg]` is mounted, and its transport key counted, only in a build that compiles it.
+
+A handler takes `&self`, or `self: Arc<Self>` for a reply that outlives the call, and declares no type or const parameter. The controller itself may be generic.
+
+The impl's `#[guards]`, `#[interceptors]`, `#[error_handlers]` and `#[meta]` are the controller tier and each method's are the method tier. An impl-level `value = expr` is built once, when the controller mounts, and shared by every handler it applies to, so a rate limiter declared on the impl limits the controller as a whole.
+
+Refused:
+
+| Input | Diagnostic |
+| --- | --- |
+| arguments | `#[routes] takes no arguments` |
+| a trait impl | `#[routes] goes on the controller's inherent impl block holding its handlers, not on a trait impl` |
+| a controller-level transport key that no handler's transport carries, as in `#[guards(htpp = AuthGuard)]` | ``` `htpp` is not the key of any handler's transport in this impl (handlers: get, get_rpc) ```, a const-evaluation error (E0080) spanned on the key; a gated handler is listed apart, as ``behind `cfg`: get_rpc`` |
+| an entry for a transport the method does not belong to | ``` `get` is a `http` handler, so an entry for `rpc` applies to nothing; write it for every transport, or on the handler it belongs to ``` |
+| a method-level `#[guards]`, `#[interceptors]`, `#[error_handlers]` or `#[meta]` on a method with no transport attribute | ``#[guards] on `helper`, which carries no transport attribute and so is not a handler`` |
+| a handler with no receiver | ``a handler is a method: it takes `&self`, or `self: Arc<Self>` for a reply that outlives the call`` |
+| a handler with `&mut self` or `self` | ``a handler takes `&self`, or `self: Arc<Self>` for a reply that outlives the call`` |
+| two parameters that consume the body | ``` `user` and `login` both consume the body; a handler reads the body once ``` |
+| a controller-level enhancer that lacks the role for one handler's transport | rustc E0277 per handler, ``` `HttpOnly` is not a guard for `Rpc` ```, with the note ``implement `Guard<Rpc>` for `HttpOnly` `` |
+| a transport attribute that finds no `__handler` | names the rule `#[routes]` applied: a method has one transport attribute, and when every attribute macro on it sits inside `cfg_attr` the first is taken |
+| a `__handler` no transport attribute consumed | `no transport attribute read this handler's enhancers: #[routes] took this method for a handler because of an attribute macro on it, ..; a helper goes in a separate impl block` |
+
+## `#[guards]`, `#[interceptors]`, `#[error_handlers]`
+
+Declare the enhancers of a controller or of one handler. Each is read by `#[routes]`: on the impl it goes below `#[routes]`, on a method it may sit inside `cfg_attr`, and anywhere else it is an error.
+
+Each takes a comma list of entries:
+
+| Entry | Meaning |
+| --- | --- |
+| `Type` | By type, resolved from the container. Must hold the role for the transport of every handler it applies to. |
+| `key = Type` | By type, for the handlers of the transport whose `Transport::KEY` is `key`: `http`, `ws`, `ws_connect`, `rpc` or `grpc`. |
+| `value = expr` | By value, built once and shared. On a method, by that handler's calls; on the impl, by every handler. |
+| `with = \|param: Ty, ..\| expr` | By closure, scope `Auto`. The parameters are injection points. |
+| `with(singleton) = ..`, `with(execution) = ..`, `with(transient) = ..` | By closure, in the scope written. |
+| `key(value = expr)`, `key(with = ..)`, `key(with(scope) = ..)` | The last three, for one transport's handlers. |
+
+Stacking is global, then controller, then method, and within a tier the order written. Which contributions are enhancers is decided by `TypeId` at freeze, so the role comes from the trait the type implements: `Guard<Http>`, `Interceptor<Rpc>`, `ErrorHandler<Grpc>`.
+
+A controller-level entry is strict. `#[guards(AuthGuard)]` on an impl that mounts an HTTP and an RPC handler requires `Guard<Http>` and `Guard<Rpc>` for `AuthGuard`. A guard that guards three of four handlers is the bug the check exists to prevent. `http = AuthGuard` limits the entry to the HTTP handlers and checks only their role.
+
+One guard serving two transports, from `examples/41-one-guard-two-transports`:
+
+```rust
+impl<T: Transport> Guard<T> for Maintenance
+where
+    T::Cx: AsRef<ExecutionRef>,
+{
+    async fn can_activate(&self, cx: &T::Cx) -> Result<bool, BoxError> {
+        let exec: &ExecutionRef = cx.as_ref();
+        Ok(exec.handler().and_then(|handler| handler.meta::<Shut>()).is_none())
+    }
+}
+
+#[routes]
+#[guards(Maintenance)]
+impl ShopHttp {
+    #[ulo_http::get("/shop")]
+    fn open(&self) -> &'static str {
+        "open"
+    }
 }
 ```
 
-A controller with no `#[routes]` impl is valid and exposes no routes.
-
-### `#[routes]`
-
-**Target:** the controller's impl block. Scans HTTP-verb methods into routes; also hosts controller-level `#[use_*]` attributes (on the impl, not the struct).
+Transport-scoped entry, from `examples/29-grpc-service`:
 
 ```rust
 #[routes]
-impl UsersController {
-    #[get("/")]
-    async fn list(&self) -> impl IntoResponse { ... }
+#[guards(grpc = TokenGuard)]
+impl CatalogService {
+```
 
-    #[post("/")]
-    async fn create(&self, Json(dto): Json<CreateUserDto>) -> impl IntoResponse { ... }
+A closure is written synchronously, and the macro wraps a synchronous body in `async move`. `with = ..` is built once unless what its parameters read needs an execution, then per execution. A closure that creates per-call state but reads nothing per call must be written `with(execution) = ..`.
+
+Refused:
+
+| Input | Diagnostic |
+| --- | --- |
+| outside a `#[routes]` impl, or above `#[routes]` | `#[guards] is read by #[routes]: it goes on a #[routes] impl block, below #[routes], or on a method of one; no #[routes] read this one, so it is outside a #[routes] impl or above #[routes], which expands after it` |
+| a scope word in a transport key's place, `execution = AuthGuard` | ``` `execution` is a scope, not a transport key; a type declares its scope on the type, `#[injectable(execution)]`, and a closure is written `with(execution) = ..` ``` |
+| a scope on a `value` | ``a `value` is built once and shared, so it takes no scope; write `value = ..`, or `<transport>(value = ..)` for one transport's handlers`` |
+| a scope other than the three | ``` `with(..)` takes a scope: `singleton`, `execution` or `transient` ``` |
+| `with` whose right side is not a closure | ``` `with` takes a closure whose parameters are injection points, as in `with = \|u: Ext<CurrentUser>\| RoleGuard::require(u)` ``` |
+| a closure parameter without a type | ``a factory parameter needs its type written, as in `cfg: Dep<DbConfig>` `` |
+| a type without the role | rustc E0277 ``` `NotAGuard` is not a guard for `Http` ```, with the note ``implement `Guard<Http>` for `NotAGuard` `` |
+| an explicit `singleton` closure that reads execution data | the wiring error `ClosureScopeViolation`, at `wire()` |
+
+## `#[meta]`
+
+Declares metadata on a handler or on its `#[routes]` impl: plain `Send + Sync + 'static` values, built once when the handler mounts. Guards and interceptors read them through `exec.handler()`, as the `Maintenance` guard above does with `handler.meta::<Shut>()`. `Metadata::get` returns the most specific declaration of a type, the method's if it has one and otherwise the controller's; `get_all` returns every declaration, the method's first.
+
+A metadata type that implements `TransportMetadata` is valid on that transport only. `ulo_http::Timeout` on an RPC handler fails at the value, because every transport's handler attribute probes each `#[meta(..)]` value at the concrete site. A type that implements no `TransportMetadata` is valid on every transport.
+
+| Input | Diagnostic |
+| --- | --- |
+| outside a `#[routes]` impl | the text of the enhancer attributes, with `#[meta]` as the name |
+| on a method with no transport attribute | ``#[meta] on `helper`, which carries no transport attribute and so is not a handler`` |
+| a value naming another transport | rustc E0308: ``expected `()`, found `MetaMismatch<Rpc, Http>` `` |
+
+## `#[derive(Classify)]`
+
+From `ulo-transport-macros`, re-exported by `ulo-transport` and by each transport crate. Writes `impl Classify` from `#[classify(<kind>)]`. The kind is a snake-case `ErrorKind` variant:
+
+`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `unprocessable`, `too_many_requests`, `timeout`, `unavailable`, `unimplemented`, `internal`.
+
+On a struct, one `#[classify(..)]` on the type. On an enum, one on each variant, or one on the enum as the default for variants that carry none. The generated impl names the first of `ulo-transport`, `ulo-rpc`, `ulo-http`, `ulo-ws` and `ulo-grpc` that the deriving crate depends on, so a crate needs no dependency beyond the transport it already uses.
+
+From `examples/25-rpc-basics`:
+
+```rust
+#[derive(Debug, Classify)]
+pub enum CalcError {
+    #[classify(unprocessable)]
+    DivideByZero,
 }
 ```
 
-## HTTP handler attributes
-
-### Verb macros — `#[get]`, `#[post]`, `#[put]`, `#[delete]`
-
-**Target:** methods in a `#[routes]` impl. The path argument is required; it is joined to the controller prefix (`"/users"` + `"/{id}"` → `"/users/{id}"`).
-
-```rust
-#[get("/{id}")]
-async fn find(&self, Path(id): Path<i64>) -> impl IntoResponse { ... }
-```
-
-Handlers take extractors as parameters (`Path`, `Query`, `Json`, `Bytes`, `Body`, `BodyStream`, `Multipart`, `Validated`, or a whole `HttpRequest`) and return any `IntoResponse` type, or `Result<T: IntoResponse, E>` where `E` converts into `HttpError`.
-
-These four are the exported verb macros. `PATCH`/`HEAD`/`OPTIONS` attributes are not currently exported by `ulo-macros`.
-
-### `#[sse]`
-
-**Target:** method in a `#[routes]` impl. Declares a Server-Sent Events handler; always routes as GET.
-
-The handler returns a stream of events, not a response:
-
-```rust
-// Infallible
-#[sse("/events")]
-async fn events(&self) -> impl Stream<Item = SseEvent> { ... }
-
-// Per-event fallible
-#[sse("/events")]
-async fn events(&self) -> impl Stream<Item = Result<SseEvent, MyError>> { ... }
-```
-
-For setup that can fail before streaming starts, use a `#[get]` handler returning `Result<impl IntoResponse, E>` with an explicit `sse(stream)` call.
-
-### `#[set_metadata]`
-
-**Target:** handler methods, and the `#[routes]` / `#[subscriptions]` / `#[patterns]` / `#[grpc_methods]` impl block (applies to every handler in it). Takes one expression per attribute; repeatable. Attaches typed metadata, stored once at startup and read by enhancers via `ctx.metadata().and_then(|m| m.get::<T>())`.
-
-Every declaration is kept: `get::<T>()` returns the most specific (the handler's over the impl block's), `get_all::<T>()` returns all of them, least-specific first. Works on all four transports, and a gRPC handler reads it like any other — through the `&GrpcContext` it takes as a parameter.
-
-```rust
-#[derive(Clone)]
-pub struct Roles(pub Vec<&'static str>);
-
-#[set_metadata(Roles(vec!["admin"]))]
-#[set_metadata(RateLimit { max: 100, window: 60 })]
-#[get("/admin")]
-async fn admin_panel(&self) -> impl IntoResponse { ... }
-```
-
-## Enhancer attributes
-
-### `#[use_guards]`, `#[use_interceptors]`, `#[use_error_handlers]`
-
-**Target:** handler methods (method-level), or the `#[routes]` / `#[subscriptions]` / `#[patterns]` / `#[grpc_methods]` impl block (controller-level, applies to every handler in it).
-
-Three argument forms, each repeatable and combinable:
-
-```rust
-#[use_guards(AuthGuard)]                      // type name — resolved from the DI container
-#[use_guards(SimpleGuard{})]                  // struct literal — instantiated directly
-#[use_guards(RoleGuard::new("admin"))]        // constructor call
-```
-
-Execution order: global → controller → method for guards and interceptors; method → controller → global for error handlers (most specific first). Interceptors run their after-phase in reverse order.
-
-```rust
-#[routes]
-#[use_guards(AuthGuard)]                      // all routes in this controller
-impl AdminController {
-    #[use_interceptors(TimingInterceptor{})]  // this route only
-    #[get("/stats")]
-    async fn stats(&self) -> impl IntoResponse { ... }
-}
-```
-
-### `#[catch]`
-
-**Target:** free `async fn`. Lowers the function into a unit struct implementing `ErrorHandler<C, R>` that downcasts to `T` and returns `None` on no match (the chain advances).
-
-```rust
-#[catch(GuardRejection)]
-async fn shape_rejection(err: &GuardRejection, _ctx: &HttpContext) -> HttpResponse {
-    HttpResponse::forbidden()
-        .json(serde_json::json!({ "denied_by_guard": err.guard_index }))
-        .build()
-}
-
-// A #[catch] struct is a value, not a provider: instantiate it.
-#[use_error_handlers(shape_rejection {})]
-```
-
-The primary error path needs no `#[catch]` — a domain type implementing `ulo::Error` renders automatically on every transport. Reach for `#[catch]` to reshape framework events or apply per-route custom rendering.
-
-## Lifecycle hook attributes
-
-**Target:** methods in a provider/controller impl or a `#[module]` impl block. All hooks must be `async fn`. Startup hooks on request/transient providers are a compile error.
-
-| Attribute | Signature | Runs |
-|---|---|---|
-| `#[on_module_init]` | `async fn(&self) -> ulo::InitResult` | after the DI container is built |
-| `#[on_application_bootstrap]` | `async fn(&self) -> ulo::InitResult` | after all modules init, before serving |
-| `#[on_module_destroy]` | `async fn(&self)` | module teardown during shutdown |
-| `#[before_application_shutdown]` | `async fn(&self, signal: Option<String>)` | before shutdown begins |
-| `#[on_application_shutdown]` | `async fn(&self, signal: Option<String>)` | as the application shuts down |
-
-Returning `Err` from a startup hook aborts startup with `StartupError::HookFailed`, naming the module and hook: `on_module_init` failures surface from `UloFactory::create`, `on_application_bootstrap` failures from `app.bind()`.
-
-## WebSocket gateway macros
-
-### `#[websocket_gateway]`
-
-**Target:** struct. Same field rules as `#[injectable]`. Implements `GatewayTrait`.
-
-```rust
-#[websocket_gateway]                                          // path defaults to "/"
-#[websocket_gateway("/chat")]                                 // path
-#[websocket_gateway("/chat", namespace = "lobby")]            // namespace
-#[websocket_gateway("/chat", port = 3001)]                    // separate-port listener
-pub struct ChatGateway {
-    #[inject] broadcast: BroadcastService,
-}
-```
-
-Without `port`, the gateway shares the HTTP listener (requires an HTTP adapter with WS upgrade support). With `port = N` (including `0`), it binds its own listener via the registered `WebSocketAdapter`. A bare `#[websocket_gateway]` with no `#[subscriptions]` and no hooks is a valid connection-only gateway.
-
-### `#[subscriptions]`
-
-**Target:** the gateway's impl block. Scans `#[subscribe_message]` methods into the event router; hosts gateway-level `#[use_*]` attributes. Not needed for connection hooks.
-
-### `#[subscribe_message]`
-
-**Target:** method in a `#[subscriptions]` impl.
-
-```rust
-#[subscribe_message("message")]
-async fn on_message(&self, client: WsClient, msg: WsMessage) -> WsHandlerResult {
-    Ok(WsMessage::text("echo").into())      // From<WsMessage> for WsHandlerOutput
-}
-```
-
-Parameters are `FromContext<WsContext>` extractors, in any order and any subset (including none): `WsClient`, `WsMessage`, `Payload<T>` (the message deserialised), `Extensions`, `Session`, or `&WsContext` itself. The `(client, msg)` pair above is the common case, not the required signature.
-
-Return `Ok(WsHandlerOutput::Empty)` for no reply, `::Single(msg)` (or `msg.into()`) for one, `::Stream(boxed)` for a push stream.
-
-### `#[on_connect]`, `#[on_disconnect]`, `#[after_init]`
-
-**Target:** individual methods in the gateway's impl (standalone single-method attributes, like `#[new]` — no `#[subscriptions]` required).
-
-| Attribute | Signature | Notes |
-|---|---|---|
-| `#[on_connect]` | `async fn(&self)` \| `(&self, &WsClient)` \| `(&self, &WsClient, &WsContext)`, returning `Result<(), WsError>` | `Err` rejects the connection |
-| `#[on_disconnect]` | same three shapes, no return value | |
-| `#[after_init]` | `async fn(&self)` | once, after the path is registered |
-
-A hook takes what it asks for, positionally. The trailing `&WsContext` is how a hook reaches the connection's session, which is not on the client.
-
-## RPC controller macros
-
-### `#[patterns]`
-
-**Target:** the impl block holding an RPC controller's handlers. Scans `#[message_pattern]` / `#[event_pattern]` methods into the pattern router; hosts controller-level `#[use_*]` attributes.
-
-An RPC controller is a `#[controller]` struct whose handlers live in a `#[patterns]` impl — the impl attribute is what makes the struct dispatch RPC. Declare it in the module's `controllers:` list, not `providers:` (WebSocket gateways stay in `providers:`). RPC has no connection hooks, so `#[patterns]` is the only impl marker; an empty one is the form that routes nothing.
-
-```rust
-#[controller]
-pub struct OrdersController {
-    #[inject] svc: OrderService,
-}
-```
-
-The `#[controller]` attribute's route prefix is HTTP's argument; a prefix on a controller that dispatches patterns is unused, and says so at startup.
-
-### `#[message_pattern]` / `#[event_pattern]`
-
-**Target:** methods in a `#[patterns]` impl.
-
-- `#[message_pattern("p")]` — request-response; the return value is sent back.
-- `#[event_pattern("p")]` — fire-and-forget; nothing is sent back, and the handler returns `Result<(), RpcError>`.
-
-```rust
-#[patterns]
-impl OrdersController {
-    #[message_pattern("order.create")]
-    async fn create(&self, Payload(dto): Payload<CreateOrder>) -> Result<OrderView, OrderError> { ... }
-
-    #[event_pattern("order.cancelled")]
-    async fn on_cancelled(&self, data: RpcData, ctx: &RpcContext) -> Result<(), RpcError> { ... }
-}
-```
-
-Every parameter is a `FromContext<RpcContext>` extractor, in any order and any subset (including none): `Payload<T>` for the call's message, `RpcData` for it untouched, `Extensions`, `Validated<Payload<T>>`, or an extractor of your own. `&RpcContext` passes through. A type that is none of these fails at the parameter, with a note naming the extractors to reach for.
-
-An `Ok` value that is not `RpcData` is serialised with `RpcData::from_serialize`. Errors may be any `ulo::Error` type — `?` lifts one into `RpcError::AppError`.
-
-A handler declaring `-> RpcHandlerResult` (or `Result<RpcHandlerOutput, E>`) has its output passed through untouched, which is how it answers with a stream:
-
-```rust
-#[message_pattern("order.watch")]
-async fn watch(&self, Payload(id): Payload<OrderId>) -> RpcHandlerResult {
-    // progress() yields Result<RpcData, RpcError> items
-    Ok(RpcHandlerOutput::Stream(Box::pin(self.svc.progress(id))))
-}
-```
-
-## gRPC service macros
-
-### `#[grpc_methods]`
-
-**Target:** the inherent impl holding a gRPC service's handlers. The attribute names the proto trait the service implements, and the macro writes that trait's impl around the handlers. A gRPC service is an ordinary `#[controller]` struct, declared in the module's `controllers:` list; annotating a trait impl is an error naming the form to write.
-
-```rust
-#[controller]
-pub struct OrdersService {
-    #[inject] repo: OrdersRepo,
-}
-
-#[grpc_methods(orders_pb::orders_server::Orders)]
-#[use_guards(AuthGuard)]
-impl OrdersService {
-    #[new]
-    pub fn new(repo: OrdersRepo) -> Self { Self { repo } }
-
-    #[grpc_method]
-    #[use_interceptors(LoggingInterceptor)]
-    async fn create(&self, Payload(req): Payload<orders_pb::CreateOrderRequest>)
-        -> Result<orders_pb::CreateOrderResponse, OrderError> { ... }
-}
-```
-
-- Each handler is marked `#[grpc_method]`, or `#[grpc_stream]` for a streaming reply. Unmarked items stay as written — the `#[new]` constructor, lifecycle hooks, private helpers.
-- Every parameter is a `FromContext<GrpcContext>`, in any order: `Payload<T>` (the message), `Inbound<T>` (the caller's stream), `ulo_grpc::GrpcRequest<T>` (the whole tonic request), `Extensions`, an extractor of your own. `&GrpcContext` passes through. All three request extractors take the request, so two of them in one handler fail to compile naming both.
-- A handler answers with the reply message, with `tonic::Response<T>` to set reply metadata, or with the bare reply and no `Result` where it cannot fail. The error type implements `ulo::Error`.
-- `#[grpc_stream]` reads the trait's associated stream type from the method name — `watch_progress` pairs with `WatchProgressStream`. Where the trait's own naming does not connect the two, name it: `#[grpc_stream(StreamProgressStream)]`.
-- Attribute keys: `server = path::to::OrdersServer` where the tonic wrapper is not the trait's name with `Server` appended, and `shapes = path` where the method markers are not in the module beside the trait.
-- `#[use_*]` and `#[set_metadata]` apply on the impl (every handler) or on one handler.
-
-What the wire carries comes from the proto, not from the handler, so the build script writes it down beside the generated trait:
-
-```rust title="build.rs"
-tonic_prost_build::compile_protos("proto/orders.proto")?;
-ulo_build::shapes("ulo_examples.orders")?;
-```
-
-`ulo_build::shapes` takes the string `tonic::include_proto!` takes and appends one marker type per method, which the macro projects the request type through. A crate writing `#[grpc_methods]` needs `ulo-grpc` as a dependency and [`ulo-build`](/docs/api-reference/grpc#ulo-build) as a build-dependency to compile. The worked form is in the [gRPC quick start](/docs/grpc/quick-start).
-
-## Derive macros
-
-### `#[derive(ulo::Error)]`
-
-Derives the `ulo::Error` trait. Tag the type — or each enum variant — with `#[error_kind(KIND)]`, where `KIND` is an `ErrorKind` variant: `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `Conflict`, `UnprocessableEntity`, `TooManyRequests`, `Timeout`, `Unavailable`, `Unimplemented`, `Internal`. Untagged variants fall back to a top-level `#[error_kind(...)]`, otherwise to `Internal`.
-
-```rust
-#[derive(Debug, thiserror::Error, ulo::Error)]
-enum BillingError {
-    #[error("invoice {0} not found")]
-    #[error_kind(NotFound)]
-    InvoiceNotFound(String),
-
-    #[error("card declined")]
-    #[error_kind(UnprocessableEntity)]
-    CardDeclined,
-}
-```
-
-Handlers returning `Result<T, BillingError>` render the canonical envelope on every transport with no further code.
-
-### `#[derive(Config)]`
-
-Derives environment-variable loading for a config struct (used with `ulo-config`'s `ConfigModule`). Field attributes are separate — `#[env]` and `#[default]` are never combined into one attribute:
-
-```rust
-#[derive(Clone, Config)]
-pub struct AppConfig {
-    #[env("PORT")]              // read from $PORT
-    #[default(3000u16)]         // typed expression fallback when unset
-    port: u16,
-
-    database_url: String,       // no #[env] — defaults to SCREAMING_SNAKE_CASE of the field name
-
-    #[nested]                   // load the field's type via its own Config derive
-    redis: RedisConfig,
-}
-```
-
-- `#[env("VAR")]` — source variable; defaults to the upper-cased field name.
-- `#[default(expr)]` — typed expression used when the variable is unset. A set-but-unparseable variable is an error.
-- `#[nested]` — delegate to the field type's own `Config` derive.
-- Validation is gated on `#[validate(...)]` attributes: derive `validator::Validate` and mark fields, and values are checked at load time. No Cargo feature involved.
-
-## Function-like provider macros
-
-Used inside a module's `providers: [...]` list. Token position accepts a string literal (`"API_KEY"`), a type path (token becomes `type_name::<T>()`), or a `SCREAMING_SNAKE_CASE` const.
-
-### `provider_value!`
-
-```rust
-provider_value!("APP_NAME", "UloApp".to_string())
-provider_value!(Duration, Duration::from_secs(60))              // type-based token
-```
-
-Registers a constant value. An optional trailing argument gives a type hint naming the produced type. A value registered this way is constructed once and never receives lifecycle hooks — a client that must reach its peer connects lazily on first use instead.
-
-### `provider_factory!`
-
-```rust
-provider_factory!("REQUEST_ID", || uuid::new_v4().to_string())
-provider_factory!("APP_INFO", |config: ConfigService| build_info(config))   // typed params are injected
-provider_factory!("STATUS", async |logger: LoggerService| check(logger).await)
-```
-
-Closure parameters are resolved from the container by type. Optional trailing arguments, comma-separated and in any order: `scope = "request"` / `"transient"`, and a type hint naming the produced type. A scoped factory refuses to build outside an execution; it runs its closure on every resolution rather than caching one value per execution, which is what `#[injectable(scope = "request")]` does.
-
-### `provider_alias!`
-
-```rust
-provider_alias!("Config", ConfigService)    // new token → existing type-based provider
-provider_alias!("APP_PORT", "PORT")         // new token → existing token
-```
-
-Both tokens resolve to the same instance.
-
-### `provider_token!`
-
-```rust
-provider_token!("PRIMARY_CONFIG", ConfigService)
-provider_token!(APP_GUARD, AuthGuard)       // const token
-```
-
-Registers the type under a custom token (instantiated via its own DI declaration).
-
-### `provide!`
-
-Unified macro with auto-detection — covers all the above:
-
-```rust
-provide!("API_KEY", "secret".to_string())               // value (auto-detected)
-provide!("MAX_CONN", || 100_i32)                        // factory (auto-detected from closure)
-provide!("LOGGER", |config: ConfigService| ...)         // factory with injected deps
-
-// Explicit markers
-provide!("EXPLICIT_VALUE", value("explicit".to_string()))
-provide!("EXPLICIT_FACTORY", factory(|| build()))
-provide!("CACHE_ALIAS", existing(CacheService))          // alias to existing provider
-provide!("ALIAS", existing("TOKEN", ConcreteType))       // alias with explicit concrete type
-provide!("PRIMARY_DB", provider(DatabaseService))        // type under custom token
-
-// Multi-provider: several contributions under one token, collected into a Vec
-provide!("PLUGINS", PluginA, multi(dyn Plugin + Send + Sync))
-provide!("PLUGINS", PluginB, multi(Plugin))              // shorthand synthesizes dyn Plugin + Send + Sync
-```
+| Input | Diagnostic |
+| --- | --- |
+| a struct with no kind | ``` `Classify` needs a kind: add `#[classify(<kind>)]` to the struct, e.g. `#[classify(not_found)]` ``` |
+| an enum variant with no kind and no default | ``variant `X` has no kind: add `#[classify(<kind>)]` to it, or one to the enum as the default`` |
+| a second `#[classify(..)]` | ``a second `#[classify(..)]`: an item takes one kind`` |
+| a malformed attribute | ``` `#[classify(..)]` takes one kind word: ``` followed by the eleven kinds |
+| an unknown kind | ``unknown kind `x`; expected one of`` followed by the eleven kinds |
+| a union | ``` `Classify` derives on a struct or an enum, not a union ``` |
+
+## `#[derive(Validate)]`
+
+Writes `impl Validate` from `#[validate(..)]` on the fields of a struct with named fields.
+
+| Rule | Applies to | Counts |
+| --- | --- | --- |
+| `length(min = .., max = ..)` | text or a collection | characters for text, items for a collection |
+| `email` | a string | a shape check, not RFC 5322 |
+| `range(min = .., max = ..)` | an ordered value | the value |
+
+Bounds are inclusive and either may be left out. A bound's value is written into the violation's description, so it implements `Display`. Several rules go in one attribute or in several: `#[validate(length(max = 254), email)]`.
+
+Every failing rule is one `FieldViolation`, so a value is checked whole rather than to its first failure. The violation names the field as the request does: serde's `rename`, or the container's `rename_all`, when present. A field with no `#[validate]` is not checked. `Valid<P>` runs the rules after `P` extracts and turns violations into `ExtractError::Invalid`.
+
+| Input | Diagnostic |
+| --- | --- |
+| a tuple struct, unit struct, enum or union | ``` `Validate` derives on a struct with named fields ``` |

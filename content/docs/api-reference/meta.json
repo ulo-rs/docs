@@ -2,14 +2,11 @@
   "title": "API Reference",
   "pages": [
     "index",
-    "core",
+    "crate-map",
     "macros",
-    "grpc",
-    "axum",
-    "actix",
-    "tcp",
-    "nats",
-    "config",
-    "cli"
+    "handler-attributes",
+    "core-types",
+    "errors",
+    "features-and-environment"
   ]
 }

@@ -1,278 +1,168 @@
 ---
 title: CLI Commands
-description: All ulo-cli commands — project creation, resource generation, and the dev loop.
+description: ulo new, ulo generate and ulo dev, with every option and the files each writes.
 ---
-
-The CLI has three commands: `ulo new`, `ulo generate resource`, and `ulo dev`.
 
 ## ulo new
 
-Create a new Ulo project from a starter template.
+```bash
+ulo new <name> [--transport <transport>] [--db <module>-<backend>]
+```
+
+Writes a project into a new directory named `<name>`. The name is letters, digits, `-` and `_`, starts with a letter, and is not a Rust keyword or the name of a crate the project depends on. The command refuses an existing directory and removes what it wrote if a write fails.
 
 ```bash
-ulo new <project-name>
+ulo new my-app
+cd my-app
+cargo test
+cargo run
 ```
-
-The project name may contain only alphanumerics, `-`, and `_`. The command fails if a directory with that name already exists.
-
-**Example:**
 
 ```bash
-ulo new my_api
-# ✅ Successfully created project 'my_api'!
-#
-# Next steps:
-#   cd my_api
-#   cargo build
+curl http://127.0.0.1:3000/greetings/Ada
+# {"message":"Hello, Ada!"}
 ```
 
-Generated layout:
+The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.2"`, which resolves from crates.io.
 
-```
-my_api/
-├── Cargo.toml
-└── src/
-    ├── main.rs
-    └── app/
-        ├── mod.rs
-        ├── app.module.rs
-        ├── app.controller.rs
-        └── app.service.rs
-```
+### Transports
 
-`Cargo.toml` pins `ulo = "0.2.0"`, `ulo-http-axum = "0.1.0"`, and `tokio` with full features. The generated `main.rs`:
+`--transport` defaults to `http`.
 
-```rust
-use app::app_module::AppModule;
-use ulo::UloFactory;
-use ulo_http_axum::AxumAdapter;
+| Transport | Serves | Health |
+| --- | --- | --- |
+| `http` | HTTP/1.1 and HTTP/2 on hyper | `/health/live`, `/health/ready`, `/health/started` |
+| `ws` | A WebSocket gateway on the HTTP server's port | The same HTTP probes |
+| `grpc` | gRPC from `proto/greeter.proto` | `grpc.health.v1` |
+| `rpc-tcp`, `rpc-udp` | RPC over TCP or UDP | None |
+| `rpc-nats`, `rpc-redis`, `rpc-rabbitmq`, `rpc-mqtt`, `rpc-kafka` | RPC over a broker | None |
 
-mod app;
+`rpc-kafka` builds librdkafka and needs a C toolchain. A broker transport connects to the broker named in `config/app.toml` when the project starts. Default addresses written to `config/app.toml`:
 
-#[tokio::main]
-async fn main() {
-    let mut app = UloFactory::new()
-        .create_with(AppModule)
-        .await.unwrap();
+| Transport | Key | Value |
+| --- | --- | --- |
+| `http`, `ws` | `server.address` | `127.0.0.1:3000` |
+| `grpc` | `server.address` | `127.0.0.1:50051` |
+| `rpc-tcp` | `server.address` | `127.0.0.1:7000` |
+| `rpc-udp` | `server.address` | `127.0.0.1:7001` |
+| `rpc-nats` | `server.url` | `nats://127.0.0.1:4222` |
+| `rpc-redis` | `server.url` | `redis://127.0.0.1:6379` |
+| `rpc-rabbitmq` | `server.url` | `amqp://guest:guest@127.0.0.1:5672/%2f` |
+| `rpc-mqtt` | `server.url` | `mqtt://127.0.0.1:1883` |
+| `rpc-kafka` | `server.brokers` | `127.0.0.1:9092` |
 
-    app.use_http_adapter(AxumAdapter::new(), ("127.0.0.1", 3000))
-        .unwrap();
+Environment variables named `APP_<SECTION>__<KEY>` override the file: `APP_SERVER__ADDRESS` overrides `server.address`.
 
-    app.start().await.unwrap();
-}
-```
+### Databases
 
-`AppController` serves `POST`/`GET`/`PUT`/`DELETE` at `http://127.0.0.1:3000/app`, each delegating to a matching `AppService` method. The dotted file names are mapped to Rust modules with `#[path]` attributes in `src/app/mod.rs` — see [Project Structure](/docs/getting-started/project-structure).
+`--db` adds a database layer: the store module imported in `src/app.rs`, a `[database]` section in `config/app.toml`, and `src/database.rs`, a service that injects the client.
 
-## ulo generate resource
+| `--db` | Client | Rust |
+| --- | --- | --- |
+| `sqlx-postgres`, `sqlx-mysql`, `sqlx-sqlite` | `sqlx::PgPool`, `MySqlPool`, `SqlitePool` | 1.94 |
+| `seaorm-postgres`, `seaorm-mysql`, `seaorm-sqlite` | `sea_orm::DatabaseConnection` | 1.94 |
+| `diesel-postgres`, `diesel-mysql`, `diesel-sqlite` | A deadpool `Pool` of diesel-async connections | 1.89 |
+| `mongodb` | `mongodb::Client` | 1.88 |
+| `redis` | `redis::aio::ConnectionManager` | 1.88 |
 
-Generate a CRUD resource — module, controller, and service — and wire it into the application.
+The generated manifest states the Rust version the combination needs. Migrations are not generated; each store module takes them through `.migrate(..)`. See [Database](/docs/database).
+
+## ulo generate
 
 ```bash
-ulo generate resource <name>
+ulo generate <module|provider|controller|gateway|resolver> <name> [--transport <http|rpc>]
 ```
 
-Run it from the project root (the command edits files under `src/app/`). `resource` is the only generator type; there are no separate `module`/`controller`/`service` generators.
+Run it from the project root. It writes one new file under `src/` and prints the lines that register it. It edits no existing source, since rewriting a file loses its formatting and comments. It refuses to overwrite a file and refuses a name that is not a Rust identifier. `--transport` applies to `controller` alone.
 
-**Example:**
+| Kind | File | Item |
+| --- | --- | --- |
+| `module` | `src/<name>_module.rs` | `<Name>Module` |
+| `provider` | `src/<name>.rs` | `<Name>` |
+| `controller` | `src/<name>_controller.rs` | `<Name>Controller`; `--transport rpc` for RPC handlers, HTTP otherwise |
+| `gateway` | `src/<name>_gateway.rs` | `<Name>Gateway` |
+| `resolver` | `src/<name>_resolver.rs` | `<Name>Resolver`, an `async-graphql` root object |
 
 ```bash
-ulo generate resource users
+ulo generate controller user_profile
 ```
 
-Creates `src/app/users/`:
+```text
+Created src/user_profile_controller.rs
 
+Declare it where the project's modules are, usually src/main.rs:
+    mod user_profile_controller;
+
+Register it in the module that serves it:
+    m.controller::<crate::user_profile_controller::UserProfileController>();
+
+It needs these in Cargo.toml:
+    ulo-http = "=0.1.0-alpha.2"
 ```
-src/app/users/
-├── mod.rs                  # #[path] declarations for the files below
-├── users.module.rs         # UsersModule
-├── users.controller.rs     # UsersController
-└── users.service.rs        # UsersService
-```
 
-and wires it in automatically:
+The generated controller serves `GET /user-profile`:
 
-- `src/app/mod.rs` gains `#[path = "users/mod.rs"] pub mod users;`
-- `src/app/app.module.rs` gains the import and `UsersModule` in its `imports:` list
-
-Type names are the input name with the first letter uppercased (`users` → `UsersModule`, `UsersController`, `UsersService`); module and file names are snake_cased.
-
-### Generated controller
-
-```rust
-use super::users_service::UsersService;
-use ulo::extractors::Path;
-use ulo::*;
-
-#[controller("/users")]
-pub struct UsersController {
-    #[inject]
-    users_service: UsersService,
-}
+```rust title="src/user_profile_controller.rs"
+#[injectable]
+pub struct UserProfileController;
 
 #[routes]
-impl UsersController {
-    #[post("/")]
-    fn create(&self) -> Body {
-        Body::text(self.users_service.create())
-    }
-
-    #[get("/")]
-    fn find_all(&self) -> Body {
-        Body::text(self.users_service.find_all())
-    }
-
-    #[get("/{id}")]
-    fn find_by_id(&self, Path(id): Path<String>) -> Body {
-        Body::text(self.users_service.find_by_id(id))
-    }
-
-    #[put("/")]
-    fn update(&self) -> Body {
-        Body::text(self.users_service.update())
-    }
-
-    #[delete("/")]
-    fn delete(&self) -> Body {
-        Body::text(self.users_service.delete())
+impl UserProfileController {
+    #[ulo_http::get("/user-profile")]
+    fn list(&self) -> Json<UserProfileListing> {
+        Json(UserProfileListing { items: Vec::new() })
     }
 }
 ```
 
-### Generated service
+Registration lines per kind:
 
-```rust
-use ulo::*;
+| Kind | Printed registration |
+| --- | --- |
+| `module` | `m.import(crate::<name>_module::<Name>Module);` |
+| `provider` | `m.provide::<crate::<name>::<Name>>();` |
+| `controller` | `m.controller::<crate::<name>_controller::<Name>Controller>();` |
+| `gateway` | The same for `<Name>Gateway`, and `m.import(ulo_ws::WsModule::for_root());` once per application |
+| `resolver` | A comment: add the resolver to the query root's `#[derive(MergedObject)]` |
 
-#[injectable]
-pub struct UsersService;
-
-impl UsersService {
-    pub fn find_all(&self) -> String {
-        "find_all".to_string()
-    }
-
-    pub fn find_by_id(&self, id: String) -> String {
-        format!("find_by_id {}", id)
-    }
-
-    pub fn create(&self) -> String {
-        "create".to_string()
-    }
-
-    pub fn update(&self) -> String {
-        "update".to_string()
-    }
-
-    pub fn delete(&self) -> String {
-        "delete".to_string()
-    }
-}
-```
-
-### Generated module
-
-```rust
-use ulo::*;
-
-use super::users_controller::UsersController;
-use super::users_service::UsersService;
-
-#[module(
-  imports: [],
-  controllers: [UsersController],
-  providers: [UsersService],
-  exports: []
-)]
-impl UsersModule {}
-```
-
-The stub methods return placeholder strings — replace them with real logic and typed responses (see [Quick Start](/docs/getting-started/quick-start)).
+A kind that needs a crate the project may not have prints its `Cargo.toml` line: `ulo-http` or `ulo-rpc` for a controller, `ulo-ws` for a gateway, `async-graphql = "7"` for a resolver. Each generated file carries a test.
 
 ## ulo dev
 
-Run the application and restart it whenever a source file changes.
+```bash
+ulo dev [options] [-- <application arguments>]
+```
+
+Runs the project and restarts it when a `.rs` or `.toml` file changes. It must be run from a directory with a `Cargo.toml`. It builds with `cargo build` and starts the binary the build reports, so cargo's selection flags apply to the build and everything after `--` goes to the application. Behaviour while a rebuild runs, and a failed build, is on [Development Workflow](/docs/getting-started/development-workflow).
+
+Options:
+
+| Option | Meaning |
+| --- | --- |
+| `--release` | Build and run in release mode |
+| `-p`, `--package <SPEC>` | Package to run, for a workspace with more than one |
+| `--bin <NAME>` | Run this binary instead of the package default |
+| `--example <NAME>` | Run this example instead of a binary; refused with `--bin` |
+| `-F`, `--features <FEATURES>` | Features to activate; repeat the flag or comma-separate the list |
+| `--all-features` | Activate every feature of every selected package |
+| `--no-default-features` | Do not activate the `default` feature |
+| `--cargo-arg <ARG>` | Forward one argument to cargo as given; repeat it once per argument |
+| `--listen <ADDR>` | Hold a listening TCP socket on `ADDR` across restarts. Unix only |
 
 ```bash
-ulo dev
-```
-
-Run it from the project root. On start it runs `cargo run`; on every save of a `.rs` or `.toml` file it rebuilds and restarts the process. Changes are throttled at 250ms, so a burst of saves triggers one rebuild. Paths in `.gitignore` (plus `target/` and `.git/`) are excluded from watching. Ctrl-C stops the watcher and the application.
-
-A restart sends SIGTERM and waits two seconds before SIGKILL. A generated app has no signal handlers and exits at once; an app that wires [`shutdown_handle()`](/docs/techniques/graceful-shutdown) gets that window to drain.
-
-```
-[ulo dev] watching /path/to/my_api — running `cargo run` (Ctrl-C to stop)
-   Compiling my_api v0.1.0
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.31s
-     Running `target/debug/my_api`
-...
-[ulo dev] change detected, restarting
-```
-
-If a rebuild fails, the compile errors are printed and the previous process stays down; the next save triggers another attempt.
-
-**Options:**
-
-- `--release` — build and run in release mode
-- `-p, --package <SPEC>` — package to run, for a workspace with more than one
-- `--bin <NAME>` — run this binary instead of the package default
-- `--example <NAME>` — run this example instead of a binary
-- `-F, --features <FEATURES>` — features to activate; repeat the flag or comma-separate the list
-- `--all-features` — activate every feature of every selected package
-- `--no-default-features` — do not activate the `default` feature
-- `--cargo-arg <ARG>` — forward one argument to cargo as given, for a flag this list does not mirror; repeat it once per argument
-- `--listen <ADDR>` — hold the listening socket across restarts (Unix only)
-- `-- <args>` — everything after `--` is passed to the application binary
-
-```bash
-ulo dev --release -- --config config/local.toml
-```
-
-### Choosing what cargo builds
-
-Cargo stops reading its own flags at the `--`, so a target or feature selector belongs before it:
-
-```bash
-ulo dev -p my-api --example demo -F tls -- --config config/local.toml
-```
-
-`--bin` and `--example` are refused together — a run has one target.
-
-Flags outside that list go through `--cargo-arg`, one argument per occurrence:
-
-```bash
+ulo dev --release -p my-app
+ulo dev -p my-app --example demo -F tls -- --config config/local.toml
 ulo dev --cargo-arg --offline --cargo-arg --timings
 ```
 
-The cargo command is assembled in a fixed order: `run`, `--release`, the target selector (`--package`/`--bin`/`--example`), `--features`, `--all-features`, `--no-default-features`, the `--cargo-arg` values in the order given, then `--` and the application arguments.
+Target and feature selectors go before the `--`. The cargo command is assembled in a fixed order: `build`, `--release`, the `--package`, `--bin` and `--example` selectors, `--features`, `--all-features`, `--no-default-features`, then the `--cargo-arg` values in the order given.
 
-### Surviving the rebuild gap
+### `--listen`
 
-By default the server is down while a rebuild runs, and connections are refused until the new process binds. `--listen` closes that gap: the socket is bound once by the watcher and passed to every restart, so requests arriving mid-rebuild wait in the kernel accept queue and are answered by the new process instead of failing.
+`--listen ADDR` binds `ADDR` once and passes the socket to every child as file descriptor 3 with `LISTEN_FDS=1`, `LISTEN_FDNAMES` and `LISTEN_PID`, set through a trampoline (`ulo __exec`, hidden) so the process ID matches the child's. Every child also runs with `ULO_DEV=1`, under which a server written with the same address adopts the held socket. Connections arriving while no child accepts queue in the socket's backlog.
 
-```bash
-ulo dev --listen 3000
-# [ulo dev] holding 127.0.0.1:3000 — passing it to each restart
-```
+- `ADDR` is a socket address with a host: `127.0.0.1:3000` or `0.0.0.0:8080`, optionally prefixed `tcp://`. A bare port and a `udp://` address are refused.
+- A UDP link is outside `--listen` and binds its own address.
+- On a platform without descriptor passing the flag is ignored with a warning.
 
-A bare port means localhost; pass `host:port` to bind elsewhere. The socket is announced through the systemd socket-activation variables (`LISTEN_FDS`), so the application has to adopt it rather than bind its own:
-
-```rust
-use listenfd::ListenFd;
-
-let mut fds = ListenFd::from_env();
-let target: BindTarget = match fds.take_tcp_listener(0)? {
-    Some(listener) => listener.into(),
-    None => ("127.0.0.1", 3000).into(),
-};
-app.use_http_adapter(AxumAdapter::new(), target)?;
-```
-
-Keep the fallback branch — it is what lets the binary still run on its own, outside the watcher. An application that binds its own address while `--listen` holds it fails at startup with "address in use". See [Bind Targets](/docs/techniques/bind-targets) for the full listener API, and the `socket_activation` example for a running version.
-
-The same code path serves systemd socket activation in production, which uses the same protocol.
-
-<Callout type="warn">
-Rocket is the exception: it binds through its own configuration and refuses a pre-bound listener, so `--listen` does not work with `ulo-http-rocket`.
-</Callout>
+The application side is on [Socket activation](/docs/deployment/socket-activation).
