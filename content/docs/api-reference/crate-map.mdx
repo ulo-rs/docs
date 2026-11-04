@@ -1,6 +1,6 @@
 ---
 title: Crate map
-description: Every crate in the workspace, grouped by role, with its features, MSRV, runtime level and the ulo crates it depends on.
+description: Every crate in the workspace, grouped by role, with its features, MSRV, runtime level and the Ulo crates it depends on.
 ---
 
 The workspace has 70 member crates besides the examples. 55 are published; 15 are test-only (`publish = false`). Every member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.2`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
@@ -51,7 +51,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 ### Core
 
-| Crate | Role | Features | MSRV | Runtime level | Depends on (ulo crates) |
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo` | The core: keys, bindings, injection points, scopes, executions, modules, lifecycle, errors, the enhancer traits and `TestApp`. | `serde` | 1.88 | runtime-free | `ulo-macros` |
 | `ulo-macros` | `#[injectable]`, `#[construct]`, `#[module]`, `#[routes]`, `#[guards]`, `#[interceptors]`, `#[error_handlers]` and `#[meta]`. | none | 1.88 | runtime-free | `ulo-handler-codegen` |
@@ -59,14 +59,14 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 ### Runtimes
 
-| Crate | Role | Features | MSRV | Runtime level | Depends on (ulo crates) |
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo-runtime-tokio` | The tokio runtime for Ulo: the core's Runtime and Timer, OS shutdown signals and spawn helpers | none | 1.88 | tokio-bound | `ulo` |
 | `ulo-runtime-smol` | The smol runtime for Ulo: the core's Runtime on an async-executor Executor and async-io's timers | none | 1.88 | runtime-free | `ulo` |
 
 ### Transport hubs and their macros
 
-| Crate | Role | Features | MSRV | Runtime level | Depends on (ulo crates) |
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo-transport` | Transport-neutral extraction, replies, errors, validation and load shedding for Ulo transports | `validator` | 1.88 | runtime-free | `ulo`, `ulo-transport-macros` |
 | `ulo-transport-macros` | Derives for Ulo's transport-neutral error and validation traits | none | 1.88 | runtime-free | none |
@@ -83,22 +83,22 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 ### Servers, listeners and embedding hosts
 
-| Crate | Role | Features | MSRV | Runtime level | Depends on (ulo crates) |
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo-server-hyper` | The accept loop Ulo's hyper servers share: one task per connection, the handshake timeout and the drain, over a listener a runtime crate supplies | none | 1.88 | runtime-neutral | `ulo`, `ulo-http`, `ulo-net`, `ulo-transport` |
 | `ulo-listener-tokio` | The tokio listener for Ulo's hyper servers: tokio sockets, tokio-rustls, and hyper's I/O traits over them | none | 1.88 | tokio-bound | `ulo-http`, `ulo-net`, `ulo-server-hyper` |
 | `ulo-listener-smol` | The smol listener for Ulo's hyper servers: async-net sockets, futures-rustls, and hyper's I/O traits over them | none | 1.88 | runtime-neutral | `ulo-http`, `ulo-net`, `ulo-server-hyper` |
 | `ulo-http-hyper` | The hyper backend for Ulo's HTTP transport, the reference server | `tokio`; default = [`tokio`] | 1.88 | runtime-neutral+http2, tokio-bound | `ulo`, `ulo-http`, `ulo-listener-tokio`, `ulo-net`, `ulo-server-hyper`, `ulo-transport` |
 | `ulo-ws-hyper` | The standalone WebSocket server for Ulo: gateways declared `port = own`, on hyper and the listener of the app's runtime | `tokio`, `conformance-probe`; default = [`tokio`] | 1.88 | runtime-neutral, tokio-bound | `ulo`, `ulo-http`, `ulo-listener-tokio`, `ulo-net`, `ulo-server-hyper`, `ulo-transport`, `ulo-ws` |
-| `ulo-http-axum` | Runs a Ulo application inside an axum server, nested under a path or as the fallback | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
-| `ulo-http-salvo` | Runs a Ulo application inside a salvo server, nested under a path or as the catch-all | none | 1.92 | tokio-bound | `ulo`, `ulo-http` |
-| `ulo-http-poem` | Runs a Ulo application inside a poem server, nested under a path or as the fallback | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
-| `ulo-http-actix` | Runs a Ulo application inside an actix-web server, as a scope or the default service | `conformance-http2` | 1.88 | tokio-bound | `ulo`, `ulo-http` |
-| `ulo-http-rocket` | Runs a Ulo application inside a rocket server, mounted as catch-all routes | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
+| `ulo-http-axum` | Runs an Ulo application inside an axum server, nested under a path or as the fallback | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
+| `ulo-http-salvo` | Runs an Ulo application inside a salvo server, nested under a path or as the catch-all | none | 1.92 | tokio-bound | `ulo`, `ulo-http` |
+| `ulo-http-poem` | Runs an Ulo application inside a poem server, nested under a path or as the fallback | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
+| `ulo-http-actix` | Runs an Ulo application inside an actix-web server, as a scope or the default service | `conformance-http2` | 1.88 | tokio-bound | `ulo`, `ulo-http` |
+| `ulo-http-rocket` | Runs an Ulo application inside a rocket server, mounted as catch-all routes | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
 
 ### RPC links
 
-| Crate | Role | Features | MSRV | Runtime level | Depends on (ulo crates) |
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo-rpc-tcp` | The TCP link for Ulo RPC: length-prefixed frames multiplexed by id over one connection | none | 1.88 | tokio-bound | `ulo`, `ulo-net`, `ulo-rpc`, `ulo-rpc-tcp-core`, `ulo-runtime-tokio` |
 | `ulo-rpc-tcp-smol` | The TCP link for Ulo RPC on smol's sockets: ulo-rpc-tcp's wire over async-net, with futures-rustls for TLS | none | 1.88 | runtime-free | `ulo`, `ulo-net`, `ulo-rpc`, `ulo-rpc-tcp-core` |
@@ -112,7 +112,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 ### Integrations
 
-| Crate | Role | Features | MSRV | Runtime level | Depends on (ulo crates) |
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo-config` | Layered configuration for Ulo: TOML, JSON, YAML, .env and the environment read into one tree whose every value knows its origin, and typed sections that report every problem at once | `yaml` | 1.88 | runtime-free | `ulo` |
 | `ulo-health` | Health for Ulo: checks with bounds, liveness, readiness and startup probes, and the module that turns readiness false before the first refusal at shutdown | none | 1.88 | runtime-free | `ulo` |
@@ -135,13 +135,13 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 ### Tooling
 
-| Crate | Role | Features | MSRV | Runtime level | Depends on (ulo crates) |
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo-cli` | The `ulo` binary: `new`, `generate` and `dev`. | `dev`; default = [`dev`] | 1.88 | tokio-bound | none |
 
 ## Not published (`publish = false`)
 
-| Crate | Role | Features | Depends on (ulo crates) |
+| Crate | Role | Features | Depends on (Ulo crates) |
 | --- | --- | --- | --- |
 | `ulo-codegen-tests` | The generated code of ulo-build and `#[ulo_grpc::method]`, compiled and served, and the compile-fail checks the attributes emit; the UI snapshots live here | none | `ulo-grpc` |
 | `ulo-conformance-support` | The harness pieces the Ulo conformance suites share | `tokio`, `smol` | `ulo`, `ulo-runtime-smol`, `ulo-runtime-tokio` |

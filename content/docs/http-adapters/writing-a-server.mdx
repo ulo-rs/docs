@@ -1,6 +1,6 @@
 ---
 title: Writing a server crate
-description: The Backend, Listener and Embed traits a crate implements to serve ulo over another HTTP stack, another runtime, or inside another framework.
+description: The Backend, Listener and Embed traits a crate implements to serve Ulo over another HTTP stack, another runtime, or inside another framework.
 ---
 
 Three extension points exist. Which one applies depends on what is new.
@@ -11,7 +11,7 @@ Three extension points exist. Which one applies depends on what is new.
 | A different HTTP engine that owns the sockets | `ulo_http::Backend` | `ulo-http-hyper` |
 | A host framework that owns the sockets | `ulo_http::embed::Embed` | `ulo-http-axum`, `-actix`, `-poem`, `-rocket`, `-salvo` |
 
-The `http` crate's types are the common language between `ulo-http` and a backend. A backend crate is conversion plus the drain mapping.
+`ulo-http` and a backend exchange the `http` crate's types. A backend crate is conversion plus the drain mapping.
 
 ## A listener for a runtime
 
@@ -74,7 +74,7 @@ The backend's `HttpConfig` carries the settings listed on the [hyper page](/docs
 
 An `Embed` implementation names the host's request type, declares what the host cannot do (`EmbedLimits`), and says whether the host strips the mount prefix. See [Embedding](/docs/http-adapters/embedding) for what each field means. The associated items are:
 
-{/* unverified: trait summarized from crates/ulo-http/src/embed.rs */}
+{/* unverified: trait summarised from crates/ulo-http/src/embed.rs */}
 ```rust
 pub trait Embed: Send + Sync + 'static {
     const NAME: &'static str;

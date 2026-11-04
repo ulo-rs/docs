@@ -60,6 +60,6 @@ The gateway closes the connection on a protocol violation:
 
 When the application drains, each running operation ends with a `complete` message and the socket closes with code 1001 and the reason `the server is shutting down`.
 
-## Authorization
+## Authorisation
 
-Connect guards are the gateway's only authorization point. They run once per connection, and no WebSocket guard, interceptor or error handler runs per operation, since the gateway has no handler for them to wrap. A guard written expecting to run on every message does not run on `graphql-transport-ws`. Decide an operation's authorization at `connection_init`, from its payload in the session, or inside the resolvers.
+Connect guards are the gateway's only authorisation point. They run once per connection, and no WebSocket guard, interceptor or error handler runs per operation, since the gateway has no handler for them to wrap. A guard written expecting to run on every message does not run on `graphql-transport-ws`. Decide an operation's authorisation at `connection_init`, from its payload in the session, or inside the resolvers.

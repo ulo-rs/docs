@@ -3,7 +3,7 @@ title: Client
 description: A tonic-generated client registered as an ordinary provider, a lazily connected channel, and deadlines forwarded with each call.
 ---
 
-There is no ulo client type for gRPC. `ulo-build` generates a tonic client per service and implements `ulo_grpc::GrpcClient` for it. `GrpcClientModule` binds that client under its own type, and a service injects it like any other dependency. This page follows `examples/30-grpc-client`: `Front` is a gRPC service that calls `Clock` and forwards its own deadline.
+There is no Ulo client type for gRPC. `ulo-build` generates a tonic client per service and implements `ulo_grpc::GrpcClient` for it. `GrpcClientModule` binds that client under its own type, and a service injects it like any other dependency. This page follows `examples/30-grpc-client`: `Front` is a gRPC service that calls `Clock` and forwards its own deadline.
 
 ## Registering a client
 

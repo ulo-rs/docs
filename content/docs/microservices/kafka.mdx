@@ -9,7 +9,7 @@ The Kafka link needs a Kafka broker and a C toolchain at build time: `ulo-rpc-ka
 app.bind(ulo_rpc::Server::new(ulo_rpc_kafka::Kafka::brokers("kafka:9092")));
 ```
 
-Kafka suits events and work that tolerates latency. Request-reply over Kafka is slow, and the partition key is the client instance's id.
+Kafka suits events and work that tolerates latency. A request-reply call crosses the broker twice, once on the pattern's topic and once on the reply topic, and the partition key is the client instance's id.
 
 ## Settings
 

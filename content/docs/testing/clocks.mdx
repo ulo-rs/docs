@@ -21,7 +21,7 @@ async fn hooks_run_in_dependency_order_and_in_reverse_at_close() {
 }
 ```
 
-And one from `examples/12-standalone` pins an execution deadline:
+This one, from `examples/12-standalone`, pins an execution deadline:
 
 ```rust
 #[tokio::test(start_paused = true)]

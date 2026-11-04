@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
  * The HTTP request pipeline, drawn as nesting rather than as a list.
  *
  * A linear diagram has to split interceptors into "before" and "after" steps,
- * which hides the thing worth knowing: middleware and interceptors *wrap* the
- * handler and see the response, while guards run on the way in only.
- * Nesting says that without a caption.
+ * which hides the thing worth knowing: pre-dispatch entries and interceptors
+ * wrap the handler and see the response, while guards run on the way in only.
+ * The order is the one `examples/16-http-enhancers` pins in its tests.
  */
 
 type Layer =
@@ -15,39 +15,39 @@ type Layer =
 
 const PIPELINE: Layer = {
   kind: "wrap",
-  id: "global-middleware",
-  label: "Global middleware",
-  note: "before routing — sees 404s, 405s, and WebSocket upgrades",
+  id: "pre-dispatch-unscoped",
+  label: "Pre-dispatch, unscoped entries",
+  note: "CORS, tower layers and unscoped middleware. Runs before routing and sees requests no route matches",
   children: [
     {
       kind: "step",
-      id: "route-resolution",
-      label: "Route resolution",
-      note: "a rewrite above changes what matches here",
+      id: "routing",
+      label: "Routing",
+      note: "the router picks the handler, or none. A path rewritten above changes what matches",
     },
     {
       kind: "wrap",
-      id: "module-middleware",
-      label: "Module middleware",
-      note: "matched route only",
+      id: "pre-dispatch-scoped",
+      label: "Pre-dispatch, scoped entries",
+      note: "entries whose path scope matches the request, still before any guard",
       children: [
         {
           kind: "step",
           id: "guards",
           label: "Guards",
-          note: "false → GuardRejection, rendered 403",
+          note: "global, controller, method. Ok(false) is a GuardRejected, rendered 403",
         },
         {
           kind: "wrap",
           id: "interceptors",
           label: "Interceptors",
-          note: "next.run(ctx) — consumed once, both sides",
+          note: "global outermost. next.run() calls the next layer and returns its reply",
           children: [
             {
               kind: "step",
               id: "handler",
-              label: "Route handler",
-              note: "extractors resolve here",
+              label: "Handler",
+              note: "the controller is built and each extractor runs in order",
             },
           ],
         },
@@ -169,7 +169,7 @@ export function RequestPipeline() {
         width="100%"
         style={{ minWidth: 560, fontFamily: "inherit" }}
         role="img"
-        aria-label="The HTTP request pipeline. Global middleware wraps route resolution and everything after it. Module middleware wraps guards, interceptors, and the handler. Interceptors wrap the handler and see the response on the way out."
+        aria-label="The HTTP request pipeline. Unscoped pre-dispatch entries wrap routing and everything after it. Scoped pre-dispatch entries wrap the guards, the interceptors and the handler. Interceptors wrap the handler and see the reply on the way out."
       >
         <defs>
           <marker
@@ -234,7 +234,7 @@ export function RequestPipeline() {
           fontSize="11.5"
           fill="var(--color-fd-muted-foreground)"
         >
-          On error, handlers claim it method → controller → global.
+          An error from any layer goes to the error handlers: method, then controller, then global.
         </text>
       </svg>
     </figure>

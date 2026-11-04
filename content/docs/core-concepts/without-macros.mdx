@@ -3,7 +3,7 @@ title: Without macros
 description: "The value API the macros expand to: Construct, Module and ModuleDef, written by hand."
 ---
 
-Every macro in `ulo` expands to calls on a public value API, and an integration crate calls that API directly. Knowing it answers three questions. What does `#[injectable]` write? How do I do the things `#[module]` has no spelling for? How does an integration crate register its bindings?
+Every macro in `ulo` expands to calls on a public value API, and an integration crate calls that API directly. This page writes a provider, a module and a controller by hand, shows what each macro lowers to, and lists what only the value API can express, which is where an integration crate registers its bindings.
 
 This page follows `examples/14-without-macros`, which writes example 06's providers, controller and modules by hand.
 
@@ -34,7 +34,7 @@ impl Construct for UserService {
 - `construct` builds the instance. `r.dep::<T>()` reads `T @ ()`, and `r.dep_qualified::<T, Q>()` reads a qualified key. `many`, `many_qualified`, `ext`, `entries`, `module` and `execution` are the other reads. `?` passes a `LookupError` through as `ConstructError::Dependency`; `ConstructError::failed(e)` wraps your own error.
 - `fn hooks(h: &mut Hooks<Self>)` registers the lifecycle traits the type implements. The default registers none.
 
-The two lists must agree. A read in `construct` that `dependencies` did not declare is refused at the type's first construction, in every build, with `ConstructError` holding an `UndeclaredRead` that names the key and the reading type. That is how a hand-written type cannot escape the checks that ran at `wire()`.
+The two lists must agree. A read in `construct` that `dependencies` did not declare is refused at the type's first construction, in every build, with `ConstructError` holding an `UndeclaredRead` that names the key and the reading type. A hand-written type is therefore held to the checks `wire()` ran.
 
 ## A module by hand
 

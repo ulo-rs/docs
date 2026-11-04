@@ -19,7 +19,7 @@ A server crate does not pick a runtime. The app has one, set with `AppBuilder::r
 
 ## tokio
 
-`examples/01-hello` and every other example outside this one run here. The runtime is `Tokio::current()`, taken inside `#[tokio::main]`, and `shutdown_signal()` resolves on SIGINT or SIGTERM.
+Every example except `examples/22-http-on-smol` runs here. The runtime is `Tokio::current()`, taken inside `#[tokio::main]`, and `shutdown_signal()` resolves on SIGINT or SIGTERM.
 
 A tokio listener adopts its sockets into tokio's reactor, so a tokio runtime must be running when the server binds. An app whose runtime is not `ulo_runtime_tokio::Tokio` and that binds a tokio-listener server is refused at `bind`, with an error naming the listener.
 
@@ -69,7 +69,7 @@ The smol runtime never refuses to spawn or sleep. Its executor is the caller's: 
 
 ## The hyper dependency
 
-hyper depends on tokio with its `sync` feature, for a channel inside its upgrade future. Tokio's synchronization primitives are therefore in every hyper server's tree, the smol one included. Its executor, reactor and timers are not.
+hyper depends on tokio with its `sync` feature, for a channel inside its upgrade future. Tokio's synchronisation primitives are therefore in every hyper server's tree, the smol one included. Its executor, reactor and timers are not.
 
 ## Other runtimes
 

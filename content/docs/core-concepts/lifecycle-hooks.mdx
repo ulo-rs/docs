@@ -3,7 +3,7 @@ title: Lifecycle hooks
 description: Init, bootstrap, destroy and shutdown hooks, readiness checks with retries, and the order they run in.
 ---
 
-A provider often has work to do once it exists: warm a cache, check that a dependency answers, flush a buffer on exit. Hooks run that work at the right point, in dependency order, with a time limit.
+A provider often has work to do once it exists: warm a cache, check that a dependency answers, flush a buffer on exit. Hooks run that work at a fixed point in startup or shutdown, in dependency order, with a time limit.
 
 This page follows `examples/09-lifecycle`. Its `main` connects, closes and prints a journal with one line per event.
 

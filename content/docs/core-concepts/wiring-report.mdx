@@ -3,7 +3,7 @@ title: The wiring report
 description: "Every startup refusal in one pass: what wire() checks, how the report reads, and how to read it as data."
 ---
 
-`wire()` checks the whole application before any instance is built. It collects every problem it finds and returns them together, so one run shows the missing dependency, the cycle and the scope mistake together and not one per attempt.
+`wire()` checks the whole application before any instance is built. It collects every problem it finds and returns them in one report, so one run shows the missing dependency, the cycle and the scope mistake.
 
 This page follows `examples/11-wiring-report`, whose `BrokenModule` has one mistake of each of five kinds.
 
@@ -94,7 +94,7 @@ error: wiring failed with 5 errors
        help: declare Directory #[injectable(execution)], or inject a factory
 ```
 
-`LINE` stands for the line of the registration call. The text above is composed from the report's formatter and the example's assertions; the test checks each headline.
+`LINE` stands for the line of the registration call. The example's test checks each headline.
 
 - A type name is cut to its last path segment, inside generic arguments too: `Arc<PgPool>`, not `alloc::sync::Arc<my_app::db::PgPool>`.
 - Where one report would print two different types alike, `a::Config` and `b::Config`, it prints those two with their full paths and the rest short. The same rule applies to module names.
@@ -141,7 +141,7 @@ The passes run in this order, and the errors appear in this order.
 
 A step that depends on a missing piece skips only the affected edges, so one missing binding does not hide unrelated errors.
 
-The same mistake in different places has a different help line, and the help is worth reading. A few that save time:
+The same mistake in different places has a different help line. Some of them:
 
 - A `Missing` whose key matches a bound key up to a trailing `+ Send + Sync` says `PersistenceModule exports `dyn Repo + Send + Sync`; the injection point reads `dyn Repo``. The two are different keys.
 - A `Missing` for `dyn Timer` or `dyn Runtime` says to set one on the app with `.timer(..)` or `.runtime(..)`.
@@ -159,7 +159,7 @@ A per-execution service that reads a transport's execution input, such as the HT
     └─ help: read it as `Option<Dep<RequestHead>>` where the path is shared across transports
 ```
 
-This block is the design's sample (`DESIGN.md` section 10.1) and the wording matches `InputNotSeeded` in `crates/ulo/src/error/wiring.rs`.
+The wording is that of `InputNotSeeded` in `crates/ulo/src/error/wiring.rs`.
 
 ## After `wire()`: runtime errors
 

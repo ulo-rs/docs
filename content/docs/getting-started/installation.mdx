@@ -17,9 +17,9 @@ Rust 1.88 is the floor for the workspace, and the crates use edition 2024. Five 
 
 | Crate | Rust |
 | --- | --- |
+| `ulo-graphql-async-graphql`, `ulo-db-diesel` | 1.89 |
 | `ulo-http-salvo` | 1.92 |
 | `ulo-db-sqlx`, `ulo-db-seaorm` | 1.94 |
-| `ulo-graphql-async-graphql`, `ulo-db-diesel` | 1.89 |
 
 `ulo-rpc-kafka` builds librdkafka and needs a C toolchain.
 
@@ -46,7 +46,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 `serde` is needed once a handler takes or returns a typed body. `ulo-http-hyper` has one feature, `tokio`, on by default: it brings `ulo-listener-tokio` and the `Server` alias over it.
 
-Other HTTP servers replace `ulo-http-hyper`: `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket`, `ulo-http-salvo`. See [HTTP Adapters](/docs/http-adapters).
+To run the application inside axum, actix-web, poem, rocket or salvo, an embedding crate replaces `ulo-http-hyper`: `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket` or `ulo-http-salvo`. See [HTTP Servers](/docs/http-adapters).
 
 ## An HTTP application on smol
 
@@ -80,7 +80,7 @@ Each transport is a crate beside `ulo`. The crate lists are on the transport's o
 
 ## The CLI
 
-`ulo-cli` installs the `ulo` binary. See [CLI Installation](/docs/cli/installation).
+`ulo-cli` installs the `ulo` binary. The commands are on [CLI](/docs/cli), and the install line on [CLI Installation](/docs/cli/installation).
 
 ## The examples
 

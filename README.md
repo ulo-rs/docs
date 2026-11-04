@@ -19,13 +19,18 @@ pnpm dev      # http://localhost:3000
 
 ## Writing
 
-Pages need `title` and `description` frontmatter; the description is the search
-result and the meta tag, so write it as a sentence about the page.
+Pages need `title` and `description` frontmatter. The description is the search
+result and the meta tag: one line, ending in a full stop, that names what the
+page covers.
 
 `<FromNest>` renders a collapsed "Coming from NestJS" aside. Use it only where a
-NestJS habit produces wrong Ulo code and the correction is local to the page —
-the full decorator-to-macro map belongs on `/docs/coming-from-nestjs`, not
+NestJS habit produces wrong Ulo code and the correction is local to the page.
+The full decorator-to-macro map lives on `/docs/coming-from-nestjs` and is not
 repeated inline.
+
+`<RequestPipeline />` draws the HTTP pipeline as nested layers, on
+`/docs/request-lifecycle`. Its layers are data at the top of
+`src/components/mdx/pipeline.tsx`; change them when the order changes.
 
 ## Deploying
 

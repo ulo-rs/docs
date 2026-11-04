@@ -3,7 +3,7 @@ title: Collections and optional dependencies
 description: Many<dyn T> gathers every contribution to a key, and Option<Dep<T>> reads what may not be bound.
 ---
 
-Two questions: how does a service use every plugin without knowing which modules provide them, and how does it use a dependency that an application may leave out?
+`Many<dyn T>` gathers every contribution to a key, and a service reads every plugin without knowing which modules provide them. `Option<Dep<T>>` reads a dependency the application may leave out.
 
 This page follows `examples/04-collections-and-optional`.
 

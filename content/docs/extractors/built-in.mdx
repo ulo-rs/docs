@@ -113,7 +113,7 @@ fn whoami_or_guest(&self, caller: Option<Caller>) -> String {
 }
 ```
 
-With no `Authorization` header this answers `guest`; with `Basic x` it answers 400, because present and wrong is not absent. For `Option<Json<T>>`, `None` is an empty body.
+With no `Authorization` header this answers `guest`. With `Basic x` it answers 400: the header is present and does not parse. For `Option<Json<T>>`, `None` is an empty body.
 
 ## One body, checked at compile time
 

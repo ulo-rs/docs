@@ -43,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 A request off the gateway paths is answered 404. An HTTP server and an own-port WebSocket server bind side by side, each with its own endpoint: `examples/39-one-app` calls `.bind(Http::new(..)).bind(Ws::new(..))` on one app.
 
-Two refusals at `listen`:
+One case `listen` refuses, and one it cannot see:
 
 - A server with no `port = own` gateway among its mounted handlers is refused, since it would serve nothing.
 - A `port = own` gateway in an application that binds no `ulo_ws_hyper::Server` is reachable by nothing, and nothing reports it. Check that each declared `port = own` has a server.

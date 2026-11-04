@@ -18,6 +18,8 @@ For an HTTP request:
 7. **The handler.** The controller is built, extraction runs for each parameter in order, and the method runs.
 8. **Error handlers.** An error from any of steps 2 to 7, a guard's refusal and a caught panic included, is offered to the error handlers: method tier, then controller tier, then global tier, the last declared first within a tier. The first handler that answers `Ok` claims the error.
 
+<RequestPipeline />
+
 Both pre-dispatch sub-steps run inside the error chain, so an entry's `Err` reaches the error handlers. On a request no route matches, only the global tier applies. The order of steps 5 to 8 is pinned by `tests/enhancers.rs` in `examples/16-http-enhancers`:
 
 ```text

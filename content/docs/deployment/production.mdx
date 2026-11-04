@@ -66,7 +66,7 @@ A handler can end its own work early by awaiting `ExecutionRef::draining()` (the
 
 ### Sizing the timeouts
 
-`drain_timeout` bounds step 3. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period, after which the process is killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, so 25 is the figure the design uses. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
+`drain_timeout` bounds step 3. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period, after which the process is killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, so the example uses 25. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
 
 ### The exit status
 
@@ -91,11 +91,11 @@ m.import(HealthModule::new());
 m.import(HealthHttp::new());
 ```
 
-When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness false, then waits its `lag` before servers stop accepting, so a load balancer can stop routing first. The lag defaults to zero. Leave it at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. `examples/34-health` shows the module, `lag` and the checks. See [Health checks](/docs/techniques).
+When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness false, then waits its `lag` before servers stop accepting, so a load balancer can stop routing first. The lag defaults to zero. Leave it at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. `examples/34-health` shows the module, `lag` and the checks. See [Health checks](/docs/techniques/health).
 
 ## Load limits
 
-Each server bounds the calls it holds in flight. HTTP's `max_inflight` defaults to 1,024, and a call over the limit is refused before routing, with `Retry-After` taken from `shed_retry_after` (one second when unset). `Count::Unlimited` removes the bound. `body_limit`, `header_timeout` and `handshake_timeout` are further `Server` options; see [HTTP Adapters](/docs/http-adapters).
+Each server bounds the calls it holds in flight. HTTP's `max_inflight` defaults to 1,024, and a call over the limit is refused before routing, with `Retry-After` taken from `shed_retry_after` (one second when unset). `Count::Unlimited` removes the bound. `body_limit`, `header_timeout` and `handshake_timeout` are further `Server` options; see [HTTP Servers](/docs/http-adapters).
 
 ## systemd
 
@@ -149,4 +149,4 @@ server {
 }
 ```
 
-TLS can end at the proxy, or at the application with `Server::tls` (see [HTTP Adapters](/docs/http-adapters) and `examples/20-http-tls`).
+TLS can end at the proxy, or at the application with `Server::tls` (see [HTTP Servers](/docs/http-adapters) and `examples/20-http-tls`).

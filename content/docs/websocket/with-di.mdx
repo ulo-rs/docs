@@ -46,7 +46,7 @@ Every parameter is an extractor over the message's context. A handler takes any 
 
 | Parameter | Gives |
 | --- | --- |
-| `Payload<T>` | The envelope's `data`, deserialized as `T`. A missing `data` key fails the extractor. |
+| `Payload<T>` | The envelope's `data`, deserialised as `T`. A missing `data` key fails the extractor. |
 | `Dep<T>` | A provider, resolved in the message's execution. |
 | `Ext<T>` | A value a guard wrote into the message's extensions. |
 | `Session<T>` | The connection's session, as the type it was declared with. |
@@ -60,7 +60,7 @@ A handler is a method: `&self` or `self: Arc<Self>`.
 
 A handler's return value becomes the reply under the message's `id`:
 
-- A plain value, such as the `String` in `say` above, is one reply frame. Anything serializable works.
+- A plain value, such as the `String` in `say` above, is one reply frame. Anything serialisable works.
 - `()` sends no data. A message that carried an `id` is answered `{"id":..,"complete":true}`.
 - `Result<V, E>` puts an error on the error side. `E` implements `Classify`, which decides the error `kind` the client sees.
 - A stream of items sends one frame per item and ends with `complete`.

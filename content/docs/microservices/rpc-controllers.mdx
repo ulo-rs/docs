@@ -89,21 +89,21 @@ let error = client.request::<_, i64>("calc.divide", &Divide { dividend: 1, divis
 assert_eq!((error.kind(), error.message()), (ErrorKind::Unprocessable, "the divisor is zero"));
 ```
 
-An error that is not `Classify` and is not recognised by the framework is answered `internal` with the message withheld. The kind words for `#[classify(..)]` and their wire names:
+An error that is not `Classify` and is not recognised by the framework is answered `internal` with the message withheld. The kind word in `#[classify(..)]` is the wire name:
 
-| `ErrorKind` | Wire `kind` | Kind word |
-| --- | --- | --- |
-| `BadRequest` | `bad_request` | `bad_request` |
-| `Unauthorized` | `unauthorized` | `unauthorized` |
-| `Forbidden` | `forbidden` | `forbidden` |
-| `NotFound` | `not_found` | `not_found` |
-| `Conflict` | `conflict` | `conflict` |
-| `Unprocessable` | `unprocessable` | `unprocessable` |
-| `TooManyRequests` | `too_many_requests` | `too_many_requests` |
-| `Timeout` | `timeout` | `timeout` |
-| `Unavailable` | `unavailable` | `unavailable` |
-| `Unimplemented` | `unimplemented` | `unimplemented` |
-| `Internal` | `internal` | `internal` |
+| `ErrorKind` | Wire `kind` and `#[classify(..)]` word |
+| --- | --- |
+| `BadRequest` | `bad_request` |
+| `Unauthorized` | `unauthorized` |
+| `Forbidden` | `forbidden` |
+| `NotFound` | `not_found` |
+| `Conflict` | `conflict` |
+| `Unprocessable` | `unprocessable` |
+| `TooManyRequests` | `too_many_requests` |
+| `Timeout` | `timeout` |
+| `Unavailable` | `unavailable` |
+| `Unimplemented` | `unimplemented` |
+| `Internal` | `internal` |
 
 On the wire a failed call is an `err` frame carrying `{kind, message, details}`. The caller reads it as an `RpcError` with `kind()`, `message()`, `details()` and `reason()`. Conditions the framework raises itself carry a `reason`: a handler that does not exist answers `unavailable` with `pattern_unhandled` (see [Links](/docs/microservices/links) for what brokers do instead), and a server over its in-flight limit answers `unavailable` with a `RetryAfter` detail.
 

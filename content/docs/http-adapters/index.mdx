@@ -1,9 +1,9 @@
 ---
 title: HTTP Servers
-description: The two ways to serve a ulo application over HTTP, a server crate that owns the sockets or a host framework that does, and how to choose between them.
+description: The two ways to serve an Ulo application over HTTP, a server crate that owns the sockets or a host framework that does, and how to choose between them.
 ---
 
-`ulo-http` holds the routing, extraction, pre-dispatch, error rendering and the HTTP wire behavior. It owns no socket. Something else accepts connections, and that choice is made in `main`.
+`ulo-http` holds the routing, extraction, pre-dispatch, error rendering and the HTTP wire behaviour. It owns no socket. Something else accepts connections, and that choice is made in `main`.
 
 ## The two shapes
 
@@ -15,7 +15,7 @@ description: The two ways to serve a ulo application over HTTP, a server crate t
 | TLS, h2c, endpoints, header timeouts | set on the server | the host's |
 | Routes of its own beside the app | no | yes |
 
-Pick the server crate unless an existing host framework must keep its sockets, its middleware or its other routes. `ulo-http-hyper` is the reference: every other crate in the table is held to its behavior by one conformance suite (`ulo-http-conformance`), and the differences that remain are declared by each adapter and listed on the pages below.
+Pick the server crate unless an existing host framework must keep its sockets, its middleware or its other routes. `ulo-http-hyper` is the reference: every other crate in the table is held to its behaviour by one conformance suite (`ulo-http-conformance`), and the differences that remain are declared by each adapter and listed on the pages below.
 
 A server crate needs two further choices, a runtime and a listener, and both follow from one decision: tokio or smol. [Runtimes](/docs/http-adapters/runtimes) covers the pairing. [TLS](/docs/http-adapters/tls) applies to server crates only.
 

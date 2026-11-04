@@ -1,6 +1,6 @@
 ---
 title: rocket
-description: Running a ulo application inside a rocket server with ulo-http-rocket.
+description: Running an Ulo application inside a rocket server with ulo-http-rocket.
 ---
 
 `ulo-http-rocket` is a native embedding: one catch-all `rocket::route::Handler` per method, mounted at a path. It builds against rocket 0.5 with the `http2` feature. rocket 0.5 is on `http` 0.2, so the adapter converts at its edge.
@@ -30,7 +30,7 @@ ulo_http_rocket::run(app, &embedded, rocket, ulo_runtime_tokio::shutdown_signal(
 - `Routing` lives in the request's local cache as an `Option<Routing>`, where a fairing's `on_response` reads it with `req.local_cache(|| None::<Routing>)`. `None` means the app did not answer.
 - `OriginalPath` is a built-in forward, read from `req.uri().path()`.
 
-## Limits worth knowing
+## Limits
 
 - **Drain window.** Once hyper's server has finished, rocket's launch waits out its whole `shutdown.grace` if anything still holds the server, and a response the client abandoned during the drain leaves it waiting. A client that leaves mid-response during shutdown therefore makes the app's `close` take the whole drain window, and no longer.
 - **WebSocket requires HTTP/1.1** (RFC 6455 §4.2.1), and rocket 0.5 keeps no request's protocol version. The adapter hands the app every request as HTTP/1.1, so a gateway on the HTTP port answers an HTTP/1.0 upgrade request with 101, where every other host answers 400. A version-dependent rule in the app, such as HTTP/1.0 closing the connection by default, reads HTTP/1.1 here too.

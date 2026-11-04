@@ -71,7 +71,7 @@ m.import(ulo_health::HealthModule::new());
 m.import(ulo_health_grpc::HealthGrpc::new());
 ```
 
-It re-evaluates every 5 seconds, since gRPC's `Check` reads a stored status. `HealthGrpc::new().interval(Bound)` changes that; `Bound::Unbounded` leaves statuses changing at lifecycle transitions only. Readiness checks themselves are covered under [Techniques](/docs/techniques).
+It re-evaluates every 5 seconds, since gRPC's `Check` reads a stored status. `HealthGrpc::new().interval(Bound)` changes that; `Bound::Unbounded` leaves statuses changing at lifecycle transitions only. Readiness checks are covered on [Health checks](/docs/techniques/health).
 
 Health is never behind a scoped pre-dispatch entry: Kubernetes' gRPC probe and load balancers call it without credentials. `Watch` on a name nothing has written answers `NOT_FOUND` and ends, where the specification streams `SERVICE_UNKNOWN`; this is tonic-health's behaviour. The Kubernetes probe sends `Check`.
 

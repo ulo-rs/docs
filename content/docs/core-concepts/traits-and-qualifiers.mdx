@@ -3,7 +3,7 @@ title: Traits and qualifiers
 description: Binding a provider under a trait, and telling two instances of one type apart with a qualifier.
 ---
 
-Two questions lead here. How does a consumer depend on a trait and not on the type behind it? And how do two instances of one type, a primary and a replica database, coexist?
+A provider bound under a trait is injected as `Dep<dyn Trait>`, and the consumer never names the type behind it. Two instances of one type, a primary and a replica database, are told apart by a qualifier type.
 
 This page follows `examples/03-traits-and-qualifiers`.
 

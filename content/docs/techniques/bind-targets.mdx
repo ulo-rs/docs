@@ -16,7 +16,7 @@ Server::new(Endpoint::inherited("web"))          // the socket named `web` in LI
 
 ## The bound address
 
-`listen()` binds every server. `app.addresses()` returns the addresses actually bound, one per server with the transport's name, so a port-0 server reports the port the OS chose:
+`listen()` binds every server. `app.addresses()` returns the addresses bound, one per server with the transport's name, so a port-0 server reports the port the OS chose:
 
 ```rust
 for bound in app.addresses() {
@@ -26,7 +26,7 @@ for bound in app.addresses() {
 
 ## Inherited sockets
 
-A supervisor such as systemd, `ulo dev --listen` or a test binds and listens, then starts the process with the socket as file descriptor 3, `LISTEN_FDS=1` and `LISTEN_PID` set to the process. ulo reads those variables itself, so no `listenfd` crate is needed. Connections made before the app exists wait in the kernel's backlog and are answered once it is up, so a restart drops none.
+A supervisor such as systemd, `ulo dev --listen` or a test binds and listens, then starts the process with the socket as file descriptor 3, `LISTEN_FDS=1` and `LISTEN_PID` set to the process. Ulo reads those variables itself, so no `listenfd` crate is needed. Connections made before the app exists wait in the kernel's backlog and are answered once it is up, so a restart drops none.
 
 The example chooses between an address and an inherited socket in one function:
 
@@ -61,4 +61,4 @@ Inherited sockets are Unix only. Elsewhere an inherited endpoint fails startup a
 
 Handing in an already bound `std::net::TcpListener` without the environment protocol has no public path. The example's README records it as an open item.
 
-TLS is configured on the server: see [HTTP Adapters](/docs/http-adapters).
+TLS is configured on the server: see [HTTP Servers](/docs/http-adapters).

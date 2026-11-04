@@ -390,12 +390,12 @@ The macros raise `syn::Error`s spanned on the offending token and emit one asser
 | a closure hook or `.ready(..)` on an execution-scoped or transient handle | typed binding handle | E0599: the method `on_init` or `ready` exists for struct `Handle<..>`, but its trait bounds were not satisfied |
 | a second bound on one binding-handle item | typed binding handle | E0599: the method `timeout` or `unbounded` exists for struct `Handle<..>`, but its trait bounds were not satisfied |
 | a key written as a string | `Key` is built from types | E0061: this method takes 0 arguments but 1 argument was supplied |
-| `Dep<T>` with `T` not `Send + Sync` | auto-trait bounds | rustc's own message, with no ulo note |
+| `Dep<T>` with `T` not `Send + Sync` | auto-trait bounds | rustc's own message, with no Ulo note |
 | a constructor that is not `Send` | generated impl | `future cannot be sent between threads safely` |
 | `into` over a `Meta` type | contribution-key bound | ``` `PreDispatch` is module metadata, not a contribution key ``` |
 | `#[meta]` naming another transport | `TransportMetadata` probe | E0308: expected `()`, found `MetaMismatch<Rpc, Http>` |
 
-The `Send + Sync` case has no ulo note because rustc reports the unsatisfied auto trait from the bound's where-clause and drops any wrapper trait's note. The fix, `Send + Sync` as supertraits of the trait, is documented here and not diagnosed.
+The `Send + Sync` case has no Ulo note because rustc reports the unsatisfied auto trait from the bound's where-clause and drops any wrapper trait's note. The fix, `Send + Sync` as supertraits of the trait, is documented here and not diagnosed.
 
 The snapshot of each diagnostic is `crates/ulo-codegen-tests/tests/ui/*.stderr`, compared in CI. Wording that rustc itself writes follows the toolchain version; the ulo-written lines are stable.
 

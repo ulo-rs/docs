@@ -17,7 +17,7 @@ What changes is the language and what the compiler can check. Decorators become 
 | `imports` / `controllers` / `providers` / `exports` | The same four keys, with the same meaning |
 | `@Global()` | `#[module(global, ...)]` |
 | `@Injectable()` | `#[injectable]` on a struct (its fields are injected), or on an `impl` whose `new` takes the dependencies and may be `async` and fallible |
-| `Scope.DEFAULT`, `Scope.REQUEST`, `Scope.TRANSIENT` | `#[injectable]` (a singleton unless it reads per-execution data), `#[injectable(execution)]`, `#[injectable(transient)]` |
+| `Scope.DEFAULT`, `Scope.REQUEST`, `Scope.TRANSIENT` | `#[injectable]` (a singleton; a controller or enhancer becomes per-execution when it reads per-execution data), `#[injectable(execution)]`, `#[injectable(transient)]` |
 | `@Controller('users')` | `#[injectable]` on the struct and `#[routes]` on its `impl`; each route carries its full path |
 | `@Get()` `@Post()` `@Put()` `@Delete()` `@Patch()` `@Head()` `@Options()` | `#[ulo_http::get("/users/{id}")]` and `post`, `put`, `delete`, `patch`, `head`, `options` |
 | `@Sse()` | A `#[ulo_http::get]` handler returning `Sse<..>` |
@@ -177,23 +177,23 @@ pub struct AppModule;
 
 ### There is no `forwardRef`
 
-Import cycles and dependency cycles are wiring errors that print the path, such as `A → B → C → A`. A cycle is a real construction cycle; break it.
+Import cycles and dependency cycles are wiring errors that print the path, such as `A → B → C → A`. Each reported cycle is a construction cycle, and the fix is to remove one dependency in it.
 
 ### Types are the tokens
 
 An injection point is its type: `Dep<T>`, `Dep<dyn Trait>`, `Option<Dep<T>>`, `Many<dyn Trait>`. There is no `@Inject()`. Two instances of one type are told apart by a qualifier type, `Dep<Db, Primary>`. Visibility is the module's `exports`: a binding another module does not export is invisible to it, even if it imports the module.
 
-### Guards return a `Result`, and a refusal is not an exception
+### Guards return a `Result`, and a refusal is an error value
 
 `can_activate` returns `Ok(true)` to admit and `Ok(false)` to refuse. A refusal reaches the error handlers as a `GuardRejected` and renders `403` on HTTP when no handler claims it. A guard that wants another status returns its own error: `Err(CallError::unauthorized("Bearer").into())` is a `401` with a `WWW-Authenticate` challenge. `can_activate` is `async`, so verification and lookups run inline.
 
 ### Errors are values, and the error handlers see all of them
 
-A handler returns `Result<T, E>` where `E` implements `Classify` or is a `CallError`. The error goes through the error handlers, method tier first, then controller, then global, before the transport renders it. `ErrorHandler` is the override, not the default path: an error that no handler claims renders from its `ErrorKind`. A panic in a guard, interceptor or handler is caught and becomes an `Internal` error through the same handlers.
+A handler returns `Result<T, E>` where `E` implements `Classify` or is a `CallError`. The error goes through the error handlers, method tier first, then controller, then global, before the transport renders it. An error that no handler claims renders from its `ErrorKind`, and an `ErrorHandler` changes that rendering. A panic in a guard, interceptor or handler is caught and becomes an `Internal` error through the same handlers.
 
-### Middleware is one stage, declared in module metadata
+### Middleware is one app-wide stage, scoped by path
 
-HTTP middleware is not a role. It is declared in a module's metadata, in a hand-written `Module` because `#[module]` has no slot for it (example `17-http-pre-dispatch`):
+HTTP middleware is declared in a module's metadata, in a hand-written `Module`, because `#[module]` has no slot for it (example `17-http-pre-dispatch`). Its entries apply to the whole application and are scoped by path pattern, not by module:
 
 ```rust
 m.meta::<PreDispatch>()
@@ -204,11 +204,11 @@ m.meta::<PreDispatch>()
     .exclude(["/admin/health"]);
 ```
 
-Unscoped entries run before routing, see misses, and can answer without calling `next`, which is how a CORS preflight is answered. Entries scoped with `apply_for` run after the route is matched and before the guards. There is no per-module middleware: auth for a group of routes is a pattern-scoped entry.
+Unscoped entries run before routing, see misses, and can answer without calling `next`, which is how a CORS preflight is answered. Entries scoped with `apply_for` run after the route is matched and before the guards. Auth for a group of routes is a pattern-scoped entry.
 
 ### Request scope means one execution
 
-An `execution`-scoped provider is built once per execution: one HTTP request, one WebSocket message, one RPC or gRPC call, or one standalone `execute`. A WebSocket connection is not an execution, so per-connection state belongs in `Session<T>`. A singleton cannot depend on an execution-scoped provider, and `wire()` reports the dependency path. A type with no scope written (`Auto`) becomes per-execution when it reads per-execution data such as `Ext<T>`.
+An `execution`-scoped provider is built once per execution: one HTTP request, one WebSocket message, one RPC or gRPC call, or one standalone `execute`. A WebSocket connection is not an execution, so per-connection state belongs in `Session<T>`. A singleton cannot depend on an execution-scoped provider, and `wire()` reports the dependency path. A controller or enhancer with no scope written (`Auto`) becomes per-execution when it reads per-execution data such as `Ext<T>`. A provider with no scope written stays a singleton, and `wire()` refuses it with a `ScopeViolation` if it reads that data.
 
 ### Startup is phases, and shutdown needs a signal
 

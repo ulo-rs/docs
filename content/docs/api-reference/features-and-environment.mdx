@@ -37,7 +37,7 @@ Test and conformance flags, which an application leaves off:
 | `ulo-http-actix` | `conformance-http2` | Turns on `actix-web/http2` for the conformance suite. |
 | `ulo-rpc-*` brokers, `ulo-ws-redis`, `ulo-db-*` | `integration` | Compiles the tests that need a running broker or database. A plain `cargo test` on those crates reports `0 passed`, because the test target compiles to nothing. |
 
-The rebuild installs no default logger and has no `logger` feature. An application installs its own `tracing` subscriber, or `ulo-otel`'s layer.
+Ulo installs no default logger and has no `logger` feature. An application installs its own `tracing` subscriber, or `ulo-otel`'s layer.
 
 ## Environment variables
 

@@ -48,7 +48,7 @@ Two links apply `max_inflight` differently. RabbitMQ stops taking requests at th
 The server checks its configuration before it acquires anything and reports every problem together:
 
 - two handlers for one pattern,
-- a handler whose shape the link cannot carry, a streamed shape on UDP,
+- a handler whose shape the link cannot carry, such as a streamed shape on UDP,
 - an `#[event]` handler with a streamed shape,
 - a handler with a binary payload on a link using the JSON codec,
 - `max_inflight(Count::Max(0))`, `max_queued_items(Count::Max(0))` and `timeout_grace(Bound::After(Duration::ZERO))`,
@@ -56,7 +56,7 @@ The server checks its configuration before it acquires anything and reports ever
 
 A link built outside a tokio runtime and never given one fails here too, naming `.with_handle(..)`. NATS and RabbitMQ wait for their broker at `listen` for at most `connect_within`, 30 seconds unset, and fail with `ConnectTimedOut` when it runs out.
 
-A server on a link that delivers every request to every instance, Redis, logs one warning naming how many request patterns it mounts.
+A server on Redis, whose link delivers every request to every instance, logs one warning naming how many request patterns it mounts.
 
 ## Shutdown
 

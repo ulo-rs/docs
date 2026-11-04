@@ -1,6 +1,6 @@
 ---
 title: Embedding
-description: Running a ulo application inside axum, actix-web, poem, rocket or salvo, and what each host declares it cannot do.
+description: Running an Ulo application inside axum, actix-web, poem, rocket or salvo, and what each host declares it cannot do.
 ---
 
 An embedding runs the app inside another framework's server. The host binds, accepts and parses. The app answers under a path the host mounts it at, or as the host's fallback, and the host keeps its own routes, middleware and server settings.
@@ -17,7 +17,7 @@ Routing, extraction, pre-dispatch, dispatch and error rendering run inside the a
 
 ## Example
 
-`examples/21-http-in-axum` answers `/api/*` from a ulo app and `/health` from axum, on one socket.
+`examples/21-http-in-axum` answers `/api/*` from an Ulo app and `/health` from axum, on one socket.
 
 ```rust
 /// The embedding server the app binds to: it binds no socket, the host owns them.
@@ -47,15 +47,15 @@ async fn main() -> Result<(), ulo::BoxError> {
 }
 ```
 
-Routes in the controller are written as in any ulo app. The host strips `/api` before the app sees the path, and `nested_at` tells the app which prefix that was.
+Routes in the controller are written as in any Ulo app. The host strips `/api` before the app sees the path, and `nested_at` tells the app which prefix that was.
 
-The order is the same as for a server: `Embedded::new()` is the server given to `bind`, and `server.handle()` is taken before `bind` consumes it. `listen` still prepares the server: it builds the route table, checks CORS and path parameters, and checks the app against the host's declared limits. Nothing is bound, so `app.addresses()` is empty. Port 0, inherited sockets and TLS are the host's business.
+The order is the same as for a server: `Embedded::new()` is the server given to `bind`, and `server.handle()` is taken before `bind` consumes it. `listen` still prepares the server: it builds the route table, checks CORS and path parameters, and checks the app against the host's declared limits. Nothing is bound, so `app.addresses()` is empty. Port 0, inherited sockets and TLS are set on the host.
 
 ## One owner of shutdown
 
 The app's `serve(signal)` owns shutdown. Each adapter exports a `run` function that takes the host's server future, attaches the host's graceful stop to the app's drain, and awaits `app.serve(signal)`. A host future that ends before shutdown began is an error, and the app shuts down naming the transport. Do not give the host a second shutdown signal.
 
-The host's graceful stop starts when the app begins to drain. A host's lingering connections are the app's `close` business afterward, bounded by the core's close bound.
+The host's graceful stop starts when the app begins to drain. Connections the host still holds afterwards are closed by the app's `close`, under the core's close bound.
 
 ## Settings on `Embedded`
 
@@ -68,7 +68,7 @@ The host's graceful stop starts when the app begins to drain. A host's lingering
 | `shed_retry_after(Duration)` | As on a server. |
 | `challenge(..)` | As on a server. |
 | `timeout_grace(Bound)` | As on a server. |
-| `nested_at(prefix)` | The prefix the host mounts the app at. Normalized to a leading `/` and no trailing one. A prefix carrying a parameter is refused in `prepare`. |
+| `nested_at(prefix)` | The prefix the host mounts the app at. Normalised to a leading `/` and no trailing one. A prefix carrying a parameter is refused in `prepare`. |
 | `peer_addr(bool)` | Says the host supplies the peer address, for a host whose adapter does not declare it. |
 | `on_miss(Miss)` | `Miss::Final` (unset) answers 404 itself. `Miss::Forward` hands an unmatched request back to the host where the adapter can. |
 | `forward::<T>(copy)` | Copies a value from the host's request into the app's request extensions, for hosts whose request store does not reach the app. |
@@ -92,7 +92,7 @@ Each adapter declares what the host cannot do, and `listen` checks the app again
 
 Where a host cannot supply the peer address, a handler reading `Dep<ClientAddr>` without `Option` is refused at startup, unless `.peer_addr(true)` says the host provides it. Where host extensions do not reach the app, a handler reading `Host<T>` is refused unless a `forward` copy supplies `T`.
 
-Drain behavior also differs:
+Drain behaviour also differs:
 
 | | axum | actix-web | poem | rocket | salvo |
 | --- | --- | --- | --- | --- | --- |

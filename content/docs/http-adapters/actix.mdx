@@ -1,6 +1,6 @@
 ---
 title: actix-web
-description: Running a ulo application inside an actix-web server with ulo-http-actix.
+description: Running an Ulo application inside an actix-web server with ulo-http-actix.
 ---
 
 `ulo-http-actix` is a native embedding: the adapter implements `HttpServiceFactory`, and the app mounts as a scope or the default service. The app's pipeline runs inside actix's single-threaded workers, so actix's per-core runtime model is kept.

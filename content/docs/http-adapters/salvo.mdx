@@ -1,6 +1,6 @@
 ---
 title: salvo
-description: Running a ulo application inside a salvo server with ulo-http-salvo.
+description: Running an Ulo application inside a salvo server with ulo-http-salvo.
 ---
 
 `ulo-http-salvo` is a native embedding: the adapter implements `salvo::Handler`, nested under a path or as the catch-all. It builds against salvo 0.92 with the `server`, `server-handle`, `http1` and `http2` features. Its MSRV is **1.92**, above the workspace's 1.88, so an application using it needs that toolchain.

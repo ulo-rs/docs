@@ -3,7 +3,7 @@ title: Development Workflow
 description: Rebuild and restart on save with ulo dev, and keep the port answering across restarts.
 ---
 
-Save a file, the project rebuilds, the new binary replaces the running one. `ulo dev` runs this loop; the generic Rust watch tools do the same.
+On every save the project rebuilds and the new binary replaces the running one. `ulo dev` runs this loop; the generic Rust watch tools do the same.
 
 ## ulo dev
 
@@ -52,7 +52,7 @@ Neither holds the socket, so the port is refused during a rebuild.
 
 ## Faster rebuilds
 
-The save-to-running gap is compile plus link time. Two adjustments help most.
+The save-to-running gap is compile plus link time. Two settings shorten it.
 
 Keep only line tables in the dev profile. Full debuginfo is a large share of compile and link cost, and panic backtraces stay resolvable:
 

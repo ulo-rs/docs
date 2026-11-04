@@ -11,7 +11,7 @@ The HTTP server carries its limits as settings on `Server`, and a route can over
 Server::new(endpoint).body_limit(SERVER_LIMIT)
 ```
 
-The default is 2 MiB. A body over the limit fails with 413 before it is deserialized. `#[meta(BodyLimit(..))]` overrides it for one route (`examples/19-http-uploads`; see [Multipart](/docs/extractors/multipart#limits)).
+The default is 2 MiB. A body over the limit fails with 413 before it is deserialised. `#[meta(BodyLimit(..))]` overrides it for one route (`examples/19-http-uploads`; see [Multipart](/docs/extractors/multipart#limits)).
 
 ## Route timeouts
 
@@ -48,6 +48,6 @@ An error handler's answer is delivered when it is a single reply produced within
 | `timeout_grace(Bound)` | how long error handlers get after a route timeout |
 | `challenge(text)` | the `WWW-Authenticate` value of a 401 whose error names none; `Bearer` unless set |
 | `h2c(bool)` | HTTP/2 without TLS |
-| `tls(Tls)` | TLS; see [HTTP Adapters](/docs/http-adapters) |
+| `tls(Tls)` | TLS; see [HTTP Servers](/docs/http-adapters) |
 
 A setting that would refuse everything it governs is a startup error: `Bound::After(Duration::ZERO)` on `header_timeout`, `handshake_timeout` or `timeout_grace`, `Count::Max(0)` on `max_inflight` or `max_concurrent_streams`, and a zero route timeout. Each message names the spelling of no limit: `Bound::Unbounded`, `Count::Unlimited` or `Timeout::OFF`.

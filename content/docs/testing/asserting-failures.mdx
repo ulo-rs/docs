@@ -3,7 +3,7 @@ title: Asserting failures
 description: "Testing that a mistake is refused: wiring, connect, load and lookup errors read as values."
 ---
 
-A framework that refuses mistakes at startup deserves tests for the refusals. Every startup error is a value with fields, so a test asserts the key, the module and the reader and does not match on text.
+Ulo refuses most mistakes at startup, and every startup error is a value with fields. A test asserts the key, the module and the reader and does not match on text.
 
 ## A wiring refusal needs no runtime
 
@@ -33,7 +33,7 @@ fn reading_a_private_binding_fails_wiring_with_the_key_and_the_reader() {
 }
 ```
 
-Three habits keep these tests honest:
+Three practices for these tests:
 
 - Destructure the whole slice, `let [WiringError::Missing { .. }] = ..`. If a second, unrelated error appears, the pattern stops matching and the test shows what else was reported.
 - Compare `key.to_string()` and `module.to_string()`. They print the short names a report prints.

@@ -48,7 +48,7 @@ impl Guard<Http> for RoleGuard {
 }
 ```
 
-`cx.exec().handler()` returns the information of the handler the call is dispatched to, set before the first guard runs. `meta::<T>()` reads declared metadata, and the most specific declaration wins: a method's `#[meta(..)]` beats the impl's. A handler without the metadata reads `None` and the guard above admits it.
+`cx.exec().handler()` returns the information of the handler the call is dispatched to, set before the first guard runs. `meta::<T>()` reads declared metadata, and the most specific declaration wins: a method's `#[meta(..)]` overrides the impl's. A handler without the metadata reads `None` and the guard above admits it.
 
 A guard passes data to later stages by writing to the execution's extensions, `cx.extensions().insert(value)`, which a handler reads as `Ext<T>`.
 

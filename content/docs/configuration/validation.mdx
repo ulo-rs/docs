@@ -32,7 +32,7 @@ The top-level keys of the type being read are sections, and each is read on its 
 
 Three consequences follow from that limit:
 
-- A section written under a `#[serde(alias)]` key that ends on a leaf-type error is also reported `missing required field` under the field's real name.
+- A section written under a `#[serde(alias)]` key that ends on a leaf-type error is also reported `missing required field` under the field's own name.
 - A missing section whose type refuses a placeholder hides the missing fields declared after it. With `database` and `cache` both missing, one is reported.
 - The fields of a `#[serde(flatten)]` struct after a failed section are not reported in the same load.
 

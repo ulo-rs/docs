@@ -81,7 +81,7 @@ An error with no details sends no `grpc-status-details-bin`. tonic-types holds o
 
 - `CallError::with_grpc_code(i32)` names a canonical `google.rpc.Code` in place of the kind's. A resource that already exists writes `.with_grpc_code(6)` for `ALREADY_EXISTS`, where `Conflict` maps to `ABORTED`. The kind still decides the rendering on other transports. A code outside 1 to 16 is ignored.
 - A `tonic::Status` returned as the error reaches the wire as it stands. It is the one way to name a code outside the eleven kinds without a `CallError`. Error handlers see it first.
-- `ulo_grpc::to_status(&CallError)` renders an error as a `tonic::Status`, for a service that answers outside ulo's dispatch.
+- `ulo_grpc::to_status(&CallError)` renders an error as a `tonic::Status`, for a service that answers outside Ulo's dispatch.
 
 ## Errors in streams
 

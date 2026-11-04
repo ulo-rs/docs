@@ -83,7 +83,7 @@ The first failure stops the walk and `connect()` returns `StartupError::Connect(
 2. Calls `prepare` on every server: route tables, duplicate-route checks, TLS loading and similar. Every failure from every server is collected into `StartupError::Configure`, so a configuration error is reported before a port conflict. A `prepare` that panics is reported as that server's entry.
 3. Opens the sockets, in the order queued. If one fails, those already open are closed before the error returns, as `StartupError::Bind`.
 
-`app.addresses()` lists what each server bound; a server given port 0 reports the real port. `app.handle()` returns an `AppHandle`, a `Clone + Send + Sync` view that outlives `serve`.
+`app.addresses()` lists what each server bound; a server given port 0 reports the port the OS chose. `app.handle()` returns an `AppHandle`, a `Clone + Send + Sync` view that outlives `serve`.
 
 `serve(signal)` takes the app by value and runs until the signal future resolves, `handle.close(..)` is called, or one transport's serve loop ends while the app is running. It returns the [`Shutdown` report](/docs/core-concepts/shutdown).
 

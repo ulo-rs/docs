@@ -65,7 +65,7 @@ Return the `ExtractError` variant that says what went wrong. The variant decides
 
 `Malformed` and `Mismatched` carry a `source` built through `cx.app().redact(..)`, which runs the application's redaction over the decoder's error, so a secret in a malformed value never reaches the response.
 
-`Option<Caller>` is `None` for `Missing` and `HostMissing` only. A `Malformed` value still fails: present and wrong is not absent.
+`Option<Caller>` is `None` for `Missing` and `HostMissing` only. A `Malformed` value still fails, since the value is present.
 
 ## Other parameter types
 

@@ -44,7 +44,7 @@ A setting that would refuse everything it governs fails `listen` as `Configure`:
 
 ## Limits and quirks
 
-`ulo-http-hyper` declares no limits: ports, TLS, h2c, inherited sockets and per-request upgrades all work. Three behaviors are worth knowing:
+`ulo-http-hyper` declares no limits: ports, TLS, h2c, inherited sockets and per-request upgrades all work. Three behaviours are specific to it:
 
 - `header_timeout` is hyper's HTTP/1.1 header-read timeout. An HTTP/2 connection has no head-read clock.
 - `max_concurrent_streams` at `Count::Default` sends hyper's own value, which hyper does not hold stable between releases.

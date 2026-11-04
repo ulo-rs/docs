@@ -33,7 +33,7 @@ pub struct AppModule;
 
 ## Visibility
 
-A module sees three things: its own bindings, the exports of its direct imports, and the exports of global modules. That is all. An export is the only way a binding leaves its module.
+A module sees three things: its own bindings, the exports of its direct imports, and the exports of global modules. An export is the only way a binding leaves its module.
 
 In the example `UsersModule` binds `PasswordHasher` and `UserService` and exports only the second. `BillingModule` imports `UsersModule`, so `InvoiceService` can read `Dep<UserService>`. `PasswordHasher` stays private to `UsersModule`.
 

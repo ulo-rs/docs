@@ -3,7 +3,7 @@ title: Logging and Tracing
 description: The tracing spans every transport opens, W3C trace context across transports, and exporting both with OpenTelemetry.
 ---
 
-ulo emits `tracing` events and spans and installs no subscriber. The subscriber is the application's: `tracing_subscriber::fmt` for logs on stderr, an OpenTelemetry layer for traces, or both on one registry. The example is `examples/38-tracing`.
+Ulo emits `tracing` events and spans and installs no subscriber. The subscriber is the application's: `tracing_subscriber::fmt` for logs on stderr, an OpenTelemetry layer for traces, or both on one registry. The example is `examples/38-tracing`.
 
 ## One span per call
 
@@ -29,9 +29,9 @@ W3C Trace Context travels with the call. Each transport reads the incoming conte
 | RPC | the frame's headers | the frame's headers, by `RpcClient` |
 | WebSocket | the handshake headers; each message takes the connection's context as its parent | not applicable |
 
-On a broker the headers travel as the broker's own, so a consumer that is not ulo reads them.
+On a broker the headers travel as the broker's own, so a consumer that is not Ulo reads them.
 
-With no tracing exporter installed, an incoming context is passed through exactly as received: a ulo service does not break a trace that crosses it. A participant that exports spans starts the span as a child of the incoming context, or as the root of a new trace when there is none. An invalid incoming `traceparent` counts as absent and the request still succeeds.
+With no tracing exporter installed, an incoming context is passed through exactly as received, so a trace that crosses an Ulo service stays whole. A participant that exports spans starts the span as a child of the incoming context, or as the root of a new trace when there is none. An invalid incoming `traceparent` counts as absent and the request still succeeds.
 
 An outgoing call names the execution it continues. This is how the context follows a call from one service to the next:
 

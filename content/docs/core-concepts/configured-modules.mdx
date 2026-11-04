@@ -3,7 +3,7 @@ title: Configured modules
 description: Global modules, modules that take a value, and one module imported twice under two qualifiers.
 ---
 
-A module often needs a value from the application: a database URL, a feature flag. Three questions follow. How does a module take one? What if I import it twice with different values? And how do I make something visible everywhere without importing it everywhere?
+A module often needs a value from the application: a database URL, a feature flag. The module takes the value as a struct field, and two different values are two modules. `.keyed::<Q>()` imports one module twice under two qualifiers, and a global module's exports are visible without an import.
 
 This page follows `examples/07-configured-modules`.
 

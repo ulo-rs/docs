@@ -3,7 +3,7 @@ title: Dynamic and lazy modules
 description: Modules built at runtime from a value, module handles, and modules loaded after the application has started.
 ---
 
-Two situations lead here. A module's shape depends on a value known only at runtime, so there is no struct to write. Or a module is expensive and should be built only when something asks for it.
+This page covers two cases: a module whose shape depends on a value known only at runtime, so there is no struct to write, and a module that is built only when something asks for it.
 
 This page follows `examples/08-dynamic-and-lazy`.
 
@@ -32,7 +32,7 @@ pub struct AppModule {
 }
 ```
 
-`.label("FeatureModule")` sets the name reports and lookups print. What the closure captures besides the configuration value is opaque to the graph; if it matters to a module's behavior, name it with `DynamicModule::with_settings(..)` so two imports of one identity are compared on it.
+`.label("FeatureModule")` sets the name reports and lookups print. What the closure captures besides the configuration value is opaque to the graph; if it matters to a module's behaviour, name it with `DynamicModule::with_settings(..)` so two imports of one identity are compared on it.
 
 Find a dynamic module's handle by passing the same configuration:
 
@@ -110,7 +110,7 @@ assert_eq!(module.to_string(), "RoutesModule");
 
 Printed: ``cannot load RoutesModule: it declares controllers, and routes are already bound``.
 
-Other `load` failures: `LoadError::Wiring` for the module's wiring errors, `LoadError::Connect` when a construction, readiness check or init hook fails, and `LoadError::Closed` once shutdown has begun. A failed load restores the previous graph and removes the singletons it built, so a retry wires again. Loads are serialized.
+Other `load` failures: `LoadError::Wiring` for the module's wiring errors, `LoadError::Connect` when a construction, readiness check or init hook fails, and `LoadError::Closed` once shutdown has begun. A failed load restores the previous graph and removes the singletons it built, so a retry wires again. Loads are serialised.
 
 ## Running the example
 

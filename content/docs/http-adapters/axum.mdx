@@ -1,6 +1,6 @@
 ---
 title: axum
-description: Running a ulo application inside an axum server with ulo-http-axum.
+description: Running an Ulo application inside an axum server with ulo-http-axum.
 ---
 
 `ulo-http-axum` is the one tower embedding. The host hands the app a `tower::Service`, and the app is mounted with `nest_service` or `fallback_service`. It builds against axum 0.8 with the `tokio`, `http1`, `http2` and `original-uri` features, and takes the workspace MSRV, 1.88.
@@ -26,7 +26,7 @@ ulo_http_axum::run(app, &embedded, axum::serve(listener, router), ulo_runtime_to
 
 `nest_service` strips the prefix before the app sees the path. `HostLayer`, wrapped around the app's service, puts what axum keeps elsewhere into the request's extensions: a `ConnInfo` from `ConnectInfo<SocketAddr>` and the `OriginalPath` from `OriginalUri`. `Handle::service()` without the layer, as in example 21, still serves, but the app then sees no peer address.
 
-`ulo_http_axum::run` takes `axum::serve::Serve` rather than a version with graceful shutdown already attached, so the app's drain is the only shutdown owner. axum's drain has no bound of its own, and the app's `close` bound contains it.
+`ulo_http_axum::run` takes `axum::serve::Serve` rather than a version with graceful shutdown already attached, so the app's drain is the only shutdown owner. axum's drain has no bound of its own, and the app's `close` bound limits it.
 
 ## What it declares
 

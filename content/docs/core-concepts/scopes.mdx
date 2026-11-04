@@ -3,7 +3,7 @@ title: Scopes
 description: How long an instance lives, and what the container refuses when scopes conflict.
 ---
 
-A scope answers one question: when is a new instance built, and who shares it? There are three, plus the default.
+A scope sets when a new instance is built and who shares it. There are three, plus the default, `Auto`.
 
 | Scope | Declared | Lifetime |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ An execution is one HTTP request, one WebSocket message, one RPC or gRPC call, o
 
 This page follows `examples/05-scopes`.
 
-## The four scopes side by side
+## The scopes side by side
 
 The example numbers every instance from one counter, and each request reads every scope twice, through two services, so the response shows which reads reached the same instance.
 
@@ -64,7 +64,7 @@ pub struct ScopesController {
 
 What the test asserts about the response:
 
-- `singleton` and the unmarked `auto` provider: both reads see one instance, and the next request sees the same one. The two are two different instances.
+- `singleton` and the unmarked `Auto` provider: both reads see one instance, and the next request sees the same one. The two are two different instances.
 - `execution`: both reads inside a request see one instance, and each request gets its own.
 - `transient`: the two reads in one request differ, and so do the reads of the next request.
 
