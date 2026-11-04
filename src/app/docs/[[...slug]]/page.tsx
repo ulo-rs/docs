@@ -50,3 +50,7 @@ export async function generateMetadata(props: {
     description: page.data.description,
   };
 }
+
+// Every page is generated at build time, so an unknown slug answers a real 404
+// (the root not-found page) instead of a streamed 200 under the docs loader.
+export const dynamicParams = false;
