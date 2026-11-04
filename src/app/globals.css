@@ -55,7 +55,7 @@
 }
 
 /* One accent, rust, used on primary actions, eyebrows and the macro
-   attributes in code samples — nothing else.
+   attributes in code samples, and nothing else.
    --color-brand is the text-safe shade (≥4.5:1 on the page background);
    --color-rust is the logo's own rust, used only for the logo's dots and root
    module, which are shapes, not text. */
@@ -83,6 +83,17 @@ html[data-ulo-reveal='armed'] .ulo-reveal svg {
   to {
     visibility: visible;
   }
+}
+
+/* IPA: Geist Mono has no ʊ or ɔ, and a per-glyph fallback mixes two faces in
+   one transcription. The whole transcription takes Noto Sans (loaded in the
+   root layout), slightly smaller to sit at the mono's height. The system
+   faces after it cover IPA if the web font fails to load. */
+.font-ipa {
+  font-family: var(--font-ipa), "Charis SIL", "Doulos SIL", "Lucida Grande",
+    "Segoe UI", "DejaVu Sans", sans-serif;
+  font-size: 0.95em;
+  letter-spacing: 0;
 }
 
 /* Loader: the rooms light in turn from the root, one cycle every 1.2 s. */

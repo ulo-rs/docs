@@ -4,7 +4,7 @@ import { ImageResponse } from "next/og";
 
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
-export const alt = "Ulo — structure for Rust services";
+export const alt = "Ulo: structure for Rust services";
 
 const INK = "#0e0e0c";
 const BRAND = "#d0612f";
@@ -58,15 +58,15 @@ export default function OpengraphImage() {
               maxWidth: 900,
             }}
           >
-            Modules, dependency injection, and one guard/interceptor/pipe chain
-            across HTTP, WebSocket, RPC, and gRPC.
+            Modules, dependency injection, and one set of guards, interceptors
+            and error handlers across HTTP, WebSocket, RPC, gRPC and GraphQL.
           </div>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
           <div style={{ display: "flex", height: 3, width: 64, background: BRAND }} />
           <div style={{ display: "flex", fontSize: 26, color: MUTED }}>
-            axum · actix · salvo · poem · rocket — or bring your own
+            hyper · axum · actix-web · poem · rocket · salvo
           </div>
         </div>
       </div>

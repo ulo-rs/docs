@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Noto_Sans } from "next/font/google";
 import { RootProvider } from "fumadocs-ui/provider/next";
 import "./globals.css";
 
@@ -13,9 +13,19 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-const TITLE = "Ulo — a modular Rust framework for server applications";
+// For IPA only (.font-ipa). Geist has no IPA Extensions; Noto Sans has them
+// and positions combining tone marks, so the transcription renders the same
+// on every platform. Not preloaded: unicode-range fetches it only where used.
+const notoIpa = Noto_Sans({
+  variable: "--font-ipa",
+  subsets: ["latin", "latin-ext"],
+  weight: "400",
+  preload: false,
+});
+
+const TITLE = "Ulo: a modular Rust framework for server applications";
 const DESCRIPTION =
-  "Ulo organizes Rust server applications into modules, controllers, and injectable services, with guards, interceptors, and pipes on HTTP, WebSocket, RPC, and gRPC alike. Bring your own HTTP server: Axum, Actix, Salvo, Poem, and Rocket adapters ship with it.";
+  "Ulo organises Rust server applications into modules, controllers and injectable services, with one set of guards, interceptors and error handlers across HTTP, WebSocket, RPC, gRPC and GraphQL. It serves on hyper, or inside axum, actix-web, poem, rocket or salvo.";
 
 // Set NEXT_PUBLIC_SITE_URL to the deployed origin so shared links resolve the
 // OG image. Vercel supplies its own production host; localhost is the fallback
@@ -52,7 +62,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable}`}
+      className={`${geistSans.variable} ${geistMono.variable} ${notoIpa.variable}`}
       suppressHydrationWarning
     >
       <body className="flex min-h-screen flex-col antialiased">

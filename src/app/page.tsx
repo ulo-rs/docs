@@ -4,34 +4,43 @@ import { Mark } from "@/components/brand/mark";
 import { LogoRevealHero } from "@/components/brand/logo-reveal-hero";
 
 const DECLARE = `#[injectable]
-pub struct UserService;
+pub struct Notes {
+    #[injectable(default)]
+    all: Mutex<Vec<Note>>,
+}
 
-#[controller("/users")]
-pub struct UserController {
-    #[inject]
-    service: UserService,
+#[injectable]
+pub struct NotesController {
+    notes: Dep<Notes>,
 }
 
 #[routes]
-impl UserController {
-    #[get("/{id}")]
-    async fn find_one(&self, Path(id): Path<u32>) -> HttpResponse {
-        match self.service.find(id) {
-            Some(user) => HttpResponse::ok().json(json!(user)).build(),
-            None => HttpResponse::not_found().build(),
-        }
+impl NotesController {
+    #[ulo_http::post("/notes")]
+    fn create(
+        &self,
+        Valid(Json(new)): Valid<Json<NewNote>>,
+    ) -> Created<Json<Note>> {
+        let note = self.notes.add(new.title);
+        let at = format!("/notes/{}", note.id);
+        Created::at(at, Json(note))
     }
 }
 
-#[module(controllers: [UserController], providers: [UserService])]
-impl AppModule {}`;
+#[module(providers = [Notes], controllers = [NotesController])]
+pub struct NotesModule;`;
 
-const SERVE = `let mut app = UloFactory::create(AppModule).await?;
+const SERVE = `let app = App::builder(AppModule)
+    .runtime(Tokio::current())
+    .wire()?
+    .connect()
+    .await?
+    // The only line that names a server.
+    .bind(Server::new("0.0.0.0:3000"))
+    .listen()
+    .await?;
 
-// The only line that names a server.
-app.use_http_adapter(AxumAdapter::new(), ("0.0.0.0", 3000))?;
-
-app.start().await?;`;
+app.serve(shutdown_signal()).await?;`;
 
 /**
  * Attributes carry the meaning in a Ulo file, so they are the only thing
@@ -96,30 +105,35 @@ function Section({
   );
 }
 
-const ADAPTERS = [
-  { name: "ulo-http-axum", on: "axum", note: "streaming bodies, WebSocket on either port" },
-  { name: "ulo-http-actix", on: "actix-web", note: "buffered bodies, no WebSocket" },
-  { name: "ulo-http-salvo", on: "salvo", note: "streaming bodies, WebSocket on either port" },
-  { name: "ulo-http-poem", on: "poem", note: "streaming bodies, WebSocket on either port" },
-  { name: "ulo-http-rocket", on: "rocket", note: "same-port WebSocket, binds its own socket" },
+const SERVERS = [
+  { name: "ulo-http-hyper", on: "hyper", note: "the reference server. It owns its sockets, with TLS, h2c and header timeouts set on it" },
+  { name: "ulo-http-axum", on: "axum", note: "a tower::Service, mounted with nest_service or fallback_service" },
+  { name: "ulo-http-actix", on: "actix-web", note: "an HttpServiceFactory. No WebSocket upgrades on the HTTP port" },
+  { name: "ulo-http-poem", on: "poem", note: "a poem::Endpoint, mounted with Route::nest" },
+  { name: "ulo-http-rocket", on: "rocket", note: "catch-all routes, one per method" },
+  { name: "ulo-http-salvo", on: "salvo", note: "a salvo::Handler, nested or as the catch-all goal" },
 ];
 
 const TRANSPORTS = [
   {
     name: "HTTP",
-    detail: "Controllers, extractors, SSE. Middleware runs before routing, so it sees 404s and upgrades.",
+    detail: "Controllers, extractors and SSE. Unscoped middleware runs before routing and sees requests no route matches.",
   },
   {
     name: "WebSocket",
-    detail: "Gateways with message handlers, rooms, and broadcasting. Same port as HTTP, or its own.",
+    detail: "Gateways with message handlers, rooms and cross-process broadcast, on the HTTP port or a port of their own.",
   },
   {
     name: "RPC",
-    detail: "Pattern-matched handlers over TCP, UDP, NATS, Redis, RabbitMQ, MQTT, or Kafka.",
+    detail: "Pattern-matched handlers over TCP, UDP, NATS, Redis, RabbitMQ, MQTT or Kafka.",
   },
   {
     name: "gRPC",
-    detail: "Contract-first services on tonic, all four streaming modes. Guards and interceptors apply; pipes do not.",
+    detail: "Contract-first services from a .proto file, dispatched by path to ordinary controllers.",
+  },
+  {
+    name: "GraphQL",
+    detail: "async-graphql or juniper, over HTTP, with subscriptions over a WebSocket gateway.",
   },
 ];
 
@@ -151,17 +165,18 @@ export default function Home() {
       <section className="flex flex-col gap-7 pb-14 pt-10">
         <div className="flex flex-col gap-4">
           <LogoRevealHero className="w-full max-w-[360px] text-fd-foreground" />
-          <p className="font-mono text-xs tracking-wide text-fd-muted-foreground">
-            ụlọ is Igbo for house. Its modules are rooms.
+          <p className="font-mono text-xs leading-relaxed tracking-wide text-fd-muted-foreground">
+            ụlọ (<span className="font-ipa">/ʊ́lɔ̀/</span>, oo-law) is Igbo for house.
           </p>
         </div>
         <h1 className="max-w-[18ch] text-4xl font-semibold leading-[1.08] tracking-tight text-balance sm:text-5xl">
           Structure for Rust services.
         </h1>
         <p className="max-w-[58ch] text-lg leading-relaxed text-fd-muted-foreground">
-          Ulo organizes an application into modules, controllers, and injectable
-          services, then runs every request through the same guard, interceptor,
-          and pipe chain. It is not an HTTP server — you keep that choice.
+          Ulo organises an application into modules, controllers and injectable
+          services. Every call, on every transport, passes the same guards,
+          interceptors and error handlers. The HTTP server is a crate chosen in{" "}
+          <code className="font-mono text-base">main</code>.
         </p>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -178,30 +193,30 @@ export default function Home() {
             Coming from NestJS
           </Link>
           <code className="rounded-lg border bg-fd-card px-3 py-2 font-mono text-sm text-fd-muted-foreground">
-            cargo add ulo ulo-http-axum
+            {'ulo = "0.1.0-alpha.2"'}
           </code>
         </div>
       </section>
 
       <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
-        <Code code={DECLARE} label="src/app/users.rs" />
+        <Code code={DECLARE} label="src/notes.rs" />
         <Code code={SERVE} label="src/main.rs" />
       </div>
 
       <Section
-        eyebrow="Adapters"
-        title="One API, five servers."
-        lede="Application code never names the adapter. It is registered at runtime and held as a boxed trait object, so swapping the server underneath is a one-line change — and writing a sixth is a trait impl."
+        eyebrow="Servers"
+        title="A server crate, or the framework you already run."
+        lede="ulo-http-hyper owns its sockets. The five embedding crates mount the application inside a host framework, which keeps its own routes and middleware. Controllers move between the two without change, and one conformance suite holds every crate to hyper's behaviour."
       >
         <ul className="flex flex-col divide-y rounded-xl border">
-          {ADAPTERS.map((a) => (
+          {SERVERS.map((a) => (
             <li
               key={a.name}
               className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3"
             >
               <span className="font-mono text-sm text-brand">{a.name}</span>
               <span className="text-sm text-fd-muted-foreground">
-                on {a.on} — {a.note}
+                on {a.on}: {a.note}
               </span>
             </li>
           ))}
@@ -211,7 +226,7 @@ export default function Home() {
       <Section
         eyebrow="Transports"
         title="The same chain, wherever the request came from."
-        lede="Guards, interceptors, pipes, and error handlers are generic over the context type. One struct can implement a trait for several transports and serve all of them."
+        lede="Guards, interceptors and error handlers are generic over the transport. One struct can implement a trait for several transports and serve all of them."
       >
         <div className="grid gap-4 sm:grid-cols-2">
           {TRANSPORTS.map((t) => (
@@ -224,18 +239,18 @@ export default function Home() {
       </Section>
 
       <Section
-        eyebrow="Around it"
-        title="The parts an application needs anyway."
-        lede="Each ships as its own crate and registers as a module, so nothing you skip is compiled in."
+        eyebrow="Integrations"
+        title="Configuration, data, health and tooling."
+        lede="Each ships as its own crate and registers as a module. A crate the application does not depend on is not compiled in."
       >
         <div className="grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
           {[
-            ["Databases", "SeaORM, SQLx, Diesel, MongoDB, Redis, and Prisma, each with a startup reachability check"],
-            ["Configuration", "typed config from env or file, validated at load"],
-            ["Health checks", "HTTP, memory, and disk indicators behind one endpoint"],
-            ["GraphQL", "async-graphql or juniper, with WebSocket subscriptions"],
-            ["CLI", "ulo new, ulo generate resource, and a watching ulo dev"],
-            ["Lifecycle", "init and shutdown hooks, and a graceful drain you control"],
+            ["Databases", "SeaORM, SQLx, Diesel, MongoDB and Redis, each checked for reachability at startup"],
+            ["Configuration", "defaults, files, the environment and explicit values layered into one typed value, checked by wire()"],
+            ["Health checks", "liveness, readiness and startup probes over HTTP and gRPC, fed by checks any module contributes"],
+            ["Testing", "TestApp with provider overrides, and a clock a test can replace for timeouts and retries"],
+            ["CLI", "ulo new, ulo generate and a watching ulo dev"],
+            ["Lifecycle", "init, bootstrap and shutdown hooks, and a drain window for in-flight executions"],
           ].map(([name, detail]) => (
             <div key={name} className="flex flex-col gap-0.5 border-t pt-3">
               <span className="font-medium">{name}</span>
@@ -247,18 +262,18 @@ export default function Home() {
 
       <section className="flex flex-col items-start gap-4 border-t py-14">
         <h2 className="text-2xl font-semibold tracking-tight">
-          Build the thing.
+          Quick start
         </h2>
         <p className="max-w-[58ch] text-fd-muted-foreground">
-          The quick start goes from an empty directory to a running API with a
-          controller, a service, and a wired module.
+          The quick start goes from an empty directory to a running route, then
+          adds a service, typed requests and validation.
         </p>
         <div className="flex flex-wrap gap-3">
           <Link
             href="/docs/getting-started/quick-start"
             className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-brand-foreground transition-opacity hover:opacity-90"
           >
-            Quick start
+            Start
           </Link>
           <Link
             href="/docs"

@@ -26,7 +26,7 @@ import {
  * The server renders the finished lockup. The inline script in
  * <LogoRevealArm /> marks <html data-ulo-reveal="armed"> before first paint
  * when the reveal should play, which hides the static frame until this
- * component takes over — so there is no flash of the end state. A CSS
+ * component takes over, so there is no flash of the end state. A CSS
  * fallback un-hides it if hydration never happens.
  *
  * Frames are written straight to the SVG attributes rather than through React
@@ -238,7 +238,7 @@ export function LogoReveal({ className }: { className?: string }) {
     <button
       type="button"
       onClick={replay}
-      aria-label="ulo — play the logo animation"
+      aria-label="Play the ulo logo animation"
       className={`ulo-reveal block cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-8 focus-visible:outline-fd-ring ${className ?? ""}`}
     >
       <svg ref={svgRef} viewBox={LOCKUP_VIEWBOX} className="block h-auto w-full overflow-visible" aria-hidden>

@@ -7,12 +7,12 @@ import type { SVGProps } from "react";
  * reveal, favicon, Open Graph image) so they cannot drift apart.
  */
 
-/** Mark A — the roof chevron over a lowercase u. Stroked at 9 units. */
+/** Mark A: the roof chevron over a lowercase u. Stroked at 9 units. */
 export const ROOF = "M14 46 L50 16 L86 46";
 export const U = "M30 46 V64 A20 20 0 0 0 70 64 V46";
 export const STROKE = 9;
 
-/** Mark B — the house of modules. The first block is the root module. */
+/** Mark B: the house of modules. The first block is the root module. */
 export const HOUSE_ROOF = "50,8 90,44 10,44";
 export const ROOMS = [
   { id: "root", x: 22, y: 50 },
