@@ -48,7 +48,7 @@ watchexec -r -e rs,toml -- cargo run
 
 [bacon](https://dystroy.org/bacon/) is a terminal UI built around compile feedback. `bacon run` rebuilds and restarts the application on save, and plain `bacon` runs `cargo check` on save.
 
-Neither holds the socket, so the port is refused during a rebuild.
+Neither holds the socket, so connections are refused during a rebuild.
 
 ## Faster rebuilds
 

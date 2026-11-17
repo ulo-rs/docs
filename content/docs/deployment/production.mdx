@@ -70,11 +70,11 @@ A handler can end its own work early by awaiting `ExecutionRef::draining()` (the
 
 ### Sizing the timeouts
 
-`drain_timeout` bounds step 3. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period, after which the process is killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, so the example uses 25. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
+`drain_timeout` bounds step 3. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period. The process is then killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, so the example uses 25. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
 
 ### The exit status
 
-`serve` returns `Result<Shutdown, ShutdownError>`. `Shutdown` holds the trigger's `signal`, the count of `abandoned` executions and `terminal_skipped`. Abandoned executions alone do not make the result an `Err`. A failure in the sequence does: a hook that timed out or panicked, a server whose `close` failed, or a server whose `serve` ended while the application was running. Because `main` in the examples returns `Result` and ends with `app.serve(..).await?`, such a shutdown exits non-zero.
+`serve` returns `Result<Shutdown, ShutdownError>`. `Shutdown` carries the trigger's `signal`, the count of `abandoned` executions and `terminal_skipped`. Abandoned executions alone do not make the result an `Err`. A failure in the sequence does: a hook that timed out or panicked, a server whose `close` failed, or a server whose `serve` ended while the application was running. Because `main` in the examples returns `Result` and ends with `app.serve(..).await?`, such a shutdown exits non-zero.
 
 A server that dies at runtime starts the same sequence a signal would. The healthy servers drain, and `serve` returns `Err` naming the dead transport. `examples/10-shutdown` exercises this with a hand-written server (`src/dying.rs`).
 
@@ -102,7 +102,7 @@ When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness fa
 
 ## Load limits
 
-Each server bounds the calls it holds in flight. `max_inflight` defaults to 1,024 on the HTTP, gRPC and RPC servers, and `Count::Unlimited` removes the bound. A call over the limit is refused with a hint for when to retry, taken from the server's `shed_retry_after` (one second when unset): HTTP answers `503` with `Retry-After` before routing, gRPC answers UNAVAILABLE with `grpc-retry-pushback-ms`, and an RPC request is answered `unavailable` with a `RetryAfter` detail. An RPC event over the bound has no reply to carry one and is left unacknowledged for the broker to redeliver, and a link with native backpressure (AMQP, Kafka) stops taking messages instead. `max_body`, `header_timeout` and `handshake_timeout` are further HTTP `Server` options; see [HTTP Servers](/docs/http-adapters).
+Each server bounds the calls it holds in flight. `max_inflight` defaults to 1,024 on the HTTP, gRPC and RPC servers, and `Count::Unlimited` removes the bound. A call over the limit is refused with a hint for when to retry, taken from the server's `shed_retry_after` (one second when unset): HTTP answers `503` with `Retry-After` before routing, gRPC answers UNAVAILABLE with `grpc-retry-pushback-ms`, and an RPC request is answered `unavailable` with a `RetryAfter` detail. An RPC event over the bound has no reply to carry one and is left unacknowledged for the broker to redeliver. A link with native backpressure (AMQP, Kafka) stops taking messages instead. `max_body`, `header_timeout` and `handshake_timeout` are further HTTP `Server` options; see [HTTP Servers](/docs/http-adapters).
 
 ## systemd
 

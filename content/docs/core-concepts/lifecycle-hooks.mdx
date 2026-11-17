@@ -9,7 +9,7 @@ This page follows `examples/09-lifecycle`. Its `main` connects, closes and print
 
 ## The five hooks
 
-A hook is a trait you implement on an injectable type. `#[injectable]` registers whichever of the five the type implements; there is no marker attribute.
+A hook is a trait you implement on an injectable type. `#[injectable]` registers whichever of the five the type implements. There is no marker attribute.
 
 | Trait | Method | Runs |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ Cache shutdown (done)
 - Init hooks follow dependencies and not the order the providers were written. The example's test registers `Report` before `Store`, and `Store init` still runs first.
 - On one binding, trait hooks run first, then closure hooks in the order written.
 
-The first failure in `connect()` stops the walk. Nothing built so far gets a destroy or shutdown hook; the instances drop and release their resources.
+The first failure in `connect()` stops the walk. Nothing built so far gets a destroy or shutdown hook. The instances drop and release their resources.
 
 ## Hooks are for singletons
 

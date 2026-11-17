@@ -95,7 +95,7 @@ error[E0277]: the trait bound `ServeDir: Layer<ulo_http::Service>` is not satisf
 
 `layer_fn` is the adapter from `|inner| service_around(inner)` to a `Layer`.
 
-**Without `call_fallback_on_method_not_allowed(true)`, every `POST` route answers 405.** Run without the option, `POST /api/orders` answered `405 Method Not Allowed` with `allow: GET,HEAD` and the handler never ran. So did a `PUT` to a path no route matches. The 405 is a response the layer built, and the pre-dispatch stage hands such a response on as it is, so error handlers never see it.
+**Without `call_fallback_on_method_not_allowed(true)`, every `POST` route answers 405.** Run without the option, `POST /api/orders` answered `405 Method Not Allowed` with `allow: GET,HEAD` and the handler never ran. A `PUT` to a path no route matches did the same. The 405 is a response the layer built, and the pre-dispatch stage hands such a response on as it is, so error handlers never see it.
 
 **A file shadows a route.** The layer runs first. With `public/index.html` present, `GET /` answered the file (`content-type: text/html`) and the `#[ulo_http::get("/")]` handler did not run.
 

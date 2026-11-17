@@ -15,14 +15,14 @@ The `.proto` is the contract. A handler whose message types or call shape differ
 | `ulo-grpc` | the transport: `Server`, `#[ulo_grpc::method]`, status mapping, health, reflection, client modules |
 | `ulo-health-grpc` | optional: drives `grpc.health.v1` from the application's readiness |
 
-The crate that runs the build step also depends on `tonic` (features `channel` and `codegen`), `tonic-prost` and `prost`, because the generated code names them. Rust 1.88 is enough. gRPC runs on tokio, since tonic is tokio-only; an app on another runtime fails `listen()` at the gRPC server.
+The crate that runs the build step also depends on `tonic` (features `channel` and `codegen`), `tonic-prost` and `prost`, because the generated code names them. Rust 1.88 is enough. gRPC runs on tokio, since tonic is tokio-only. An app on another runtime fails `listen()` at the gRPC server.
 
 ## How the pieces fit
 
 1. `build.rs` compiles the proto with `ulo_build::configure().compile(..)`.
 2. `ulo_grpc::include_proto!("pkg.v1")` includes the generated code, markers included.
 3. `#[ulo_grpc::method(pb::service::Method)]` binds a handler to a marker.
-4. `ulo_grpc::Server::new(addr)` serves them; any gRPC client reaches the result.
+4. `ulo_grpc::Server::new(addr)` serves them. Any gRPC client reaches the result.
 
 gRPC serves on its own port. Nothing routes an `application/grpc` request that arrives on an HTTP server's port to it.
 

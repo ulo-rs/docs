@@ -21,11 +21,11 @@ use ulo_db_sqlx::sqlx::{self, PgPool};
 use ulo_db_sqlx::{Postgres, SqlxModule};
 ```
 
-`ulo-db-seaorm` shares the same SQLx. A second copy of SQLx in the build is a different type with the same path, which `Dep<PgPool>` cannot find, and `wire()` reports it as a missing binding whose help names the same type from two versions of its crate. `cargo tree -d` lists the copies.
+`ulo-db-seaorm` shares the same SQLx. A second copy of SQLx in the build is a different type with the same path, which `Dep<PgPool>` cannot find. `wire()` reports it as a missing binding whose help names the same type from two versions of its crate. `cargo tree -d` lists the copies.
 
 ## Options
 
-The section the module reads holds:
+The section the module reads contains:
 
 | Key | Default | Meaning |
 | --- | --- | --- |

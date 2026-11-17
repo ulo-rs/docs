@@ -41,7 +41,7 @@ pub struct ApiModule;
 pub struct AppModule;
 ```
 
-`engine_from(ApiModule)` names the module that binds and exports `dyn Engine`. `GraphqlModule` imports it. A module sees its own bindings, its imports' exports and the globals' exports, and `AppModule`, which imports `GraphqlModule`, is none of those, so without `engine_from` the engine would have to be exported from a global module.
+`engine_from(ApiModule)` names the module that binds and exports `dyn Engine`. `GraphqlModule` imports it. A module sees its own bindings, its imports' exports and the globals' exports. `AppModule`, which imports `GraphqlModule`, is none of those, so without `engine_from` the engine would have to be exported from a global module.
 
 ```bash
 cargo run -p ex-31-graphql
@@ -82,7 +82,7 @@ async fn notes(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<String>> {
 }
 ```
 
-The engine resolves the context in the module that binds the engine, so the context need not be exported. `dep::<T>` resolves with the visibility of the module that serves the endpoint, which is why `Notes` is in the `exports` list above. The context's binding is read at each call and not checked when the application wires: a context that is not bound fails every call with a logged error and a 500 answer.
+The engine resolves the context in the module that binds the engine, so the context need not be exported. `dep::<T>` resolves with the visibility of the module that serves the endpoint. That is why `Notes` is in the `exports` list above. The context's binding is read at each call and not checked when the application wires: a context that is not bound fails every call with a logged error and a 500 answer.
 
 A context built in the call's execution can read `Option<Dep<RequestHead>>`, which is `Some` over HTTP and `None` over the subscription gateway and RPC.
 

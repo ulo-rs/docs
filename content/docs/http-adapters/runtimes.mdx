@@ -79,4 +79,4 @@ hyper depends on tokio with its `sync` feature, for a channel inside its upgrade
 
 ## Other runtimes
 
-`ulo-server-hyper` holds the accept loop that `ulo-http-hyper`, `ulo-ws-hyper` and the gRPC server share. A new runtime supplies a `Runtime` and a `Listener`; see [Writing a server crate](/docs/http-adapters/writing-a-server).
+`ulo-server-hyper` implements the accept loop that `ulo-http-hyper`, `ulo-ws-hyper` and the gRPC server share. A new runtime supplies a `Runtime` and a `Listener`; see [Writing a server crate](/docs/http-adapters/writing-a-server).

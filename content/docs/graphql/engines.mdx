@@ -3,7 +3,7 @@ title: Engines
 description: What async-graphql and juniper share under the Engine trait, and the places they differ.
 ---
 
-An engine adapter implements `ulo_graphql::Engine` for a schema and a context type, and is bound under the key `dyn Engine`. Everything above it, the endpoint, the gateway and the playground, is the same for both.
+An engine adapter implements `ulo_graphql::Engine` for a schema and a context type, and is bound under the key `dyn Engine`. Everything that uses it, the endpoint, the gateway and the playground, is the same for both.
 
 | | `ulo-graphql-async-graphql` | `ulo-graphql-juniper` |
 | --- | --- | --- |

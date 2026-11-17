@@ -98,7 +98,7 @@ impl Guard<Ws> for Stamp {
 }
 ```
 
-A guard that returns `Ok(false)` or an error answers the error envelope; the connection stays open.
+A guard that returns `Ok(false)` or an error answers the error envelope. The connection stays open.
 
 ## Connect guards, `OnConnect` and the session
 
@@ -148,7 +148,7 @@ Two rules this example demonstrates:
 
 `ConnectRefused` carries a close code and a reason. `ConnectRefused::kind(kind, reason)` maps an `ErrorKind` to a code through `CloseCode::of_kind`: `Unauthorized` to 3000, `Forbidden` to 3003, `Timeout` to 3008, `BadRequest`, `NotFound`, `Conflict` and `Unprocessable` to 1008, `TooManyRequests` and `Unavailable` to 1013, and every other kind to 1011. The [close-code table](/docs/websocket/limits-and-shutdown#close-codes) lists the reasons. `ConnectRefused::code(code, reason)` takes a `CloseCode` and sets it explicitly, as graphql-transport-ws does with 4401. It returns a `Result` and refuses a reason over 123 bytes with `CloseCodeError`. `CloseCode::new(u16)` refuses, with the same error, 1004, 1005, 1006 and 1015, the unassigned 1016 to 2999 and anything outside 1000 to 4999.
 
-A failing connect guard refuses the same way. By default the refusal is a close frame after the 101, the one a browser can read. `refuse = handshake` answers before the upgrade with the status and headers HTTP gives the error, for non-browser clients and proxy logs: `Unauthorized` is 401 with the `WWW-Authenticate` of the error or, when it names none, the `challenge` of the HTTP server or embedding serving the port (`Bearer` unset), or `Bearer` on a gateway's own port, `Forbidden` 403, `TooManyRequests` 429 and `Unavailable` 503, each with `Retry-After` when the error carries a `RetryAfter` detail, and `WithHttpStatus` overrides the status. A connection over `max_connections` and a connect during the drain are 503 with `Retry-After`: the HTTP server's `shed_retry_after` on its port, one second on a gateway's own port. A refusal written with `ConnectRefused::code` has no kind and answers 403.
+A failing connect guard refuses the same way. By default the refusal is a close frame after the 101, the one a browser can read. `refuse = handshake` answers before the upgrade with the status and headers HTTP gives the error, for non-browser clients and proxy logs. `Unauthorized` is 401 with the `WWW-Authenticate` of the error or, when it names none, the `challenge` of the HTTP server or embedding serving the port (`Bearer` unset), or `Bearer` on a gateway's own port, `Forbidden` 403, `TooManyRequests` 429 and `Unavailable` 503, each with `Retry-After` when the error carries a `RetryAfter` detail. `WithHttpStatus` overrides the status. A connection over `max_connections` and a connect during the drain are 503 with `Retry-After`: the HTTP server's `shed_retry_after` on its port, one second on a gateway's own port. A refusal written with `ConnectRefused::code` has no kind and answers 403.
 
 ## `OnDisconnect` and `AfterInit`
 

@@ -3,7 +3,7 @@ title: Message handlers with DI
 description: What a WebSocket handler can take as parameters and return, and how dependencies reach a gateway.
 ---
 
-A gateway is a `#[controller]`. Its fields are filled by DI, and each message handler is a method that runs in a fresh execution (one message, see [Scopes](/docs/core-concepts/scopes)), so execution-scoped providers are built per message.
+A gateway is a `#[controller]`. Its fields are filled by DI. Each message handler is a method that runs in a fresh execution (one message, see [Scopes](/docs/core-concepts/scopes)), so execution-scoped providers are built per message.
 
 ## Dependencies
 

@@ -5,7 +5,7 @@ description: A mapping from NestJS constructs to Ulo's, a small NestJS controlle
 
 Ulo takes its architecture from NestJS: modules own controllers and providers, dependencies arrive through a container, and a request passes guards and interceptors on its way to a handler. A NestJS developer already knows how an Ulo application is laid out.
 
-What changes is the language and what the compiler can check. Decorators become attribute macros, classes become structs, injection tokens become types, and the whole module graph is validated before the first instance exists. This page has the map, a port of one controller, and the differences that produce wrong code when a NestJS habit is carried over.
+What changes is the language and what the compiler can check. Decorators become attribute macros, classes become structs, injection tokens become types, and the whole module graph is validated before the first instance exists.
 
 ## The map
 
@@ -163,7 +163,7 @@ impl NotesController {
 pub struct AppModule;
 ```
 
-- The constructor parameter becomes a `Dep<Notes>` field. `Dep<T>` is a shared `Arc<T>`, not a copy.
+- The constructor parameter becomes a `Dep<Notes>` field. `Dep<T>` holds a shared `Arc<T>`, and cloning it clones the pointer.
 - `ParseIntPipe` has no counterpart: `Path<u32>` parses, and a segment that does not parse is a client error before the handler runs.
 - The DTO class and `ValidationPipe` become a struct with `#[derive(Validate)]`, wrapped in `Valid<..>` at the parameter.
 - `throw new NotFoundException` becomes returning the error. `Classify` maps a domain error to an `ErrorKind`, and the transport renders it (a 404 `application/problem+json` on HTTP).
@@ -187,7 +187,7 @@ An injection point is its type: `Dep<T>`, `Dep<dyn Trait>`, `Option<Dep<T>>`, `M
 
 `can_activate` returns `Ok(true)` to admit and `Ok(false)` to refuse. A refusal reaches the error handlers as a `GuardRejected` and renders `403` on HTTP when no handler claims it. A guard that wants another status returns its own error: `Err(CallError::unauthorized("Bearer").into())` is a `401` with a `WWW-Authenticate` challenge. `can_activate` is `async`, so verification and lookups run inline.
 
-### Errors are values, and the error handlers see all of them
+### Every error passes the error handlers
 
 A handler returns `Result<T, E>` where `E` implements `Classify` or is a `CallError`. The error goes through the error handlers, method tier first, then controller, then global, before the transport renders it. An error that no handler claims renders from its `ErrorKind`, and an `ErrorHandler` changes that rendering. A panic in a guard, interceptor or handler is caught and becomes an `Internal` error through the same handlers.
 
@@ -212,9 +212,9 @@ An `execution`-scoped provider is built once per execution: one HTTP request, on
 
 `Ext<T>` and the execution scope are the counterpart of `nestjs-cls`: a value written once per request, by a guard or middleware, is read anywhere below it without being passed as an argument.
 
-### Startup is phases, and shutdown needs a signal
+### Startup is in phases
 
-There is no `app.listen(port)`. The application is built, wired, connected, bound to servers, listened and served in separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` finishes, and `serve` finishes on the signal future it was given, so a binary that passes no signal future has nothing to drain on. See [Deployment](/docs/deployment).
+There is no `app.listen(port)`. Building, wiring, connecting, binding servers, listening and serving are separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` returns, and `serve` returns when its signal future resolves or `close` is called. See [Deployment](/docs/deployment).
 
 ### Macros are optional
 

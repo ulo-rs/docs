@@ -22,7 +22,7 @@ serde_json = "1"
 
 ## Cedar or Casbin
 
-Cedar was chosen. Both decide synchronously, so either sits in a `Guard` with no runtime concern at the call. Cedar's `PolicySet` and `Entities` build with plain constructors, as `Authorize::new` shows. Casbin's `CoreApi::new` is `async` and its Cargo features select a runtime (`runtime-tokio` or `runtime-async-std`), which the application's runtime choice has to agree with; that was read from its source and manifest and not exercised here. The deciding difference for a framework with several transports is the policy language: Cedar denies by default and a `forbid` overrides every `permit`, which the payroll policy below relies on and the run confirmed. 
+Cedar was chosen. Both decide synchronously, so either works in a `Guard` with no runtime concern at the call. Cedar's `PolicySet` and `Entities` build with plain constructors, as `Authorize::new` shows. Casbin's `CoreApi::new` is `async` and its Cargo features select a runtime (`runtime-tokio` or `runtime-async-std`), which the application's runtime choice has to agree with. That was read from its source and manifest and not exercised here. The deciding difference for a framework with several transports is the policy language: Cedar denies by default and a `forbid` overrides every `permit`, which the payroll policy below relies on and the run confirmed.
 
 ## The code
 
@@ -191,7 +191,7 @@ async fn cedar_decides_each_call_from_the_principal_and_the_declared_action() {
 
 ## Failure modes
 
-- Anything Cedar does not permit is denied, so an unknown principal (`eve`) and a handler with no `Needs` both answer 403. A handler that someone forgets to annotate is closed, not open.
+- Anything Cedar does not permit is denied, so an unknown principal (`eve`) and a handler with no `Needs` both answer 403. A handler that someone forgets to annotate stays closed.
 - An error building the request, such as an action name that is not a valid identifier, comes out of `can_activate` as `Err` and renders as an internal error. A guard that returns `Ok(false)` renders 403.
 - The RPC controller has no stage writing `Principal`, so every message to it is refused until the application adds one. The guard does not know how an RPC caller authenticates.
 - Cedar evaluates against the entities passed in. A stale entity set grants what the store no longer does. Load group membership at the freshness the application needs.

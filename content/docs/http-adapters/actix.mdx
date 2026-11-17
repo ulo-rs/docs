@@ -29,17 +29,17 @@ ulo_http_actix::run(app, &embedded, host, ulo_runtime_tokio::shutdown_signal()).
 ## What it declares
 
 - **No WebSocket upgrades.** A gateway on the HTTP port is refused at `listen`. A gateway declared [`port = own`](/docs/websocket/separate-port) is served by `ulo-ws-hyper`, which works beside any host.
-- **The app strips the prefix.** `web::scope` leaves the path whole, so the adapter declares `without_strips_prefix` and the app removes the `nested_at` prefix.
+- **The app strips the prefix.** `web::scope` leaves the path whole. The adapter declares `without_strips_prefix`, and the app removes the `nested_at` prefix.
 - **No host extensions.** A value in actix's request store reaches the app only through a `forward` copy over `HttpRequest`.
 - No miss forwarding and no TLS information.
 - **Request payload pumped through a channel.** actix's payload is not `Send` and the app's body is, so a worker-local task pumps it through a bounded channel.
-- **No close signal for a call in progress.** actix-http keeps running a call whose connection the peer closed, or whose HTTP/2 stream it reset, until the call answers, and a handler gets no signal of it beyond a request body still arriving ending with an error. The adapter declares `without_pending_close` and `without_pending_reset`.
+- **No close signal for a call in progress.** actix-http keeps running a call whose connection the peer closed, or whose HTTP/2 stream it reset, until the call answers. A handler gets no signal of it beyond a request body still arriving ending with an error. The adapter declares `without_pending_close` and `without_pending_reset`.
 - A dropped response body is observed at the next failed write, so an idle stream is not cancelled until it has something to send.
 - `OriginalPath` is a built-in forward, read from `req.path()`. Of the app's response extensions, only `Routing` is copied into actix's own store.
 
 ## Drain
 
 - **A request whose head is still arriving** gets a closed connection rather than the app's 503. From actix-web 4.15 actix's graceful stop reaches every HTTP/1 connection, and one with no complete request in progress closes at once. A request pipelined behind one in flight is dropped the same way.
-- **HTTP/2** is `DrainHttp2::Reset`. The adapter builds actix-web without its `http2` feature, so on its own it serves HTTP/1.1. Cargo unifies features: any crate in the application that enables actix-web's `http2` turns it on here, and a server listening with `listen_auto_h2c` or over TLS with ALPN then serves HTTP/2. actix sends such a connection no GOAWAY. It stays open, its requests answered 503 by the draining app, until `shutdown_timeout` resets it, and the app's `close` takes the whole window while one is open.
+- **HTTP/2** is `DrainHttp2::Reset`. The adapter builds actix-web without its `http2` feature, so on its own it serves HTTP/1.1. Cargo unifies features: any crate in the application that enables actix-web's `http2` turns it on here, and a server listening with `listen_auto_h2c` or over TLS with ALPN then serves HTTP/2. actix sends such a connection no GOAWAY. It stays open until `shutdown_timeout` resets it, and the draining app answers its requests 503. The app's `close` takes the whole window while one is open.
 
 The `conformance-http2` feature exists for the conformance suite only. An application serving HTTP/2 enables actix-web's `http2` itself.

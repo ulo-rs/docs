@@ -3,7 +3,7 @@ title: Deadlines
 description: How a caller's remaining time travels with an RPC call, and what the callee does when it runs out.
 ---
 
-A deadline is the instant by which a caller stops waiting. A call made `.within` an execution sends what is left of that execution's deadline to the callee as the reserved header `deadline-ms`. The callee opens its own execution with that much time, so it stops when its caller gives up. This page follows `examples/27-rpc-deadlines`: a gateway calls a pricing service.
+A deadline is the instant by which a caller stops waiting. A call made `.within` an execution sends what is left of that execution's deadline to the callee as the reserved header `deadline-ms`. The callee opens its own execution with that much time and stops when its caller gives up. This page follows `examples/27-rpc-deadlines`: a gateway calls a pricing service.
 
 ## Forwarding a deadline
 

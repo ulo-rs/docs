@@ -9,7 +9,7 @@ The TCP link needs no broker. A server binds an address and a client connects to
 app.bind(ulo_rpc::Server::new(ulo_rpc_tcp::Tcp::new("0.0.0.0:7000")));
 ```
 
-Each frame is a 4-byte big-endian length followed by the frame. Calls are multiplexed by `id` over one connection, so one client connection carries any number of concurrent calls, and frames are ordered per connection. Every call shape is supported.
+Each frame is a 4-byte big-endian length followed by the frame. Calls are multiplexed by `id` over one connection, so one client connection carries any number of concurrent calls. Frames are ordered per connection. Every call shape is supported.
 
 ## Settings
 
@@ -44,10 +44,10 @@ At the drain the listener closes and every connection, including one registered 
 
 ## `ulo-rpc-tcp-smol`
 
-`ulo_rpc_tcp_smol::Tcp` is the same wire over `async-net` sockets, with `futures-rustls` for TLS, for apps on `ulo_runtime_smol::Smol`. No tokio is involved. A client of either link talks to a server of the other. `with_runtime(runtime)` puts the link's tasks on another runtime. It has `new`, `tls`, `codec` and `max_frame`.
+`ulo_rpc_tcp_smol::Tcp` is the same wire over `async-net` sockets, with `futures-rustls` for TLS, for apps on `ulo_runtime_smol::Smol`. No tokio is involved. A client of either link talks to a server of the other. `with_runtime(runtime)` puts the link's tasks on another runtime. The smol link has `new`, `tls`, `codec` and `max_frame`.
 
 ```rust
 app.bind(ulo_rpc::Server::new(ulo_rpc_tcp_smol::Tcp::new("0.0.0.0:7000")));
 ```
 
-`ulo-rpc-tcp-core` holds the wire both crates share. It is for link authors; an application depends on one of the two links.
+`ulo-rpc-tcp-core` implements the wire both crates share. It is for link authors; an application depends on one of the two links.

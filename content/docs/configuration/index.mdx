@@ -3,7 +3,7 @@ title: Configuration
 description: Layer defaults, files, the environment and explicit values into one typed value, and have wire() report every problem with its source.
 ---
 
-`ulo-config` builds a `Config` in `main` from sources the application names. Each source overrides the ones before it. The `Config` is handed to the modules that read it, and every problem in it is reported by `wire()`, the phase that builds the container (see [Application phases](/docs/core-concepts/application-phases)), in one report, with the field's path and the file and line, or the variable, that supplied the value.
+`ulo-config` builds a `Config` in `main` from sources the application names. Each source overrides the ones before it. The `Config` is handed to the modules that read it. `wire()`, the phase that builds the container (see [Application phases](/docs/core-concepts/application-phases)), reports every problem in it in one report, with the field's path and the file and line, or the variable, that supplied the value.
 
 ```toml title="Cargo.toml"
 [dependencies]

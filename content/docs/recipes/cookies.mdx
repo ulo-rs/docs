@@ -77,7 +77,7 @@ pub fn builder() -> AppBuilder {
 
 ## What each seam does
 
-`CookieManagerLayer::new()` parses the `cookie` request header and, after the inner service answers, writes every added or removed cookie as `set-cookie`. `Cookies` is `Clone + Send + Sync`, which `.adopt::<Cookies>()` requires; adopting makes it available as `Ext<Cookies>` to guards and execution-scoped services. A handler takes it as `Host<Cookies>`, the extractor for a value a layer put in the request.
+`CookieManagerLayer::new()` parses the `cookie` request header and, after the inner service answers, writes every added or removed cookie as `set-cookie`. `Cookies` is `Clone + Send + Sync`, which `.adopt::<Cookies>()` requires. Adopting makes it available as `Ext<Cookies>` to guards and execution-scoped services. A handler takes it as `Host<Cookies>`, the extractor for a value a layer put in the request.
 
 The signing `Key` is a singleton the module registers with `m.value(..)` and exports. `PrefsController` injects it as `Dep<Key>`, and `cookies.signed(&key)` returns a jar whose `add` signs and whose `get` verifies.
 

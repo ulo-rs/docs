@@ -64,7 +64,7 @@ pub struct ScopesController {
 
 What the test asserts about the response:
 
-- `singleton` and the unmarked `Auto` provider: both reads see one instance, and the next request sees the same one. The two are two different instances.
+- `singleton` and the unmarked `Auto` provider: both reads see one instance, and the next request sees the same one. The two providers have different instances.
 - `execution`: both reads inside a request see one instance, and each request gets its own.
 - `transient`: the two reads in one request differ, and so do the reads of the next request.
 
@@ -129,7 +129,7 @@ The two compile-time refusals have trybuild fixtures in `crates/ulo-codegen-test
 
 A refusal does not cascade. A singleton that needs an execution is refused once and stays a singleton for its readers, so one mistake yields one error.
 
-Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown, so there is nothing to run a hook on; see [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks).
+Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown, so there is nothing to run a hook on. See [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks).
 
 ## Running the example
 

@@ -60,7 +60,7 @@ Each entry is written one of three ways, and the written order is the run order 
 | a value | `#[guards(value = RateLimit::per_second(100))]` | once, shared by every call |
 | a closure | `#[guards(with = \|trace: Dep<Trace>\| Stamp::new("method", trace))]` | by the closure, its parameters resolved from the container; per call when a parameter reads execution data such as `Ext<T>`, and `with(execution) = \|\| ..` forces it |
 
-`Dep<T>` injects a provider the container builds ([Providers](/docs/core-concepts/providers)). `examples/16-http-enhancers/src/lib.rs` uses all three tiers, and `crates/ulo-codegen-tests/tests/enhancers.rs` holds the `value =` form.
+`Dep<T>` injects a provider the container builds ([Providers](/docs/core-concepts/providers)). `examples/16-http-enhancers/src/lib.rs` uses all three tiers, and `crates/ulo-codegen-tests/tests/enhancers.rs` contains the `value =` form.
 
 ## In this chapter
 

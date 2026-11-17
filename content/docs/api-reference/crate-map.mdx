@@ -41,7 +41,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | integrations | config, health, db, graphql, otel, `ulo-ws-redis` | the core, and a hub where they mount routes |
 | tooling | `ulo-cli` | nothing in the workspace |
 
-`ulo-transport` holds what no single transport owns: `FromCall`, `IntoReply`, `Classify`, `CallError`, `ErrorKind`, `Details`, `ExtractError`, `Valid` and `Validate`, `Admission` for load shedding, and `TaskSet`. Each transport crate re-exports the part of it that its handler signatures name, so a type a handler takes or returns is reachable from the crate the application already depends on. `scripts/public_reach.py` checks that rule in CI.
+`ulo-transport` contains what no single transport owns: `FromCall`, `IntoReply`, `Classify`, `CallError`, `ErrorKind`, `Details`, `ExtractError`, `Valid` and `Validate`, `Admission` for load shedding, and `TaskSet`. Each transport crate re-exports the part of it that its handler signatures name, so a type a handler takes or returns is reachable from the crate the application already depends on. `scripts/public_reach.py` checks that rule in CI.
 
 `ulo-handler-codegen` is a plain library of `syn` functions, not a proc-macro crate. Every transport's attribute macro calls it, and a user-written transport's macro crate can too.
 

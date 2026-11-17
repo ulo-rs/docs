@@ -1,15 +1,15 @@
 ---
 title: Documentation
-description: A Rust framework for server applications that serve more than one kind of client, on a runtime and a server you choose.
+description: A Rust framework for server applications with more than one kind of client, on a runtime and a server you choose.
 ---
 
-Ulo is a Rust framework for server applications that serve more than one kind of client. HTTP routes, WebSocket gateways, RPC handlers, gRPC services and GraphQL resolvers are declared on plain structs. They share one dependency-injection container, one configuration, one set of health probes and one shutdown.
+Ulo is a Rust framework for server applications with more than one kind of client. HTTP routes, WebSocket gateways, RPC handlers, gRPC services and GraphQL resolvers are declared on plain structs. They share one dependency-injection container, one configuration, one set of health probes and one shutdown.
 
 The core owns no async runtime and no socket. A runtime crate (`ulo-runtime-tokio`, `ulo-runtime-smol`) and a transport crate (`ulo-http-hyper`, `ulo-rpc-nats`, and others) are added beside it, so the same application module runs on either runtime and behind any server.
 
 ## Get it running
 
-The current release is `0.1.0-alpha.3`, on crates.io:
+The current release is `0.1.0-alpha.3`, an alpha, on crates.io:
 
 ```toml
 [dependencies]
@@ -44,14 +44,13 @@ ulo = "=0.1.0-alpha.3"
 | gRPC | `ulo-grpc`, with `ulo-build` generating the service shapes from a `.proto` |
 | GraphQL | `ulo-graphql` over HTTP and WebSocket, with `ulo-graphql-async-graphql` or `ulo-graphql-juniper` |
 
-Around them are `ulo-config` (layered configuration), `ulo-health` (probes), `ulo-db` with a store crate per database, `ulo-otel` (trace context across transports) and `ulo-cli`.
+Beside the transports are `ulo-config` (layered configuration), `ulo-health` (probes), `ulo-db` with a store crate per database, `ulo-otel` (trace context across transports) and `ulo-cli`.
 
-## Will it work for me
+## Requirements
 
 - Rust 1.88 is the floor for the workspace. Five crates need more; the table is on [Installation](/docs/getting-started/installation).
 - Runtimes are tokio and smol. Which one an application runs on is a few lines in `main`.
 - Every macro expands to calls on a public value API, so an application can be written without macros.
-- The release is an alpha: `0.1.0-alpha.3` on crates.io.
 
 ## Where to go next
 

@@ -151,7 +151,7 @@ let modules: Vec<String> = matches.iter().map(|m| m.to_string()).collect();
 assert_eq!(modules, ["BillingModule", "RefundsModule"]);
 ```
 
-Replacing several by default would make a test pass for the wrong reason, so the ambiguity is an error and `.everywhere()` is the explicit spelling.
+Replacing several by default would make a test pass for the wrong reason, so the ambiguity is an error. `.everywhere()` is the explicit spelling.
 
 | Mistake | Reported as |
 | --- | --- |

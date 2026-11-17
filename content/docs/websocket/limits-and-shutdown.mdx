@@ -54,7 +54,7 @@ The server sends a Ping every `ping_interval`. A Pong that misses `pong_timeout`
 
 At the start of the drain, idle connections close with 1001 at once. Busy connections stop reading, finish their in-flight messages, then close with 1001. Each of these connections gets `on_disconnect` with `DisconnectReason::Drain`.
 
-After sending 1001, the read loop waits for the client's Close under `pong_timeout`, and the app's drain window (`AppBuilder::drain_timeout`, ten seconds unset) ends the wait first if it is shorter. A client that never answers holds shutdown for the shorter of the two.
+After sending 1001, the read loop waits for the client's Close under `pong_timeout`, and the app's drain window (`AppBuilder::drain_timeout`, ten seconds unset) ends the wait first if it is shorter. A client that never answers delays shutdown by the shorter of the two.
 
 An upgrade request arriving once the drain has begun is refused 503. A connection admitted during the 101 but caught by the drain before its connect phase opened is refused with the drain's own 1001 and runs no hook.
 

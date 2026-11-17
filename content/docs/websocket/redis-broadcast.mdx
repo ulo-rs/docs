@@ -3,7 +3,7 @@ title: Redis broadcast
 description: Carrying room and client broadcasts between processes with ulo-ws-redis.
 ---
 
-The in-memory adapter reaches the connections of one process. `ulo-ws-redis` carries a broadcast to the members held by every process on the same Redis. Handlers do not change between the two; only the module's adapter does.
+The in-memory adapter reaches the connections of one process. `ulo-ws-redis` carries a broadcast to the members held by every process on the same Redis. Handlers do not change between the two. Only the module's adapter does.
 
 ## Choosing the adapter
 
@@ -83,7 +83,7 @@ The frame travels between processes as JSON, `{"event","data"}`, whatever the ga
 
 A subscription Redis does not confirm within `Redis::connect_within(d)` (30 seconds unset) fails `listen()` as `StartupError::Bind`, with the last connection error as the cause. A zero bound is refused in `prepare`.
 
-The adapter's connections and its subscription task live on a tokio runtime that the adapter holds. `Redis::url(..)` captures the tokio runtime current where it is built; `with_handle(handle)` names another. An adapter built outside a tokio runtime and given none fails `connect`, naming `.with_handle(..)`. The app itself may run on another runtime.
+The adapter's connections and its subscription task run on a tokio runtime that the adapter holds. `Redis::url(..)` captures the tokio runtime current where it is built; `with_handle(handle)` names another. An adapter built outside a tokio runtime and given none fails `connect`, naming `.with_handle(..)`. The app itself may run on another runtime.
 
 ## Messages from a newer or older build
 

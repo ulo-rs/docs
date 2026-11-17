@@ -77,7 +77,7 @@ The host's graceful stop starts when the app begins to drain. Connections the ho
 | `on_miss(Miss)` | `Miss::Final` (unset) answers 404 itself. `Miss::Forward` hands an unmatched request back to the host where the adapter can. |
 | `forward::<T>(copy)` | Copies a value from the host's request into the app's request extensions, for hosts whose request store does not reach the app. |
 
-The host's own settings (endpoint, TLS, h2c, `max_concurrent_streams`, `header_timeout`, `handshake_timeout`) have no method on `Embedded`: writing one is a compile error, not a setting that is silently ignored. A zero `max_inflight` or `timeout_grace` is refused in `prepare`, as on a server.
+The host's own settings (endpoint, TLS, h2c, `max_concurrent_streams`, `header_timeout`, `handshake_timeout`) have no method on `Embedded`: writing one is a compile error and is never silently ignored. A zero `max_inflight` or `timeout_grace` is refused in `prepare`, as on a server.
 
 ## What each host declares
 

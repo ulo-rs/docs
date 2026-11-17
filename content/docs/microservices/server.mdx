@@ -62,7 +62,7 @@ The server checks its configuration before it acquires anything and reports ever
 - an event declared `every_instance` on a link whose caller names one server (TCP, UDP),
 - whatever the link finds wrong with its own settings: an unparsable endpoint, a TLS file that does not load, an empty group name, and on RabbitMQ a pattern whose queue or exchange name AMQP cannot carry (over 241 bytes, or 208 for an `every_instance` event).
 
-A link built outside a tokio runtime and never given one fails here too, naming `.with_handle(..)`. NATS, RabbitMQ and Kafka wait at `listen` for at most `connect_within`, 30 seconds unset, and fail with `ConnectTimedOut` when it runs out. On Kafka the bound covers the topics' creation, the starting commit and the assignment of the server's own consumers, the control topic's and the every-instance events', so a record produced to those topics after `listen` returns is read. Redis and MQTT have no `connect_within`.
+A link built outside a tokio runtime and never given one fails here too, naming `.with_handle(..)`. NATS, RabbitMQ and Kafka wait at `listen` for at most `connect_within`, 30 seconds unset, and fail with `ConnectTimedOut` when it runs out. On Kafka the bound covers the topics' creation, the starting commit and the assignment of the server's own consumers, the control topic's and the every-instance events'. A record produced to those topics after `listen` returns is read. Redis and MQTT have no `connect_within`.
 
 A server on Redis, whose link delivers every request and every event left at one instance to every instance, logs one warning naming how many request patterns and how many one-instance event patterns it mounts.
 
@@ -77,7 +77,7 @@ A server on Redis, whose link delivers every request and every event left at one
 | window ends | calls still running are cancelled with the reason `Drain` and answered `unavailable` |
 | close | the link closes. The server logs, at warn, how many refusals or deliveries were left unanswered |
 
-A link can lose a request that is already on its way when the drain begins, and the caller then sees its own `Timeout` instead of `Unavailable`. NATS and UDP declare that their drain is unconfirmed in this way; [Links](/docs/microservices/links) lists which links hold unserved requests instead (RabbitMQ and Kafka keep them for the next instance).
+A link can lose a request that is already on its way when the drain begins, and the caller then sees its own `Timeout` instead of `Unavailable`. NATS and UDP declare that their drain is unconfirmed in this way. [Links](/docs/microservices/links) lists which links hold unserved requests instead (RabbitMQ and Kafka keep them for the next instance).
 
 A client built with `RpcClientModule` closes with the app. A client made with `RpcClient::new` closes its link when its last handle drops.
 

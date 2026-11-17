@@ -26,7 +26,7 @@ The migrator type depends on the store.
 
 ## One lock for every library
 
-Two replicas started together would otherwise both run the migrations. SQLx's `Migrator::run` takes its own lock on Postgres and MySQL and none on SQLite. `sea-orm-migration` and `diesel_migrations` take none, so on Postgres the second runner fails on the version table's primary key, and on an engine without transactional DDL a migration body with side effects can run twice.
+Two replicas started together would otherwise both run the migrations. SQLx's `Migrator::run` takes its own lock on Postgres and MySQL and none on SQLite. `sea-orm-migration` and `diesel_migrations` take none. On Postgres the second runner then fails on the version table's primary key, and on an engine without transactional DDL a migration body with side effects can run twice.
 
 `ulo-db` takes one lock, whatever the migrator. The second replica waits and finds nothing pending, rather than failing its start.
 

@@ -80,7 +80,7 @@ Delivery goes through a `BroadcastAdapter`. `WsModule::for_root()` binds the in-
 
 To reach connections held by other processes, give the module the Redis adapter: [Redis broadcast](/docs/websocket/redis-broadcast).
 
-An adapter is configuration on the module, not a second module. Two `WsModule` imports with different adapter settings fail at `wire()` as `WiringError::DifferingSettings`.
+An adapter is configuration on the module and comes with no module of its own. Two `WsModule` imports with different adapter settings fail at `wire()` as `WiringError::DifferingSettings`.
 
 ## Where a client is addressed
 

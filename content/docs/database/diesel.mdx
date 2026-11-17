@@ -55,9 +55,9 @@ A Postgres URL is validated with tokio-postgres's parser and a MySQL URL with my
 
 ## A synchronous driver beside an async runtime
 
-diesel-async's Postgres and MySQL connections are async from end to end, so no query blocks a worker. SQLite is the case where the runtime matters: its connection blocks its thread for as long as a query runs. The SQLite store therefore runs each query on the blocking pool of the runtime the application was given, so the runtime's own threads keep polling other tasks meanwhile.
+diesel-async's Postgres and MySQL connections are async from end to end, so no query blocks a worker. SQLite is the case where the runtime matters: its connection blocks its thread for as long as a query runs. The SQLite store therefore runs each query on the blocking pool of the runtime the application was given. The runtime's own threads keep polling other tasks meanwhile.
 
-The store passes that runtime to diesel-async explicitly. The runtime check proves the application's runtime is tokio, not that the thread polling a query has tokio's context, and diesel-async's default builds a hidden runtime of its own where it finds none. The store's `Given` is a `SpawnBlocking` over the handle of the runtime the application was given, so no runtime is found ambiently. Migrations run on the same blocking pool.
+The store passes that runtime to diesel-async explicitly. The runtime check proves the application's runtime is tokio. It does not prove that the thread polling a query has tokio's context, and diesel-async's default builds a hidden runtime of its own where it finds none. The store's `Given` is a `SpawnBlocking` over the handle of the runtime the application was given, so no runtime is found ambiently. Migrations run on the same blocking pool.
 
 `examples/37-db-diesel/tests/off_the_worker.rs` measures it: the app and a ticker share one thread, and during a query of a few hundred milliseconds the ticker's longest gap stays under a quarter of the query's duration. `EX_REPORT_TICKS=1` prints the measurement.
 
@@ -71,7 +71,7 @@ The example reads `APP_DATABASE__URL` for a file and defaults to `:memory:` thro
 
 ## Migrations
 
-`DieselMigrations::new(MIGRATIONS)`, with `MIGRATIONS` a `const` holding `embed_migrations!()`, runs `diesel_migrations`, which takes no lock, under `ulo-db`'s [lock](/docs/database/migrations): `pg_advisory_lock` and `GET_LOCK` on a session of their own, and for a SQLite file an OS lock on `<file>.ulo-migrate.lock` beside it, which is left in place.
+`DieselMigrations::new(MIGRATIONS)`, with `MIGRATIONS` a `const` holding `embed_migrations!()`, runs `diesel_migrations`, which takes no lock. It runs under `ulo-db`'s [lock](/docs/database/migrations): `pg_advisory_lock` and `GET_LOCK` on a session of their own, and for a SQLite file an OS lock on `<file>.ulo-migrate.lock` beside it, which is left in place.
 
 ```rust
 use diesel_migrations::EmbeddedMigrations;

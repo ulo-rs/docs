@@ -7,9 +7,9 @@ A failure is raised at the earliest point that can see it. A type-local mistake 
 
 Three rules hold across the error types:
 
-- `wire()` collects. It runs every pass and returns every failure in one `WiringErrors`; a missing binding does not hide an unrelated cycle. A step that depends on a missing piece skips only the affected edges.
+- `wire()` collects. It runs every pass and returns every failure in one `WiringErrors`. A missing binding does not hide an unrelated cycle. A step that depends on a missing piece skips only the affected edges.
 - Every public error type is `#[non_exhaustive]`. A variant added to an enum breaks no caller that matches on it, and a field added to a struct breaks no caller that destructures it.
-- An error the core did not create itself, from user code, an integration or a transport, passes through one redaction function before a core error type stores it, and is stored as a `Redacted`. `Display` and `Debug` write the redacted text, `source()` is `None`, and the original is reached through `Redacted::downcast_ref` and `into_inner`. The function replaces every `Secret` registered with the graph and, as a backstop, strips the userinfo from anything shaped like a URL.
+- An error the core did not create itself, from user code, an integration or a transport, passes through one redaction function before a core error type stores it, and is stored as a `Redacted`. `Display` and `Debug` write the redacted text and `source()` is `None`. The original is reached through `Redacted::downcast_ref` and `into_inner`. The function replaces every `Secret` registered with the graph and, as a backstop, strips the userinfo from anything shaped like a URL.
 
 The core and the macros do not panic or exit. A panic in user code is caught at a poll boundary and reported as a value, unless the binary is built with `panic = "abort"`.
 
@@ -37,7 +37,7 @@ pub enum StartupError {
 }
 ```
 
-Returned by `wire`, `connect` and `listen`. `Bind` is a transport's own error, or the core's `RuntimeMissing`; `source.downcast_ref::<RuntimeMissing>()` tells a misconfigured app from a port already taken. A bind that fails closes the transports already bound before it returns, so a refused app holds no sockets.
+Returned by `wire`, `connect` and `listen`. `Bind` is a transport's own error, or the core's `RuntimeMissing`. `source.downcast_ref::<RuntimeMissing>()` tells a misconfigured app from a port already taken. A bind that fails closes the transports already bound before it returns, so a refused app has no open sockets.
 
 ```rust
 pub fn is_permanent(error: &StartupError) -> bool;
@@ -47,7 +47,7 @@ Whether retrying this start, with this configuration on this runtime, cannot suc
 
 ## Wiring errors
 
-`wire()` runs six passes and collects. The report is headed `error: wiring failed with N errors`, then one block per failure, each `× headline` followed by detail lines and a `help:` line. A type name prints short; where one report would print two different types alike, `a::Config` and `b::Config`, both print with their full paths. A module that occurs more than once prints with `#n`: `DbModule #2`.
+`wire()` runs six passes and collects. The report is headed `error: wiring failed with N errors`, then one block per failure, each `× headline` followed by detail lines and a `help:` line. A type name prints short. Where one report would print two different types alike, `a::Config` and `b::Config`, both print with their full paths. A module that occurs more than once prints with `#n`: `DbModule #2`.
 
 ```rust
 pub struct WiringErrors { /* .. */ }
@@ -88,7 +88,7 @@ Each failure is also data. The example matches `WiringError::DuplicateBinding { 
 | `DifferingSettings { module, first, second, settings }` | ``two registrations of M differ in `name` `` | an equal identity is one module; write the same settings at both imports, or key one |
 | `ExportNotBound { module, key, imported, near, at }` | ``export of `K` from M, which M does not bind`` | bind it there, or `reexport` it when an import provides it |
 
-`DifferingSettings` names both sites as `ModuleSite`s (`Root`, `Import { importer, at }`, `Load { at }`) and each differing setting with both values after redaction. Modules that import one another, directly or through other modules, wire, because an import decides what a module sees and orders nothing; a cycle that blocks construction is a `Cycle` in pass 4. A module importing an identity equal to its own is reported as the `ImportCycle` alone, whatever settings that import carries.
+`DifferingSettings` names both sites as `ModuleSite`s (`Root`, `Import { importer, at }`, `Load { at }`) and each differing setting with both values after redaction. Modules that import one another, directly or through other modules, wire, because an import decides what a module sees and orders nothing. A cycle that blocks construction is a `Cycle` in pass 4. A module importing an identity equal to its own is reported as the `ImportCycle` alone, whatever settings that import carries.
 
 ### Pass 2: bindings
 
@@ -257,7 +257,7 @@ pub struct PreparePanicked { pub message: Redacted }
 pub struct PrepareError { /* .. */ }
 ```
 
-`listen()` calls `prepare` on every queued server and collects every failure into one `ConfigureErrors` before any server binds, so a configuration error is always reported before a port conflict. A server whose failure names types answers a `PrepareError`, whose text the report writes with full paths where two names collide. A `PrepareError` lists `PrepareEntry` values, each naming the types involved, the line that declared the item and the route scopes concerned. A refusal of something that would never run carries an `Unreached` reason, read with `PrepareEntry::reason`: `NoRoute`, `HealthOnly { service }`, `EmptyScope`, `RawGateway` or `BackslashSegment`. A `prepare` that panics is caught and becomes that server's entry, its `source` a `PreparePanicked` (`` `prepare` panicked: message ``); the other servers still prepare and nothing binds.
+`listen()` calls `prepare` on every queued server and collects every failure into one `ConfigureErrors` before any server binds, so a configuration error is always reported before a port conflict. A server whose failure names types answers a `PrepareError`, whose text the report writes with full paths where two names collide. A `PrepareError` lists `PrepareEntry` values, each naming the types involved, the line that declared the item and the route scopes concerned. A refusal of something that would never run carries an `Unreached` reason, read with `PrepareEntry::reason`: `NoRoute`, `HealthOnly { service }`, `EmptyScope`, `RawGateway` or `BackslashSegment`. A `prepare` that panics is caught and becomes that server's entry, with a `PreparePanicked` as its `source` (`` `prepare` panicked: message ``). The other servers still prepare and nothing binds.
 
 `RuntimeMissing` prints ``transport `T` is bound on an app with no `Runtime`; set one with `.runtime(..)`, which sets the app's timer too``. A `.timer(..)` alone does not satisfy it.
 
@@ -309,7 +309,7 @@ impl ConstructError {
 }
 ```
 
-What `Construct::construct` fails with. `Dependency` is a dependency read that failed; the core passes it through unchanged, so the caller sees the dependency's own error naming the deeper key. `Failed` is the constructor's own error, reported as `Construct { reason: Errored(..) }`. `From<LookupError>` is implemented and no blanket `From<E: Error>` is, so `?` on a dependency read works as written and the constructor's own error goes through `ConstructError::failed`. A hand-written `Construct` that reads a key, an extension or the execution that its `dependencies` does not declare fails at its first construction with a `Permanent` `UndeclaredRead` naming the key and the reading type.
+What `Construct::construct` fails with. `Dependency` is a dependency read that failed. The core passes it through unchanged, so the caller sees the dependency's own error naming the deeper key. `Failed` is the constructor's own error, reported as `Construct { reason: Errored(..) }`. `From<LookupError>` is implemented and no blanket `From<E: Error>` is, so `?` on a dependency read works as written and the constructor's own error goes through `ConstructError::failed`. A hand-written `Construct` that reads a key, an extension or the execution that its `dependencies` does not declare fails at its first construction with a `Permanent` `UndeclaredRead` naming the key and the reading type.
 
 ```rust
 pub struct Closed;
@@ -339,11 +339,11 @@ pub fn is_panic(error: &BoxError) -> bool;
 
 A guard's `Ok(false)` reaches the error handlers as `GuardRejected` (``guard `G` refused the call``). A panic in a guard, an interceptor, a handler or an error handler is caught at its stage and travels as `PanicRecovered` (``the handler panicked: message``) through the interceptors around the handler and then to the error handlers. Unclaimed, a transport renders its own internal-error status. A panic while the container builds an enhancer or the controller inside a call is `LookupError::Construct { reason: Panicked(..) }`.
 
-`is_panic` is true wherever a core error carries a caught panic: a `PanicRecovered`, a `LookupError::Construct` with `Panicked`, a `PreparePanicked`, a `ConnectError` whose reason is `Panicked`, bare or inside `LoadError` or `StartupError`. It follows a wrapper's chain to 32 levels. It takes `&BoxError`, which is what an error handler holds. Against a `&dyn Error` it is E0277, and a caller with a bare `&dyn Error` writes `&*err`.
+`is_panic` is true wherever a core error carries a caught panic: a `PanicRecovered`, a `LookupError::Construct` with `Panicked`, a `PreparePanicked`, a `ConnectError` whose reason is `Panicked`, bare or inside `LoadError` or `StartupError`. It follows a wrapper's chain to 32 levels. It takes `&BoxError`, which is what an error handler has. Against a `&dyn Error` it is E0277, and a caller with a bare `&dyn Error` writes `&*err`.
 
 `EndStream` is the sentinel an error handler returns on the late path, after a stream has started, to end the stream cleanly as if it had returned `None`. An `Ok` from a handler on the late path is ignored and logged: it was written for the pre-stream case, and ending cleanly on it would tell the client the stream completed when it failed.
 
-The transport layer adds the call-level types. `CallError` is the one concrete error every transport renders, with a kind, a public message, typed details and the domain error as its source. `Classify` maps a domain error to an `ErrorKind`; `#[derive(Classify)]` writes it. `ExtractError` is the flat failure of a handler parameter:
+The transport layer adds the call-level types. `CallError` is the one concrete error every transport renders, with a kind, a public message, typed details and the domain error as its source. `Classify` maps a domain error to an `ErrorKind`, and `#[derive(Classify)]` writes it. `ExtractError` is the flat failure of a handler parameter:
 
 ```rust
 pub enum ErrorKind {
@@ -403,7 +403,7 @@ The macros raise `syn::Error`s spanned on the offending token and emit one asser
 
 The `Send + Sync` case has no Ulo note because rustc reports the unsatisfied auto trait from the bound's where-clause and drops any wrapper trait's note. The fix, `Send + Sync` as supertraits of the trait, is documented here and not diagnosed.
 
-The snapshot of each diagnostic is `crates/ulo-codegen-tests/tests/ui/*.stderr`, compared in CI. Wording that rustc itself writes follows the toolchain version; the ulo-written lines are stable.
+The snapshot of each diagnostic is `crates/ulo-codegen-tests/tests/ui/*.stderr`, compared in CI. Wording that rustc itself writes follows the toolchain version. The ulo-written lines are stable.
 
 ## What is refused, and when
 

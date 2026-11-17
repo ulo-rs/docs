@@ -3,7 +3,7 @@ title: A client as a provider
 description: The lifecycle a module writes for a client no store module covers, what the store modules add on top, and a hand-built SOAP client as the worked example.
 ---
 
-The store modules cover five databases. Everything else a service talks to (Stripe, an AWS service, a legacy SOAP endpoint) is a client the application builds, and it still needs the same four things: construction that can fail the start, a bounded wait for the peer, a place to close, and no secret in an error. A plain module writes these on the binding it contributes. This page lists the calls and builds a SOAP client with them. For an SDK client with the same shape, see [Object storage](/docs/recipes/object-storage).
+The store modules cover five databases. Everything else a service talks to (Stripe, an AWS service, a legacy SOAP endpoint) is a client the application builds. It still needs the same four things: construction that can fail the start, a bounded wait for the peer, a place to close, and no secret in an error. A plain module writes these on the binding it contributes. For an SDK client with the same shape, see [Object storage](/docs/recipes/object-storage).
 
 Versions compiled with: `reqwest` 0.13.5, `quick-xml` 0.42.0, `ulo` 0.1.0-alpha.3.
 
@@ -37,7 +37,7 @@ A check that writes no bound takes the app's `construct_timeout` as its attempt 
 
 ## The code
 
-A SOAP service is a POST of an XML envelope. The client below builds the envelope with `quick-xml`'s `Writer`, parses the reply with its `Reader`, and takes a session at start with a `Login` call and ends it with `Logout`. No WSDL is read: each operation is written by hand.
+A SOAP service is a POST of an XML envelope. The client below builds the envelope with `quick-xml`'s `Writer` and parses the reply with its `Reader`. It takes a session at start with a `Login` call and ends it with `Logout`. No WSDL is read: each operation is written by hand.
 
 ```rust title="src/soap.rs"
 use std::sync::Mutex;

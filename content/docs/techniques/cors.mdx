@@ -12,13 +12,13 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 }
 ```
 
-`PreDispatch` is module metadata, so the module implements `Module` by hand; [Middleware](/docs/request-lifecycle/middleware#declaring-the-stage) shows the full module.
+`PreDispatch` is module metadata, so the module implements `Module` by hand. [Middleware](/docs/request-lifecycle/middleware#declaring-the-stage) shows the full module.
 
 ## What it does
 
 - A preflight, an `OPTIONS` request carrying `Origin` and `Access-Control-Request-Method`, is answered 204 with the `Access-Control-Allow-*` headers and never reaches routing or any later entry. In the example, a preflight for a path with no route is still answered, and the API-key entry behind it does not run.
-- Every response it passes gets `Vary: Origin`, requests without an `Origin` included, so a cache does not hand an undecorated response to a cross-origin request.
-- A response to a request whose origin is allowed carries `Access-Control-Allow-Origin` with that origin echoed. A request from another origin is still served; only the CORS headers are absent.
+- Every response it passes gets `Vary: Origin`, including responses to requests without an `Origin`, so a cache does not hand an undecorated response to a cross-origin request.
+- A response to a request whose origin is allowed carries `Access-Control-Allow-Origin` with that origin echoed. A request from another origin is still served. Only the CORS headers are absent.
 - A path the app refuses before the stage runs (a `.` or `..` segment, or a `\`) answers 400 carrying the headers of each `Cors` declared with `apply_value`. A `Cors` applied by type adds nothing to that 400.
 
 ## Options
@@ -40,4 +40,4 @@ The specification forbids `*` together with credentials, and the server refuses 
 
 ## Order among other entries
 
-Entries run in the order written. A CORS entry declared before an authentication entry decorates the 401 the authentication entry's `Err` became, because the outer entry receives the inner response; a browser needs that to read the status. An unscoped tower layer declared before `Cors` also wraps the preflight answer, which is why the example's `x-served-by` header appears on it.
+Entries run in the order written. A CORS entry declared before an authentication entry decorates the 401 the authentication entry's `Err` became, because the outer entry receives the inner response. A browser needs that to read the status. An unscoped tower layer declared before `Cors` also wraps the preflight answer, which is why the example's `x-served-by` header appears on it.

@@ -30,13 +30,13 @@ Both timeouts are whole seconds and must not be zero.
 
 ## Connecting
 
-The manager is built with `ConnectionManager::new_lazy_with_config`, which connects nothing; the first command makes the connection. `create` therefore cannot fail on an unreachable server, `.lazy()` is offered, and under the default start the first ping is the first connection, retried under `connect_within`. A wrong password is permanent and ends the start at its first attempt.
+The manager is built with `ConnectionManager::new_lazy_with_config`, which connects nothing. The first command makes the connection. `create` therefore cannot fail on an unreachable server and `.lazy()` is offered. Under the default start the first ping is the first connection, retried under `connect_within`. A wrong password is permanent and ends the start at its first attempt.
 
 redis-rs's own reconnect count is set to 0 so the module's ping is the one retry policy. A wrong password fails in 2 ms at 0, 1.2 s at 3 and 9.5 s at redis-rs's default of 6. A brief outage costs one failed command at every setting and recovery takes the same time, so the library's retries only lengthen the wait before a failure.
 
 ## The runtime preference
 
-The crate enables redis-rs's `tokio-comp` alone. When another crate in the build compiles in `smol-comp`, redis-rs chooses a runtime through a process-global preference: `prefer_tokio()` or `prefer_smol()` if some crate set one, otherwise tokio where a tokio context exists, which the app's runtime provides.
+The crate enables redis-rs's `tokio-comp` alone. When another crate in the build compiles in `smol-comp`, redis-rs chooses a runtime through a process-global preference. The choice is `prefer_tokio()` or `prefer_smol()` if some crate set one, otherwise tokio where a tokio context exists, which the app's runtime provides.
 
 With the `smol-comp` feature on, the crate calls `prefer_tokio()` once per process. A refusal, because another crate set a preference first, is logged at `warn` and the start continues. With the feature off nothing is called, and a dependency that calls `prefer_smol()` is not detected: redis-rs then spawns onto smol's global executor, not the app's runtime.
 

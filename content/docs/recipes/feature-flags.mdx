@@ -3,7 +3,7 @@ title: Feature flags with OpenFeature
 description: "Install an OpenFeature provider at startup, inject a flag client, and hide a route behind a flag with a guard that reads the flag name from #[meta]."
 ---
 
-A route that ships dark and turns on for some callers needs a flag system, a way to pass the caller to it, and a gate on the route. OpenFeature separates the application from the flag vendor: the application evaluates flags through a client, and a provider crate (flagd, LaunchDarkly and others) answers. Here an `Flags` singleton wraps the client and a `FlagGuard` evaluates the flag a handler declares.
+A route that ships dark and turns on for some callers needs a flag system, a way to pass the caller to it, and a gate on the route. OpenFeature separates the application from the flag vendor: the application evaluates flags through a client, and a provider crate (flagd, LaunchDarkly and others) answers. Here a `Flags` singleton wraps the client and a `FlagGuard` evaluates the flag a handler declares.
 
 This recipe compiled and ran against `open-feature` 0.3.0 with `ulo` `0.1.0-alpha.3`.
 

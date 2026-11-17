@@ -152,7 +152,7 @@ Every OxiMod call in `Customers` ends in `_from` and receives `&self.client`: `s
 
 The `#[validate(..)]` attributes run inside `save_from`. A failure is `OxiModError::Validation`, which `refused` maps to a 422 problem document. Any other `OxiModError` maps to 503.
 
-`with_email_domain` shows the way out when OxiMod has no `_from` form: `get_collection_from(&client)` returns the driver's typed `Collection<Customer>`, and the driver's own API runs from there.
+`with_email_domain` shows what to do when OxiMod has no `_from` form: `get_collection_from(&client)` returns the driver's typed `Collection<Customer>`, and the driver's own API runs from there.
 
 ## What ran
 
@@ -169,7 +169,7 @@ Against a real MongoDB 5.0.6, with the app bound on port 0:
 
 ## Failure modes
 
-**The global-client methods fail.** `Customer::save()`, `find_by_id()` and `Model::query()` use OxiMod's process-wide client, set by `OxiClient::init_global`. This application never calls it, and `save()` answers `GlobalClientMissing { msg: "Global MongoDB client has not been initialized" }`. That answer was observed. Initialising the global client as well opens a second connection pool beside the store's, outside the module's retry, health check and shutdown. The `oximod` documentation (read, not run) says a sessionless `Model::query()` currently uses the global client, so typed queries are not available on an injected client; the `_from` methods and `get_collection_from` are.
+**The global-client methods fail.** `Customer::save()`, `find_by_id()` and `Model::query()` use OxiMod's process-wide client, set by `OxiClient::init_global`. This application never calls it, and `save()` answers `GlobalClientMissing { msg: "Global MongoDB client has not been initialized" }`. That answer was observed. Initialising the global client as well opens a second connection pool in addition to the store's, outside the module's retry, health check and shutdown. The `oximod` documentation (read, not run) says a sessionless `Model::query()` currently uses the global client, so typed queries are not available on an injected client; the `_from` methods and `get_collection_from` are.
 
 **Importing `doc`.** `use mongodb::bson::doc;` next to `#[derive(..)]` and `#[ulo_http::get(..)]` makes `doc` ambiguous with Rust's built-in `doc` attribute, and the build fails with `E0659` on every derive and route attribute in the file. The code above writes `mongodb::bson::doc!` in full.
 

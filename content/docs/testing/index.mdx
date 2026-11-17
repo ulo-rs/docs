@@ -13,7 +13,7 @@ An application is built from values, so a test chooses how much of it to start. 
 | Binds a server on port 0 and sends requests | Routes, extractors, the pipeline | A socket per test. |
 | Runs on a scripted clock | Deadlines, drains, backoff | A few lines of setup. |
 
-`TestApp` is exported from `ulo`; `ulo::testing` holds the clock helpers. A constructor-style provider's `new` is an ordinary function. A test calls it with `Dep::from_arc(Arc::new(..))` arguments and no container. Reach for the container when the test is about something it does: visibility, scope, hooks or the wiring itself.
+`TestApp` is exported from `ulo`; `ulo::testing` exports the clock helpers. A constructor-style provider's `new` is an ordinary function. A test calls it with `Dep::from_arc(Arc::new(..))` arguments and no container. Reach for the container when the test is about something it does: visibility, scope, hooks or the wiring itself.
 
 <Cards>
   <Card title="TestApp" href="/docs/testing/test-app" description="The production module graph with values, factories and whole modules replaced." />

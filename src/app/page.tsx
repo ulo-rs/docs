@@ -206,7 +206,7 @@ export default function Home() {
       <Section
         eyebrow="Servers"
         title="A server crate, or the framework you already run."
-        lede="ulo-http-hyper owns its sockets. The five embedding crates mount the application inside a host framework, which keeps its own routes and middleware. Controllers move between the two without change, and one conformance suite holds every crate to hyper's behaviour."
+        lede="ulo-http-hyper owns its sockets. The five embedding crates mount the application inside a host framework, which keeps its own routes and middleware. Controllers move between the two without change, and one conformance suite tests every crate against hyper's behaviour."
       >
         <ul className="flex flex-col divide-y rounded-xl border">
           {SERVERS.map((a) => (
@@ -226,7 +226,7 @@ export default function Home() {
       <Section
         eyebrow="Transports"
         title="The same chain, wherever the request came from."
-        lede="Guards, interceptors and error handlers are generic over the transport. One struct can implement a trait for several transports and serve all of them."
+        lede="Guards, interceptors and error handlers are generic over the transport. One enhancer type can implement its trait for several transports and run on each."
       >
         <div className="grid gap-4 sm:grid-cols-2">
           {TRANSPORTS.map((t) => (
@@ -241,7 +241,7 @@ export default function Home() {
       <Section
         eyebrow="Integrations"
         title="Configuration, data, health and tooling."
-        lede="Each ships as its own crate and registers as a module. A crate the application does not depend on is not compiled in."
+        lede="Each is its own crate and registers as a module. An application compiles only the integrations it depends on."
       >
         <div className="grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
           {[

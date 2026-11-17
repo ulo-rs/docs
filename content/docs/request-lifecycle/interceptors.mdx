@@ -3,7 +3,7 @@ title: Interceptors
 description: Wrap the handler, run code on both sides of it, or answer in its place.
 ---
 
-An interceptor wraps the handler, which suits timing, logging or mapping a reply, work that needs both the call and its result. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back. The example for this page is `examples/16-http-enhancers`.
+An interceptor wraps the handler, which suits work that needs both the call and its result, such as timing, logging or mapping a reply. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back. The example for this page is `examples/16-http-enhancers`.
 
 ## The trait
 
@@ -33,7 +33,7 @@ impl Interceptor<Http> for Stamp {
 
 `Stamp` in the example implements `Guard<Http>` as well, so one type serves both roles. A type implements a role for each transport it serves: `Interceptor<Http>` and `Interceptor<Rpc>` on one struct make it usable on handlers of both.
 
-## Where it sits
+## Nesting order
 
 Interceptors nest in the same order guards run. Global is outermost, then controller, then method, and within a tier the order written. For `/reports/payroll` the example's trace reads:
 
@@ -45,11 +45,11 @@ Interceptors are built only after every guard has admitted, so a refused call co
 
 ## What an interceptor sees
 
-`next.run()` answers the handler's reply or its error. The error arrives as it was raised, a domain error not yet rendered, and the interceptor can return it, replace it or turn it into a reply.
+`next.run()` answers the handler's reply or its error. The error arrives as it was raised, as a domain error not yet rendered. The interceptor can return it, replace it or turn it into a reply.
 
 The error handlers sit outside the interceptors. An interceptor sees the `Err` on its way out and never sees the reply an error handler produced for it. A stamp that must reach every answer, a recovered error included, belongs in a [middleware](/docs/request-lifecycle/middleware) or a tower layer, which see the final response.
 
-A panic in the handler or in an inner interceptor arrives at the interceptor around it as `Err` holding `PanicRecovered`. State the panicking stage touched may be inconsistent, so treat that `Err` as fatal for the call and do not retry.
+A panic in the handler or in an inner interceptor arrives at the interceptor around it as `Err` holding `PanicRecovered`. State the panicking stage touched may be inconsistent. Treat that `Err` as fatal for the call and do not retry.
 
 On HTTP the reply of a streaming handler is returned without pulling the stream, so an interceptor sees the response head and not the events.
 

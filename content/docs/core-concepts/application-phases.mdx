@@ -28,7 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-This is `main` in `examples/02-providers`; every example that serves HTTP has the same one.
+This is `main` in `examples/02-providers`. Every example that serves HTTP has the same one.
 
 | Call | Type returned | Does | Fails with |
 | --- | --- | --- | --- |
@@ -53,13 +53,13 @@ This is `main` in `examples/02-providers`; every example that serves HTTP has th
 | `drain_timeout` | 10 s | In-flight executions at shutdown. Zero is accepted. |
 | `shutdown_timeout` | unset | The whole close sequence. Zero is accepted. |
 
-All four are timed by the `Timer`. A knob set on a builder with no timer, or any written wait (`.timeout`, `.attempt_timeout`, `.backoff`, an `After(..)`), is a wiring error. `construct_timeout(ZERO)` and `hook_timeout(ZERO)` are refused too, since every item left at its default would time out before it started; write `.unbounded()` on the items instead.
+All four are timed by the `Timer`. A knob set on a builder with no timer, or any written wait (`.timeout`, `.attempt_timeout`, `.backoff`, an `After(..)`), is a wiring error. `construct_timeout(ZERO)` and `hook_timeout(ZERO)` are refused too, since every item left at its default would time out before it started. Write `.unbounded()` on the items instead.
 
 ## Wire
 
 `wire()` runs six passes over every module: the module graph, bindings, visibility, dependency cycles, scopes, and the environment (clock and timeouts). It collects errors. It never stops at the first one, and a step that depends on a missing piece skips only the affected edges, so one missing binding does not hide the others.
 
-`wire()` creates no instance and touches no network, so it is safe in a unit test; see [Testing](/docs/testing). Its error is the [wiring report](/docs/core-concepts/wiring-report).
+`wire()` creates no instance and touches no network, so it is safe in a unit test. See [Testing](/docs/testing). Its error is the [wiring report](/docs/core-concepts/wiring-report).
 
 ## Connect
 
@@ -79,15 +79,15 @@ The first failure stops the walk and `connect()` returns `StartupError::Connect(
 
 `bind(server)` queues a transport. Pass several: `Server` for HTTP, and servers from the RPC, WebSocket and gRPC crates. `listen()` then:
 
-1. Refuses an application with no `Runtime` before anything else, as `StartupError::Bind` whose `source` is `RuntimeMissing { transport }`. A runtime is also a timer, so an app given `.timer(..)` alone is refused: a served app with no clock would run a zero-length drain and cut every in-flight request at shutdown.
+1. Refuses an application with no `Runtime` before anything else, as `StartupError::Bind` whose `source` is `RuntimeMissing { transport }`. A runtime is also a timer, so an app given `.timer(..)` alone is refused. A served app with no clock would run a zero-length drain and cut every in-flight request at shutdown.
 2. Calls `prepare` on every server: route tables, duplicate-route checks, TLS loading and similar. Every failure from every server is collected into `StartupError::Configure`, so a configuration error is reported before a port conflict. A `prepare` that panics is reported as that server's entry.
 3. Opens the sockets, in the order queued. If one fails, those already open are closed before the error returns, as `StartupError::Bind`.
 
-`app.addresses()` lists what each server bound; a server given port 0 reports the port the OS chose. `app.handle()` returns an `AppHandle`, a `Clone + Send + Sync` view that outlives `serve`.
+`app.addresses()` lists what each server bound. A server given port 0 reports the port the OS chose. `app.handle()` returns an `AppHandle`, a `Clone + Send + Sync` view that outlives `serve`.
 
 `serve(signal)` takes the app by value and runs until the signal future resolves, `handle.close(..)` is called, or one transport's serve loop ends while the app is running. It returns the [`Shutdown` report](/docs/core-concepts/shutdown).
 
-`shutdown_signal()` in `ulo-runtime-tokio` resolves with a `Signal` named after the signal received: `SIGINT` or `SIGTERM` on Unix, and Ctrl-C or Ctrl-Close on Windows (`"SIGTERM"`, `"SIGINT"`, `"CTRL_C"`, `"CTRL_CLOSE"`). The framework installs no signal handler of its own; passing this future is how a process wires them.
+`shutdown_signal()` in `ulo-runtime-tokio` resolves with a `Signal` named after the signal received: `SIGINT` or `SIGTERM` on Unix, and Ctrl-C or Ctrl-Close on Windows (`"SIGTERM"`, `"SIGINT"`, `"CTRL_C"`, `"CTRL_CLOSE"`). The framework installs no signal handler of its own. Passing this future is how a process wires them.
 
 ## An application with no server
 

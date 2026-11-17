@@ -50,7 +50,7 @@ To run the application inside axum, actix-web, poem, rocket or salvo, an embeddi
 
 ## An HTTP application on smol
 
-The smol application of `examples/22-http-on-smol` turns the `tokio` feature off and adds the smol listener and runtime:
+`examples/22-http-on-smol` turns the `tokio` feature off and adds the smol listener and runtime:
 
 ```toml title="Cargo.toml"
 [dependencies]
@@ -63,13 +63,13 @@ async-signal = "0.2"
 futures-util = "0.3"
 ```
 
-`ulo-runtime-smol` ships no equivalent of tokio's `shutdown_signal`, so the example writes the SIGINT and SIGTERM future with `async-signal`. The `main` is under [Quick Start](/docs/getting-started/quick-start#the-same-application-on-smol).
+`ulo-runtime-smol` ships no equivalent of `ulo-runtime-tokio`'s `shutdown_signal`, so the example writes the SIGINT and SIGTERM future with `async-signal`. The `main` is under [Quick Start](/docs/getting-started/quick-start#the-same-application-on-smol).
 
-## Other transports
+## Other transports and integrations
 
-Each transport is a crate beside `ulo`. The crate lists are on the transport's own pages:
+Each is a crate added beside `ulo`, and its page lists the crates:
 
-| Transport | Start at |
+| Transport or integration | Start at |
 | --- | --- |
 | WebSocket | [WebSocket](/docs/websocket) |
 | RPC over TCP, UDP or a broker | [Microservices](/docs/microservices) |

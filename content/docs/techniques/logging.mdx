@@ -88,15 +88,15 @@ let otel = Otel::new(OtelOptions::from_env(&Env::process())?, OtlpExporter::http
 tracing::subscriber::set_global_default(tracing_subscriber::registry().with(LevelFilter::INFO).with(otel.layer()))?;
 ```
 
-and import its module in the root module, `m.import(otel.module())`, which binds the `TraceSource` that opens each span as a child of the incoming context and flushes the exporter at shutdown.
+Import its module in the root module, `m.import(otel.module())`. The module binds the `TraceSource` that opens each span as a child of the incoming context, and it flushes the exporter at shutdown.
 
 - `OtelOptions::from_env` reads `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`. `OtelOptions::from_config(&config, path)` reads the same fields from a configuration section.
 - Sampling is parent-based: a remote parent whose sampled flag is clear exports nothing. `OTEL_TRACES_SAMPLER` accepts `parentbased_always_on`, `parentbased_always_off` and `parentbased_traceidratio`.
-- Filter the subscriber. The layer exports every span it is given, and h2 and hyper open trace-level spans; one request through the example chain exported 170 spans without the `INFO` filter.
+- Filter the subscriber. The layer exports every span it is given, and h2 and hyper open trace-level spans. One request through the example chain exported 170 spans without the `INFO` filter.
 - The flush runs in the application-shutdown hook, after the sockets close, so the last spans are included. It needs a `Timer`: an app without one that imports the module is refused at startup.
 
 The exporter takes an `Exporter`, and the example's tests replace the OTLP one with an in-memory exporter (`tests/support/memory.rs`, about 20 lines).
 
 ## Logs
 
-Write logs with `tracing` macros and install a subscriber in `main`. Panic messages, unclassified error text and secrets are redacted before they reach an error handler or a response, so a log line written from an error handler does not carry them. The default panic hook prints the raw panic message to stderr before that redaction; call `ulo::panic::install_redacting_hook()` at the start of `main` to print it redacted.
+Write logs with `tracing` macros and install a subscriber in `main`. Panic messages, unclassified error text and secrets are redacted before they reach an error handler or a response, so a log line written from an error handler does not carry them. The default panic hook prints the raw panic message to stderr before that redaction. Call `ulo::panic::install_redacting_hook()` at the start of `main` to print it redacted.

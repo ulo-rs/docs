@@ -5,7 +5,7 @@ description: Liveness, readiness and startup probes over HTTP and gRPC, fed by c
 
 `ulo-health` answers three probes with Kubernetes' meanings. A module contributes a `Check`, `HealthModule` collects every check, and a transport crate serves the answers.
 
-| Crate | Holds |
+| Crate | Contains |
 | --- | --- |
 | `ulo-health` | `Check`, `Health`, `Probe`, `Readiness` and `HealthModule`. |
 | `ulo-health-http` | `HealthHttp`: the three probe routes. |
@@ -73,7 +73,7 @@ A module loaded lazily cannot contribute a check, because the collection is read
 | Readiness | The app is running and every readiness check is up. |
 | Startup | The app has finished `listen`. Always up when it can be asked. |
 
-Nothing answers a probe before `listen`. `connect` and `listen` are the [application phases](/docs/core-concepts/application-phases). Readiness before it is read in process, through `Dep<Readiness>`:
+Nothing answers a probe before `listen`. `connect` and `listen` are the [application phases](/docs/core-concepts/application-phases). Before `listen`, readiness is read in process, through `Dep<Readiness>`:
 
 ```rust title="examples/34-health/tests/probes.rs"
 let readiness = connected.get::<Readiness>().await.unwrap();
@@ -83,9 +83,9 @@ assert!(!before.is_up());
 
 ### Shutdown
 
-Readiness turns false when the application reaches `Stopping`, in the health module's before-shutdown hook, which runs ahead of every check's hooks and before the first refusal. After `Stopping`, readiness answers one down entry named `lifecycle` with the reason `the app is stopping`, and liveness is unaffected.
+Readiness turns false when the application reaches `Stopping`. This happens in the health module's before-shutdown hook, which runs ahead of every check's hooks and before the first refusal. After `Stopping`, readiness answers one down entry named `lifecycle` with the reason `the app is stopping`, and liveness is unaffected.
 
-The hook then waits `HealthModule::lag`, zero by default, so the endpoint change reaches kube-proxy and the load balancers before the app refuses work. Kubernetes marks a pod's endpoints terminating before its `preStop` hook runs. Leave the lag at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. The hook is bounded at the lag plus one second, so a lag is not cut by the 10 second hook default, but a lag longer than the application's `shutdown_timeout` is cut by that cap.
+The hook then waits `HealthModule::lag`, zero by default, so the endpoint change reaches kube-proxy and the load balancers before the app refuses work. Kubernetes marks a pod's endpoints terminating before its `preStop` hook runs. Leave the lag at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. The hook is bounded at the lag plus one second, so the 10 second hook default does not cut a lag. A lag longer than the application's `shutdown_timeout` is cut by that cap.
 
 During the drain the HTTP server answers every request with its own 503 before routing, probes included. kubelet stops the liveness and startup probes at termination, so a liveness failure during the drain cannot kill the pod.
 
@@ -93,7 +93,7 @@ During the drain the HTTP server answers every request with its own 503 before r
 
 `HealthHttp::new()` serves `/health/live`, `/health/ready` and `/health/started`. Each path is configurable with `live_path`, `ready_path` and `started_path`.
 
-A route answers 200 when its probe passes and 503 when it does not. Kubernetes counts 200 to 399 as success. The body follows the shape of the IETF health-check draft, which expired in April 2022 and is a shape followed rather than a contract: media type `application/health+json` and a `status` of `pass` or `fail`.
+A route answers 200 when its probe passes and 503 when it does not. Kubernetes counts 200 to 399 as success. The body follows the shape of the IETF health-check draft, which expired in April 2022 and is a shape followed rather than a contract. The body has media type `application/health+json` and a `status` of `pass` or `fail`.
 
 By default the body carries nothing else, because a list of failing checks tells an outsider about internals. `.detail(true)` adds a `checks` object mapping each check's name to an array of results, each down check with its redacted reason:
 
@@ -111,9 +111,9 @@ The overall status is `NOT_SERVING` while any readiness check is down and turns 
 
 `""` has one writer per application. Named services keep the server's writes at `bind` and `drain` and the application's through `GrpcHealth::set_named`. A `Watch` subscriber receives a message only when a status changes.
 
-tonic-health answers a `Watch` on a name nobody registered with `NOT_FOUND`, where the protocol streams `SERVICE_UNKNOWN` and keeps the call open. That is tonic-health's behaviour. Kubernetes' gRPC probe sends `Check` with the service name defaulting to `""`.
+tonic-health answers a `Watch` on a name nobody registered with `NOT_FOUND`, where the protocol streams `SERVICE_UNKNOWN` and keeps the call open. Kubernetes' gRPC probe sends `Check` with the service name defaulting to `""`.
 
-The example binds both servers and warms the cache after `listen`; `/health/ready` answers 503 until that line has run:
+The example binds both servers and warms the cache after `listen`. `/health/ready` answers 503 until that line has run:
 
 ```rust title="examples/34-health/src/main.rs"
 let app = connected

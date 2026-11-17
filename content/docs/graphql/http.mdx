@@ -75,4 +75,4 @@ GraphqlModule::for_root(GraphqlConfig::at("/admin/graphql").engine::<Admin>().en
 
 ## From another transport
 
-`Engine` names no transport. A handler on RPC takes `Dep<dyn Engine>` and `Payload<GqlRequest>` and returns a `GqlResponse`; `GqlRequest` is `Deserialize` and `GqlResponse` is `Serialize`.
+`Engine` names no transport. A handler on RPC takes `Dep<dyn Engine>` and `Payload<GqlRequest>` and returns a `GqlResponse`. `GqlRequest` is `Deserialize` and `GqlResponse` is `Serialize`.

@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`ulo-build` runs tonic's code generator with a vendored `protoc`, so none needs installing; a `PROTOC` environment variable wins when set. It writes the messages, a client per service and, beside them, a marker type per method under a module named after the service: `pb::catalog::GetItem` and `pb::catalog::ListItems` here, next to `pb::catalog_client`. No server trait is generated.
+`ulo-build` runs tonic's code generator with a vendored `protoc`, so none needs installing. A `PROTOC` environment variable wins when set. It writes the messages, a client per service and, beside them, a marker type per method under a module named after the service: `pb::catalog::GetItem` and `pb::catalog::ListItems` here, next to `pb::catalog_client`. No server trait is generated.
 
 `configure()` also takes `out_dir(..)`, `build_client(false)` and `file_descriptor_set_path(..)`, which [Operations](/docs/grpc/operations) uses for reflection.
 

@@ -33,7 +33,7 @@ Without `RPC_LINK` the handlers listen on TCP at `PORT`. The broker tests start 
 cargo test -p ex-28-rpc-links --features integration --test brokers
 ```
 
-Each link crate runs the same conformance suite from [`ulo-rpc-conformance`](https://docs.rs/ulo-rpc-conformance), which is published, so a behaviour listed on this page as common to all links is held by a test per link and a link written elsewhere can run the same suite.
+Each link crate runs the same conformance suite from [`ulo-rpc-conformance`](https://docs.rs/ulo-rpc-conformance), which is published. A behaviour listed on this page as common to all links is held by a test per link, and a link written elsewhere can run the same suite.
 
 ## What every link does alike
 
@@ -43,7 +43,7 @@ Each link crate runs the same conformance suite from [`ulo-rpc-conformance`](htt
 - A call refused because the server is draining is `unavailable` with the phrase "the server is shutting down".
 - The default codec is JSON. `.codec(Codec::Cbor)` selects CBOR and binary payloads on every link.
 
-The frames are one grammar on every link. A request is `req`, an event `evt`, a reply `res` or `err`, a reply stream `item` then `end`, and a streamed request opens with `open` and continues with `in` and `in_end`. TCP, UDP and Redis carry whole frames. On NATS, RabbitMQ, MQTT and Kafka the payload is the message body, headers are the broker's headers, and the correlation is the broker's own, so a request published by hand with a reply address reaches a handler: `nats req invoices.create '{..}'`.
+The frames are one grammar on every link. A request is `req`, an event `evt`, a reply `res` or `err`, a reply stream `item` then `end`, and a streamed request opens with `open` and continues with `in` and `in_end`. TCP, UDP and Redis carry whole frames. On NATS, RabbitMQ, MQTT and Kafka the payload is the message body, headers are the broker's headers, and the correlation is the broker's own. A request published by hand with a reply address therefore reaches a handler: `nats req invoices.create '{..}'`.
 
 ## What differs
 
@@ -64,7 +64,7 @@ The frames are one grammar on every link. A request is `req`, an event `evt`, a 
 
 ### A pattern nothing handles
 
-The caller's error depends on whether the link can tell. TCP and UDP answer from the server. A broker routes by subscription, so a request for an unhandled pattern never reaches this server, and the client maps the broker's "no destination" signal to the same kind:
+The caller's error depends on whether the link can tell. TCP and UDP answer from the server. A broker routes by subscription. A request for an unhandled pattern never reaches this server, and the client maps the broker's "no destination" signal to the same kind:
 
 - NATS: a no-responders status.
 - Redis: a `PUBLISH` receiver count of zero.
@@ -72,7 +72,7 @@ The caller's error depends on whether the link can tell. TCP and UDP answer from
 - RabbitMQ: a returned `mandatory` publish, for a pattern whose queue no server ever declared. A queue outlives its server, so a request for a pattern that was once served waits in the queue for the next instance and the caller sees its own `Timeout`.
 - Kafka: nothing signals the miss. With the broker's `auto.create.topics.enable` on, the default, a publish to an unhandled pattern creates the topic and the caller waits out its `Timeout`.
 
-Where the miss is the caller's own `Timeout`, the difference is declared by the link, not discovered: RabbitMQ and Kafka hold requests that arrive while no instance is consuming (the `unserved_hold` capability), and the next instance runs them.
+Where the miss is the caller's own `Timeout`, only the link's declaration shows the difference: RabbitMQ and Kafka hold requests that arrive while no instance is consuming (the `unserved_hold` capability), and the next instance runs them.
 
 ### Delivery to two instances
 
@@ -86,7 +86,7 @@ An event reaches one instance unless its handler is declared `#[ulo_rpc::event("
 
 ### Shapes and events
 
-UDP is unary-only: a server that mounts a handler with a streamed shape is refused at `listen`, and a client refuses a streamed call before any I/O with `Unimplemented` and the reason `shape_unsupported`. A `stream` call is refused too, although a unary handler would answer it with one reply: `request` is the call for that. Every other link carries all four shapes. A streamed request on a broker opens with an empty body and a header `ulo-t: open`; the server answers `ulo-t: opened` before the caller sends anything more, and the items, the end and any `cancel` travel on a control channel every instance reads (`ulo.rpc.control` on NATS, RabbitMQ and Kafka, `ulo/rpc/control` on MQTT, `ulo:rpc:control` on Redis).
+UDP is unary-only: a server that mounts a handler with a streamed shape is refused at `listen`, and a client refuses a streamed call before any I/O with `Unimplemented` and the reason `shape_unsupported`. A `stream` call is refused too, although a unary handler would answer it with one reply: `request` is the call for that. Every other link carries all four shapes. A streamed request on a broker opens with an empty body and a header `ulo-t: open`; the server answers `ulo-t: opened` before the caller sends anything more. The items, the end and any `cancel` travel on a control channel every instance reads (`ulo.rpc.control` on NATS, RabbitMQ and Kafka, `ulo/rpc/control` on MQTT, `ulo:rpc:control` on Redis).
 
 ## Per-link pages
 

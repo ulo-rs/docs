@@ -30,7 +30,7 @@ Over a limit, a call gets `UNAVAILABLE` ("the server is at its in-flight limit")
 ulo_grpc::Server::new("127.0.0.1:0").reflection(false).tls(Tls::from_pem(cert.cert_pem(), cert.key_pem()))
 ```
 
-This is from `crates/ulo-codegen-tests/tests/grpc_tls.rs`. `Tls::from_pem_files(cert, key)` reads files instead. The bound address is marked secure, a plaintext client does not reach a handler, and a certificate or key that does not load is a startup error that keeps its `TlsError` cause. The server verifies no client certificate. A client's side is [`ClientTls`](/docs/grpc/client).
+This is from `crates/ulo-codegen-tests/tests/grpc_tls.rs`. `Tls::from_pem_files(cert, key)` reads files instead. The bound address is marked secure and a plaintext client does not reach a handler. A certificate or key that does not load is a startup error that keeps its `TlsError` cause. The server verifies no client certificate. A client's side is [`ClientTls`](/docs/grpc/client).
 
 ## Reflection
 
@@ -70,9 +70,9 @@ m.import(ulo_health::HealthModule::new());
 m.import(ulo_health_grpc::HealthGrpc::new());
 ```
 
-It re-evaluates every 5 seconds, since gRPC's `Check` reads a stored status. `HealthGrpc::new().interval(Bound)` changes that; `Bound::Unbounded` leaves statuses changing at lifecycle transitions only. Readiness checks are covered on [Health checks](/docs/techniques/health).
+It re-evaluates every 5 seconds, since gRPC's `Check` reads a stored status. `HealthGrpc::new().interval(Bound)` changes that. `Bound::Unbounded` leaves statuses changing at lifecycle transitions only. Readiness checks are covered on [Health checks](/docs/techniques/health).
 
-Health is never behind a scoped pre-dispatch entry: Kubernetes' gRPC probe and load balancers call it without credentials. `Watch` on a name nothing has written answers `NOT_FOUND` and ends, where the specification streams `SERVICE_UNKNOWN`; this is tonic-health's behaviour. The Kubernetes probe sends `Check`.
+Health is never subject to a scoped pre-dispatch entry: Kubernetes' gRPC probe and load balancers call it without credentials. `Watch` on a name nothing has written answers `NOT_FOUND` and ends, where the specification streams `SERVICE_UNKNOWN`. This is tonic-health's behaviour. The Kubernetes probe sends `Check`.
 
 ## Deadlines on the wire
 

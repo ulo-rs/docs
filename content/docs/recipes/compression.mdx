@@ -56,7 +56,7 @@ pub fn builder() -> AppBuilder {
 
 ## What each seam does
 
-`CompressionLayer::new()` wraps the whole stage. It reads `accept-encoding` from the request and adds `vary: accept-encoding` to the reply. Each encoding is a cargo feature of `tower-http`; the page enables gzip only.
+`CompressionLayer::new()` wraps the whole stage. It reads `accept-encoding` from the request and adds `vary: accept-encoding` to the reply. Each encoding is a cargo feature of `tower-http`. The page enables gzip only.
 
 Observed with `curl` against `GET /report`, a 5000-byte body:
 

@@ -9,7 +9,7 @@ Middleware is HTTP-specific, and gRPC has a stage of the same shape (`PreDispatc
 
 ## Writing a middleware
 
-A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`; `Hits` below is the example's own request counter.
+A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`. `Hits` below is the example's own request counter.
 
 ```rust
 use std::sync::atomic::Ordering;
@@ -34,7 +34,7 @@ impl Middleware for ApiKey {
 }
 ```
 
-A middleware does not render its own failures. It returns `Err`, and the application's [error handlers](/docs/request-lifecycle/error-handling) shape the answer; unclaimed, `CallError::unauthorized("ApiKey")` becomes a 401 with `WWW-Authenticate: ApiKey`. A panic in a middleware is caught at the entry's boundary and arrives as `PanicRecovered`.
+A middleware does not render its own failures. It returns `Err`, and the application's [error handlers](/docs/request-lifecycle/error-handling) shape the answer. Unclaimed, `CallError::unauthorized("ApiKey")` becomes a 401 with `WWW-Authenticate: ApiKey`. A panic in a middleware is caught at the entry's boundary and arrives as `PanicRecovered`.
 
 `next.run(req)` answers `Ok` with the response of everything inside, including the response an inner failure was already rendered into. An outer middleware therefore decorates the 401 an inner one produced: a CORS entry adds its headers to it, which a browser needs to read the status.
 
@@ -80,9 +80,9 @@ Several modules may declare entries. The stage runs them in the order written, w
 
 ### Scopes
 
-A scope is a route pattern whose last segment may be `*` or `{*name}`, matching one or more segments. `/admin/*` matches `/admin/users` and `/admin/7/notes`, not `/admin`. The scope is matched against the request path whether or not a route matches it, so an anonymous `/admin/x` answers 401 from `ApiKey` and the status does not tell a caller which admin routes exist.
+A scope is a route pattern whose last segment may be `*` or `{*name}`, matching one or more segments. `/admin/*` matches `/admin/users` and `/admin/7/notes`, not `/admin`. The scope is matched against the request path whether or not a route matches it, so an anonymous `/admin/x` answers 401 from `ApiKey`. The status does not tell a caller which admin routes exist.
 
-The server refuses to start when a scope shares no path with any route, so `["/admin/*", "/typo"]` fails for `/typo`. An empty pattern list is refused too.
+The server refuses to start when a scope shares no path with any route: `["/admin/*", "/typo"]` fails for `/typo`. An empty pattern list is refused too.
 
 In the example, `/admin/panel` runs the entry and `/admin/health` skips it. `tests/pre_dispatch.rs` asserts that neither the excluded route nor a route outside `/admin/*` increments the counter.
 
@@ -112,7 +112,7 @@ In the example this layer stamps every answer, a 401 refusal, a 404 and a CORS p
 
 Two limits come with tower:
 
-- A layer's `Err` and panic reach the error handlers. A response a layer builds itself, such as tower-http's auth layer answering 401, is a response, not an error, and the handlers do not see it.
+- A layer's `Err` and panic reach the error handlers. A response a layer builds itself, such as tower-http's auth layer answering 401, stays a response, and the handlers do not see it.
 - The chain behind a layer is one-shot. A layer that calls its inner service twice for one request, a retry layer for example, or that builds a new request without the original's extensions, gets a bare 500 and an `error` log line. Retries belong in a client.
 
 ## Handing a value to a handler

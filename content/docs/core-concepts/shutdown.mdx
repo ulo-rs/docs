@@ -3,9 +3,9 @@ title: Shutdown
 description: "What happens between the signal and the exit: before-shutdown hooks, draining, the timeout cap and the report."
 ---
 
-A deploy sends SIGTERM while requests are in flight. The questions are what those requests get, how long they have, and which of your hooks run. This page covers the sequence and its bounds.
+A deploy sends SIGTERM while requests are in flight. The questions are what those requests get, how long they have, and which of your hooks run.
 
-It follows `examples/10-shutdown`.
+This page follows `examples/10-shutdown`.
 
 ## Three triggers, one shutdown
 
@@ -52,7 +52,7 @@ pub fn builder() -> AppBuilder {
 - `shutdown_timeout` caps the whole sequence from its trigger. It is unset by default.
 - Each hook runs under its own `TIMEOUT`, or `hook_timeout` (10 s).
 
-Hooks run one after another. Twenty hooks at ten seconds each take more than three minutes, while an orchestrator kills the process at its grace period, 30 seconds by default in Kubernetes, mid-hook and with nothing reported. Set `shutdown_timeout` a few seconds under the grace period. When the cap expires:
+Hooks run one after another. Twenty hooks at ten seconds each take more than three minutes. An orchestrator kills the process at its grace period, 30 seconds by default in Kubernetes, mid-hook and with nothing reported. Set `shutdown_timeout` a few seconds under the grace period. When the cap expires:
 
 - hooks that have not run are recorded as `Skipped`;
 - a hook mid-run is dropped and recorded as `TimedOut` with `limit: ShutdownCap`;
@@ -167,4 +167,4 @@ curl http://127.0.0.1:3000/work    # held: nothing in the running binary release
 
 Interrupt the server while the `curl` waits. After the 5-second window the `curl` gets 503 `the server is shutting down`, and the server prints `closed on SIGINT: 1 abandoned`.
 
-The tests run the window on a scripted clock (`ulo::testing::ScriptedTimer`), not tokio's paused one; see [Clocks in tests](/docs/testing/clocks).
+The tests run the window on a scripted clock (`ulo::testing::ScriptedTimer`), not tokio's paused one. See [Clocks in tests](/docs/testing/clocks).

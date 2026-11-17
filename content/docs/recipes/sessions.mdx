@@ -55,7 +55,7 @@ pub fn builder() -> AppBuilder {
 
 ## What each seam does
 
-`SessionManagerLayer::new(store)` is a `tower::Layer`. It reads the session id cookie, loads the session from `store`, makes a `Session` handle available to inner services and writes the cookie back on the way out. `with_secure(false)` allows the cookie over plain HTTP for local use; the default is `true`, and the cookie carries `HttpOnly` and `SameSite=Strict` by default (read in the source; the observed cookie has both).
+`SessionManagerLayer::new(store)` is a `tower::Layer`. It reads the session id cookie, loads the session from `store`, makes a `Session` handle available to inner services and writes the cookie back on the way out. `with_secure(false)` allows the cookie over plain HTTP for local use. The default is `true`, and the cookie carries `HttpOnly` and `SameSite=Strict` by default (read in the source; the observed cookie has both).
 
 `.adopt::<Session>()` is an entry written after the layer, at its place in declaration order. It copies the `Session` the layer put into the request's `http::Extensions` into the execution. `Session` is `Clone` and cheap to clone, which `adopt` requires.
 

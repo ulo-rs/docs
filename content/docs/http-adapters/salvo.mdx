@@ -23,7 +23,7 @@ ulo_http_salvo::run(app, &embedded, server, Service::new(router), ulo_runtime_to
 
 (From the crate documentation of `ulo-http-salvo`.)
 
-The server is built over `Closing`, which drops the acceptor it wraps when the drain begins and so closes its listener. salvo keeps its acceptor until every connection has closed, so without it a connection arriving during the drain would be taken by the kernel and never served. `run`'s parameter type, `salvo::Server<Closing<A>>`, requires it, and `run` closes the app and answers `Err` for a server built from another embedding's handle. The rest of the server is configured as usual: `with_http_builder`, `http1_mut`, `http2_mut` and `fuse_factory` are kept.
+The server is built over `Closing`, which drops the acceptor it wraps when the drain begins. Dropping the acceptor closes its listener. salvo keeps its acceptor until every connection has closed, so without `Closing` a connection arriving during the drain would be taken by the kernel and never served. `run`'s parameter type, `salvo::Server<Closing<A>>`, requires it. `run` closes the app and answers `Err` for a server built from another embedding's handle. The rest of the server is configured as usual: `with_http_builder`, `http1_mut`, `http2_mut` and `fuse_factory` are kept.
 
 ## What it declares
 

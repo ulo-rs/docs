@@ -58,7 +58,7 @@ healthcheck:
   start_period: 25s
 ```
 
-`debian:bookworm-slim` has no `curl`; install it in the runtime stage, or probe from the orchestrator. Readiness answers `503` until the application's checks pass, and turns false at the start of a shutdown. A database module retries its connection before `connect` fails (see [Database](/docs/database)), and `start_period` should cover that.
+`debian:bookworm-slim` has no `curl`. Install it in the runtime stage, or probe from the orchestrator. Readiness answers `503` until the application's checks pass, and turns false at the start of a shutdown. A database module retries its connection before `connect` fails (see [Database](/docs/database)), and `start_period` should cover that.
 
 ## docker-compose
 
@@ -91,7 +91,7 @@ services:
       retries: 5
 ```
 
-`APP_DATABASE__URL` overrides `database.url`, the key `ulo new --db sqlx-postgres` writes. The `depends_on` condition starts the application once Postgres answers. A store module checks its server at `connect`, and an application whose database is not up fails to start; `restart: unless-stopped` covers the remaining races.
+`APP_DATABASE__URL` overrides `database.url`, the key `ulo new --db sqlx-postgres` writes. The `depends_on` condition starts the application once Postgres answers. A store module checks its server at `connect`, and an application whose database is not up fails to start. `restart: unless-stopped` covers the remaining races.
 
 ## Static binary with musl
 

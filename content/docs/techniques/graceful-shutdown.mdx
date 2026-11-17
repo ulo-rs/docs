@@ -3,7 +3,7 @@ title: Graceful Shutdown
 description: Stop accepting, let in-flight work finish within a window, then close.
 ---
 
-An application shuts down in one sequence, whatever triggers it. The example is `examples/10-shutdown`; the sequence itself is part of the application lifecycle, described in [Core Concepts](/docs/core-concepts). This page covers what the HTTP server does at each step and how a handler takes part.
+An application shuts down in one sequence, whatever triggers it. The example is `examples/10-shutdown`. The sequence itself is part of the application lifecycle, described in [Core Concepts](/docs/core-concepts).
 
 ## Triggers and bounds
 
@@ -15,7 +15,7 @@ pub fn builder() -> AppBuilder {
 }
 ```
 
-`drain_timeout` is the window in-flight executions (calls being handled, see [Scopes](/docs/core-concepts/scopes)) get after the server stops accepting, ten seconds unless set. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default; set it a few seconds below the orchestrator's grace period.
+`drain_timeout` is the window in-flight executions (calls being handled, see [Scopes](/docs/core-concepts/scopes)) get after the server stops accepting, ten seconds unless set. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Set it a few seconds below the orchestrator's grace period.
 
 `main` passes a signal future that resolves on SIGINT or SIGTERM and prints the report `serve` returns:
 
@@ -52,7 +52,7 @@ async fn watch(&self, exec: ExecutionRef) -> &'static str {
 }
 ```
 
-A stream ends the same way with `take_until(exec.draining())`; see [Streaming and SSE](/docs/techniques/sse). A request that does not watch is waited for until `drain_timeout`, then cancelled. `/work` in the example holds until released: Ctrl-C while it is held and the caller gets the 503 when the window ends, and the binary prints `closed on SIGINT: 1 abandoned`.
+A stream ends the same way with `take_until(exec.draining())`; see [Streaming and SSE](/docs/techniques/sse). A request that does not watch is waited for until `drain_timeout`, then cancelled. `/work` in the example waits until released. Ctrl-C while it is waiting gives the caller the 503 when the window ends, and the binary prints `closed on SIGINT: 1 abandoned`.
 
 ## Ending the app from code
 

@@ -3,7 +3,7 @@ title: Without macros
 description: "The value API the macros expand to: Construct, Module and ModuleDef, written by hand."
 ---
 
-Every macro in `ulo` expands to calls on a public value API, and an integration crate calls that API directly. This page writes a provider, a module and a controller by hand, shows what each macro lowers to, and lists what only the value API can express, which is where an integration crate registers its bindings.
+Every macro in `ulo` expands to calls on a public value API. An integration crate calls that API directly to register its bindings.
 
 This page follows `examples/14-without-macros`, which writes example 06's providers, controller and modules by hand.
 
@@ -31,14 +31,14 @@ impl Construct for UserService {
 
 - `Scope` is a marker from `ulo::scope`: `Singleton`, `PerExecution`, `Transient` or `Auto`.
 - `dependencies` declares every read. `wire()` uses it to check the graph before anything is built. `field` and `param` carry a name that diagnostics print, as in ``Snooper (field `_hasher`)``.
-- `construct` builds the instance. `r.dep::<T>()` reads `T @ ()`, and `r.dep_qualified::<T, Q>()` reads a qualified key. `many`, `many_qualified`, `ext`, `entries`, `module` and `execution` are the other reads. `?` passes a `LookupError` through as `ConstructError::Dependency`; `ConstructError::failed(e)` wraps your own error.
+- `construct` builds the instance. `r.dep::<T>()` reads `T @ ()`, and `r.dep_qualified::<T, Q>()` reads a qualified key. `many`, `many_qualified`, `ext`, `entries`, `module` and `execution` are the other reads. `?` passes a `LookupError` through as `ConstructError::Dependency`. `ConstructError::failed(e)` wraps your own error.
 - `fn hooks(h: &mut Hooks<Self>)` registers the lifecycle traits the type implements. The default registers none.
 
-The two lists must agree. A read in `construct` that `dependencies` did not declare is refused at the type's first construction, in every build, with `ConstructError` holding an `UndeclaredRead` that names the key and the reading type. A hand-written type is therefore held to the checks `wire()` ran.
+The two lists must agree. A read in `construct` that `dependencies` did not declare is refused at the type's first construction, in every build, with `ConstructError` holding an `UndeclaredRead` that names the key and the reading type. A hand-written type is therefore subject to the checks `wire()` ran.
 
 ## A module by hand
 
-`#[module]` writes an `impl Module`. `identity` names the module for deduplication and reports; `register` declares everything and is synchronous and free of I/O.
+`#[module]` writes an `impl Module`. `identity` names the module for deduplication and reports. `register` declares everything and is synchronous and free of I/O.
 
 ```rust
 pub struct UsersModule;
@@ -110,7 +110,7 @@ async fn open(cx: HttpCx) -> Result<Response, BoxError> {
 }
 ```
 
-A controller registered with `m.provide::<X>()` instead of `m.controller::<X>()` is a `ControllerProvided` wiring error, since its handlers would never mount; `d.mark::<Self>()` is what lets `wire()` see that.
+A controller registered with `m.provide::<X>()` instead of `m.controller::<X>()` is a `ControllerProvided` wiring error, since its handlers would never mount. `d.mark::<Self>()` is what lets `wire()` see that.
 
 ## What the macros lower to
 

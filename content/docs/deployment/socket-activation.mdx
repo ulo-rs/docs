@@ -5,7 +5,7 @@ description: Serving on a socket a supervisor opened, so a restart or a rebuild 
 
 A supervisor (systemd, `ulo dev --listen`, a test) binds and listens, then starts the process with the socket as file descriptor 3, `LISTEN_FDS=1` and `LISTEN_PID=<the process>`. The application names the socket instead of an address, and `listen()` adopts it. Connections made before the application exists wait in the kernel's backlog and are answered once it is up, so a restart drops none.
 
-`ulo-net` reads the variables itself; no `listenfd` crate is needed.
+`ulo-net` reads the variables itself. No `listenfd` crate is needed.
 
 ## In the application
 

@@ -24,7 +24,7 @@ m.import(SeaOrmModule::from_config(&config, "database").migrate(SeaOrmMigrations
 
 `url`, `max_connections`, `min_connections` and `acquire_timeout_secs`, with the meanings they have for [SQLx](/docs/database/sqlx).
 
-SeaORM's `Database::connect` writes the whole URL, password included, into its parse errors. The store therefore validates with SQLx's option parser before SeaORM sees the URL, after the scheme check it shares with `ulo-db-sqlx`, so a malformed URL never reaches `Database::connect`.
+SeaORM's `Database::connect` writes the whole URL, password included, into its parse errors. The store therefore validates with SQLx's option parser before SeaORM sees the URL, after the scheme check it shares with `ulo-db-sqlx`. A malformed URL never reaches `Database::connect`.
 
 The pool is lazy on all three engines, so the start waits on the ping unless the module is `.lazy()`. An attempt's bound should exceed `acquire_timeout_secs`, which SQLx's 30 second default applies on Postgres and MySQL when unset.
 
@@ -35,12 +35,12 @@ SeaORM's own SQLite connector queries `sqlite_version()` while connecting, so it
 Three consequences follow:
 
 - Of SeaORM's `ConnectOptions`, only `max_connections`, `min_connections` and `acquire_timeout_secs` apply. `max_connections` is 1 when unset, as SeaORM's connector defaults it, and `acquire_timeout_secs` is 5.
-- The wrapped path skips SeaORM's connect-time version check. The store's ping makes it instead and refuses a SQLite older than 3.35, which `RETURNING` needs, as a permanent failure. An old SQLite fails the start, or the first health check under `.lazy()`.
+- The wrapped path skips SeaORM's connect-time version check. The store's ping makes that check instead and refuses a SQLite older than 3.35, which `RETURNING` needs, as a permanent failure. An old SQLite fails the start, or the first health check under `.lazy()`.
 - Statement logging follows SQLx's defaults.
 
 ## Migrations
 
-`SeaOrmMigrations::<Migrator>::new()`, where `Migrator` is your own `sea-orm-migration` migrator type, wraps a `sea-orm-migration` `Migrator`, and its `up` runs under `ulo-db`'s [lock](/docs/database/migrations). `sea-orm-migration` takes no lock of its own, so without it two replicas apply a migration body at once.
+`SeaOrmMigrations::<Migrator>::new()`, where `Migrator` is your own `sea-orm-migration` migrator type, wraps a `sea-orm-migration` `Migrator`, and its `up` runs under `ulo-db`'s [lock](/docs/database/migrations). `sea-orm-migration` takes no lock of its own, so without the lock two replicas apply a migration body at once.
 
 ## TLS and moved connections
 

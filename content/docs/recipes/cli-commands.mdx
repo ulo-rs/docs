@@ -3,7 +3,7 @@ title: A CLI command with clap
 description: "Run a one-shot command with the application's providers and no server: clap parses, App::execute runs."
 ---
 
-A migration, a report or an admin task needs the application's providers and none of its sockets. `clap` parses the command line, and `App::execute` opens one execution per command in which the command is resolved from the container like any other provider.
+A migration, a report or an admin task needs the application's providers and none of its sockets. `clap` parses the command line. `App::execute` opens one execution per command, and the command is resolved from the container in that execution like any other provider.
 
 This recipe builds on `examples/12-standalone` and compiled against `clap` 4.6.8 with `ulo` `0.1.0-alpha.3`. The binary and the tests were run.
 
@@ -148,7 +148,7 @@ fn a_missing_argument_is_refused_before_any_app_exists() {
 
 ## Failure modes
 
-- A command that `exec.get::<T>()` cannot resolve returns a `LookupError` in the inner `Result`. Observed messages: "no binding for `Unbound` is visible from this module" for a type nothing binds, and "the extension `Tenant` was not written in this execution" for a command whose `Ext<Tenant>` the caller did not insert. `main` above returns the error, so the process exits with status 1; map it to a message and a code of your own when a script reads the result.
+- A command that `exec.get::<T>()` cannot resolve returns a `LookupError` in the inner `Result`. Observed messages: "no binding for `Unbound` is visible from this module" for a type nothing binds, and "the extension `Tenant` was not written in this execution" for a command whose `Ext<Tenant>` the caller did not insert. `main` above returns the error, and the process exits with status 1. Map it to a message and a code of your own when a script reads the result.
 - Wiring errors and a failing init hook come out of `wire()` and `connect()`, before any command runs.
 
 ## Reference

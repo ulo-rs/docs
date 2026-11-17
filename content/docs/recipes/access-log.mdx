@@ -3,7 +3,7 @@ title: Access log
 description: One log line per request, with status and duration, from tracing-subscriber span-close events on the call span.
 ---
 
-Each HTTP call runs in a `call` span that carries the method, path, route and status. A `tracing_subscriber::fmt` subscriber that reports `FmtSpan::CLOSE` prints one line when that span closes, which is the end of the request, with the status and the busy and idle time. No middleware is involved.
+Each HTTP call runs in a `call` span that carries the method, path, route and status. A `tracing_subscriber::fmt` subscriber that reports `FmtSpan::CLOSE` prints one line when that span closes, at the end of the request. The line carries the status and the busy and idle time. No middleware is involved.
 
 The recipe builds on `examples/38-tracing` and the span table in [Logging and tracing](/docs/techniques/logging). It compiled and ran on port 0 against `tracing-subscriber` 0.3 and `tracing` 0.1.
 

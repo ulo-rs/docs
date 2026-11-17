@@ -7,7 +7,7 @@ A transfer between two accounts must debit one and credit the other or do neithe
 
 An ambient form, where a transaction scoped to the execution is opened for a handler and committed or rolled back when the execution ends, is not available. The design for the integrations (`docs/experiments/di-redesign/integrations/DESIGN.md`, section 12) defers "transactions scoped to an execution": the core has no asynchronous hook at an execution's end, so a commit or rollback cannot run there, and it is a core design of its own. Until then, pass the transaction.
 
-The recipe is compiled and run against SQLite in a file. The code is the same against Postgres with `PgPool` and `Postgres` in place of the SQLite types and `$1` placeholders in place of `?1`; that variant was not compiled.
+The recipe is compiled and run against SQLite in a file. The code is the same against Postgres with `PgPool` and `Postgres` in place of the SQLite types and `$1` placeholders in place of `?1`. That variant was not compiled.
 
 Versions compiled with: `sqlx` 0.9.0 (through `ulo-db-sqlx`, feature `sqlite`), `ulo` 0.1.0-alpha.3.
 

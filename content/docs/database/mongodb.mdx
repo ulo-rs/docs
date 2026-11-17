@@ -35,6 +35,6 @@ MongoDB has no unknown-database error, because it creates a database on first wr
 
 ## Authentication cost
 
-The driver derives a SCRAM key on the thread that polls the connect, and the store leaves it there. Against a server with a root user and `--auth`, the longest gap between two ticks of a 5 ms ticker on a one-thread runtime was a median of 7.1 ms in a release build and 78.0 ms in a debug build. A release build stays far inside a 50 ms bound. An application that runs a one-thread runtime in debug with authentication sees a stall of about 80 ms per connect, the driver's cost and not the store's.
+The driver derives a SCRAM key on the thread that polls the connect, and the store leaves it there. Against a server with a root user and `--auth`, the longest gap between two ticks of a 5 ms ticker on a one-thread runtime was a median of 7.1 ms in a release build and 78.0 ms in a debug build. A release build stays far inside a 50 ms bound. An application that runs a one-thread runtime in debug with authentication sees a stall of about 80 ms per connect. The cost is the driver's and not the store's.
 
 No test exercises a TLS connection to MongoDB.

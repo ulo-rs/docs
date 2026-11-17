@@ -191,7 +191,7 @@ pub fn builder(options: MailOptions) -> AppBuilder {
 
 `SmtpMailer` takes the transport and the sender, and `.also_as::<dyn Mailer>(|a| a)` binds it under the trait too. `m.export::<dyn Mailer>()` makes the trait the module's public surface: `SignupController` takes `Dep<dyn Mailer>` and knows nothing about SMTP.
 
-`Tokio1Executor` needs a tokio runtime, and the examples start the app with `Tokio::current()`. The `plaintext` option is for a local catcher. Production takes `starttls_relay`, whose TLS path this recipe compiles and does not exercise, since Mailpit in the test accepts plain SMTP.
+`Tokio1Executor` needs a tokio runtime, and the examples start the app with `Tokio::current()`. The `plaintext` option is for a local catcher. Production takes `starttls_relay`. This recipe compiles the relay's TLS path and does not exercise it, because Mailpit in the test accepts plain SMTP.
 
 ## What ran
 

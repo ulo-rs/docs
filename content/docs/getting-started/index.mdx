@@ -5,13 +5,13 @@ description: What Ulo is made of, how an application starts, and which pages to 
 
 An Ulo application is a tree of modules. A module binds providers (services the container builds), controllers (structs whose methods answer requests, messages or calls) and the other modules it imports. Handlers name what they need in their signature, and the container supplies it.
 
-Three choices sit outside the module tree and are made in `main`:
+Three choices are made in `main`, outside the module tree:
 
 | Choice | Crate | Decides |
 | --- | --- | --- |
 | Runtime | `ulo-runtime-tokio` or `ulo-runtime-smol` | Where tasks run and what the clock is |
 | Server | `ulo-http-hyper`, `ulo-rpc-nats`, `ulo-grpc`, ... | Which protocol the application speaks, and on which socket |
-| Listener | `ulo-listener-tokio` or `ulo-listener-smol` | Which sockets the hyper-based servers accept on. `ulo-http-hyper`'s default `tokio` feature uses the tokio listener; without it the server is named over a listener |
+| Listener | `ulo-listener-tokio` or `ulo-listener-smol` | Which sockets the hyper-based servers accept on. `ulo-http-hyper`'s default `tokio` feature picks the tokio listener. Without the feature, the server is written `ServerOn<L>` over the listener chosen |
 
 An application module does not name any of them, so the same module runs under a test, on tokio or on smol.
 

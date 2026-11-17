@@ -111,7 +111,7 @@ pub fn builder() -> AppBuilder {
 - Without `sec-fetch-site`, an `Origin` header must name the request's `Host`. `Origin: null` is refused.
 - With neither header the caller is not a browser, so the request passes.
 
-The refusal is `CallError::new(ErrorKind::Forbidden, ..)` returned as the middleware's `Err`. The application's error handlers shape it and unclaimed it renders as a 403 problem document.
+The refusal is `CallError::new(ErrorKind::Forbidden, ..)` returned as the middleware's `Err`. The application's error handlers shape it. When no handler claims it, the refusal renders as a 403 problem document.
 
 Observed with `curl` against `GET /`, `GET /nowhere` and a `POST /transfer` handler:
 

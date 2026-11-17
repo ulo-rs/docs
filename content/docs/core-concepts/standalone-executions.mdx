@@ -82,7 +82,7 @@ A deadline already past fires before the closure first runs. An app with no `Tim
 
 ## What closes the execution
 
-`execute` owns the execution. When the closure's future completes, `execute` drops the execution, which ends it and drops its execution-scoped instances. A subtask that outlives the call takes `exec.handle()`, a clone that reads what the execution recorded; its `get` then answers `LookupError::ExecutionEnded`. A stream built from the execution is consumed inside the closure.
+`execute` owns the execution. When the closure's future completes, `execute` drops the execution, which ends it and drops its execution-scoped instances. A subtask that outlives the call takes `exec.handle()`. The handle is a clone that reads what the execution recorded, and its `get` then answers `LookupError::ExecutionEnded`. A stream built from the execution is consumed inside the closure.
 
 ## Close
 
@@ -101,7 +101,7 @@ assert!(matches!(late, Err(Closed { .. })));
 
 The drain covers live standalone executions: an `execute` still running, or an `Execution` opened with `Execution::open` and not yet dropped. A detached subtask's `handle()` is not one.
 
-## Where `execute` lives
+## Where `execute` is available
 
 `execute` exists on `App<Connected>`, on `AppHandle` and on `ModuleRef`. The first two resolve with the root module's visibility. `ModuleRef::execute`, reached through `app.module::<M>()?`, resolves with `M`'s, so a job that belongs to a subtree runs through that module.
 

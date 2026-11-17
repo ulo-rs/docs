@@ -118,7 +118,7 @@ When the key exists in an import under a near spelling, the help line says which
 | A module importing itself | `ImportCycle`, printed as "M imports itself". Modules importing each other in a loop wire. |
 | A binding that is not a controller reads a controller's key | `ControllerRead`: a controller is the edge of the application, reached by its transport alone. Move the shared logic into a provider both read. |
 
-All of these come from the one `wire()` pass, together with every other problem; see [The wiring report](/docs/core-concepts/wiring-report).
+All of these come from the one `wire()` pass, together with every other problem. See [The wiring report](/docs/core-concepts/wiring-report).
 
 ## Running the example
 

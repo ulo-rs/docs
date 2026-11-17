@@ -31,7 +31,7 @@ impl Module for FrontModule {
 }
 ```
 
-The URI is parsed when the app wires, and a bad one is reported with the other wiring errors. The channel is built when the app connects and opens its connection on the first call, so the app starts whether or not the callee is up. A callee that is down fails the first call with `UNAVAILABLE`; `examples/30-grpc-client/tests/client.rs` pins this.
+The URI is parsed when the app wires, and a bad one is reported with the other wiring errors. The channel is built when the app connects and opens its connection on the first call, so the app starts whether or not the callee is up. A callee that is down fails the first call with `UNAVAILABLE`. `examples/30-grpc-client/tests/client.rs` pins this.
 
 Two endpoints of one service coexist by keying the module with a marker type, as with RPC clients:
 
@@ -72,9 +72,9 @@ pub async fn remaining(&self, exec: &ExecutionRef) -> Result<pb::Left, Status> {
 
 The callee opens its execution with that much time left, so it stops when its caller gives up. `examples/30-grpc-client/tests/client.rs` calls `Front` with deadlines of 5 s and 2 s and checks the callee sees the matching time left. A caller with no deadline gives the callee none.
 
-A deadline that has already passed is refused in `outgoing` with `DEADLINE_EXCEEDED` and the message "the calling execution's deadline has passed". No request is built and nothing reaches the callee. `outgoing` returns a `tonic::Status`, the type the call itself fails with, so `outgoing(..)?` and the call's own `?` are one error type in a handler.
+A deadline that has already passed is refused in `outgoing` with `DEADLINE_EXCEEDED` and the message "the calling execution's deadline has passed". No request is built and nothing reaches the callee. `outgoing` returns a `tonic::Status`. The call itself fails with the same type, so `outgoing(..)?` and the call's own `?` are one error type in a handler.
 
-A deadline further off than `99999999H`, the longest the `grpc-timeout` grammar holds, is sent as that. The value is truncated to the finest unit whose amount fits eight digits, so the callee's deadline is up to one unit before the caller's. The remaining time is read on tokio's clock.
+A deadline further off than `99999999H`, the longest the `grpc-timeout` grammar allows, is sent as that. The value is truncated to the finest unit whose amount fits eight digits, so the callee's deadline is up to one unit before the caller's. The remaining time is read on tokio's clock.
 
 A request that sets `traceparent` itself on an execution that carries a trace context fails in `outgoing` as `INVALID_ARGUMENT` with an `ErrorInfo` detail, domain `ulo.grpc`, reason `reserved_header`.
 

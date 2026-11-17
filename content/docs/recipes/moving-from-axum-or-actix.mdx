@@ -523,12 +523,12 @@ Running the contract requests against the actix pair showed what differs from ax
 | 3 MiB JSON body | 413, text | 413, problem document |
 | Trailing slash, unknown path, missing note, truncated JSON | as for axum | as for axum |
 
-The first row appears as soon as the app is mounted: a host route that rejects a method hands the request to the app. The adapter's docs say `App::service(scope("", &embedded))` mounts the app ahead of the services registered after it, so it is not the fallback; use `default_service`.
+The first row appears as soon as the app is mounted: a host route that rejects a method hands the request to the app. The adapter's docs say `App::service(scope("", &embedded))` mounts the app ahead of the services registered after it, so it is not the fallback. Use `default_service`.
 
 ## Failure modes
 
 - A request the host receives before `listen()` finishes is answered 503. Build the router before `listen()` and serve it after.
-- Two shutdown owners. `run` attaches the host's graceful stop to the app's drain; do not give the host a second signal.
+- Two shutdown owners. `run` attaches the host's graceful stop to the app's drain. Do not give the host a second signal.
 - A handler reading `Dep<ClientAddr>` on axum is refused at startup unless the router is served with `into_make_service_with_connect_info::<SocketAddr>()`, the app is wrapped in `HostLayer`, and the server says `.peer_addr(true)`. See [axum](/docs/http-adapters/axum).
 - With `nest_service("/api", ..)` the app also needs `Embedded::nested_at("/api")`. `examples/21-http-in-axum` does both.
 - The host's own limits (TLS, HTTP/2 settings, header timeout) have no method on `Embedded`; they stay on the host until step 4, then move to the server. See [Limits](/docs/techniques/limits).

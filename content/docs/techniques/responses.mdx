@@ -45,7 +45,7 @@ A handler returns `Result<V, E>` with `E` a classified domain error, a `CallErro
 pub type Found = Result<Json<Note>, NoteNotFound>;
 ```
 
-An alias takes the same path as the plain `Result`, because the generated code looks at the type, not at its spelling. The error is rendered by the rules in [Error Handling](/docs/request-lifecycle/error-handling).
+An alias takes the same path as the plain `Result`, because the generated code looks at the type and ignores its spelling. The error is rendered by the rules in [Error Handling](/docs/request-lifecycle/error-handling).
 
 ## Handler forms
 

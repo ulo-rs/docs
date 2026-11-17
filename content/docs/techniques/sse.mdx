@@ -29,11 +29,11 @@ let id = EventId::new((next + 1).to_string()).expect("digits are a valid id");
 Event::default().id(id).data(text)
 ```
 
-`Event::json(&value)` serialises a value into `data` and returns an error for a value that does not serialise. `Event::comment(text)` writes a comment-only frame, which a reader raises no event for. `data` is split into `data:` lines at CR, LF and CRLF alike. `EventId::new` and `EventName::new` refuse line terminators, and the id refuses U+0000, so a bad value fails where it is built and never in the middle of a stream.
+`Event::json(&value)` serialises a value into `data` and returns an error for a value that does not serialise. `Event::comment(text)` writes a comment-only frame, and a reader raises no event for it. `data` is split into `data:` lines at CR, LF and CRLF alike. `EventId::new` and `EventName::new` refuse line terminators, and the id refuses U+0000, so a bad value fails where it is built and never in the middle of a stream.
 
 ### Resuming after a disconnect
 
-A reconnecting client sends the last id it saw in `Last-Event-ID`. The `LastEventId` extractor hands the value to the handler as `Option<String>`; the handler decides where to resume. The example numbers messages from 1 and starts after the id the client names:
+A reconnecting client sends the last id it saw in `Last-Event-ID`. The `LastEventId` extractor hands the value to the handler as `Option<String>`. The handler decides where to resume. The example numbers messages from 1 and starts after the id the client names:
 
 ```text
 GET /events                       -> id: 1 / data: a, id: 2 / data: b, ...

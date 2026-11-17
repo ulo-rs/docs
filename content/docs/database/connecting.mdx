@@ -50,7 +50,7 @@ A lazy module is refused at `wire()` in two cases, each with a report that names
 
 ## Runtime
 
-A store creates its client, pings, migrates and closes as tasks on the runtime the application was given, so whatever the library spawns at creation runs there. The check is by the runtime's name, not by an ambient lookup, and a runtime other than tokio fails `connect` permanently.
+A store creates its client, pings, migrates and closes as tasks on the runtime the application was given, so whatever the library spawns at creation runs there. The check reads the runtime's name and does no ambient lookup. A runtime other than tokio fails `connect` permanently.
 
 ## Settings and identity
 

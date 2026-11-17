@@ -45,7 +45,7 @@ impl Greeter {
 }
 ```
 
-A controller is declared with `#[controller]`, which takes the same field rules with a defaulted field marked `#[controller(default)]`, and its handlers go in a `#[handlers]` impl. It is listed under `controllers`; providers go under `providers`:
+A controller is declared with `#[controller]`, which takes the same field rules with a defaulted field marked `#[controller(default)]`. Its handlers go in a `#[handlers]` impl. It is listed under `controllers`, and providers go under `providers`:
 
 ```rust
 #[controller]
@@ -89,7 +89,7 @@ assert!(Arc::ptr_eq(counter.arc(), again.arc()));
 
 ## A provider that reads another type
 
-Every injection point is its type. A field of a type the container cannot provide, such as a bare `u32`, is a compile error that tells you to write `Dep<T>` or to mark the field `#[injectable(default)]`. A missing or ambiguous binding is not a compile error, because the compiler sees one type at a time. The container finds those when the application starts, in `wire()`, and reports them all together: see [The wiring report](/docs/core-concepts/wiring-report).
+Every injection point is its type. A field of a type the container cannot provide, such as a bare `u32`, is a compile error that tells you to write `Dep<T>` or to mark the field `#[injectable(default)]`. A missing or ambiguous binding is not a compile error, because the compiler sees one type at a time. The container finds those when the application starts, in `wire()`, and reports them all together. See [The wiring report](/docs/core-concepts/wiring-report).
 
 ## When a constructor fails
 
@@ -121,7 +121,7 @@ assert_eq!(reason.to_string(), "the salutation is empty");
 
 `StartupError` and `ConnectError` are exported from `ulo`. `error.to_string()` reads ``failed to construct `Greeter` in EmptySalutationModule: the salutation is empty``. The error that comes from your constructor passes through the container's redaction first: a registered `ulo::Secret<_>` (a wrapper for a credential; see [Secrets](/docs/configuration/secrets)) in its text is replaced, and so is the userinfo of anything shaped like a URL.
 
-A constructor's wait is bounded. The default is `construct_timeout`, 30 seconds, set on the builder with `App::builder(..).construct_timeout(..)`, and `#[injectable(timeout = Duration::from_secs(5))]` sets one for a type. Bounds need a clock; see [Application phases](/docs/core-concepts/application-phases).
+A constructor's wait is bounded. The default is `construct_timeout`, 30 seconds, set on the builder with `App::builder(..).construct_timeout(..)`, and `#[injectable(timeout = Duration::from_secs(5))]` sets one for a type. Bounds need a clock. See [Application phases](/docs/core-concepts/application-phases).
 
 ## Running the example
 

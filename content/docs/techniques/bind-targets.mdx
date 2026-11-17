@@ -49,14 +49,14 @@ pub fn server(activated: bool, port: &str) -> Server {
 
 ### Checks
 
-Every inherited descriptor is vetted before any is adopted. The process id in `LISTEN_PID` must equal this process's; a mismatch fails startup as `PidMismatch`. A descriptor must be a listening stream socket with an IPv4 or IPv6 local address; one that is not (a UDP socket at descriptor 3, for example) fails as `NotListening`, and none is adopted. An index or name nobody handed over fails with the endpoint named:
+Every inherited descriptor is vetted before any is adopted. The process id in `LISTEN_PID` must equal this process's. A mismatch fails startup as `PidMismatch`. A descriptor must be a listening stream socket with an IPv4 or IPv6 local address. One that is not (a UDP socket at descriptor 3, for example) fails as `NotListening`, and none is adopted. An index or name nobody handed over fails with the endpoint named:
 
 ```text
 no inherited socket #0
 no inherited socket is named `web`
 ```
 
-These are `StartupError::Configure`, reported before any port conflict. The variables stay in the environment after adoption: a child spawned later fails the `LISTEN_PID` check, so no cleanup is needed.
+These are `StartupError::Configure`, reported before any port conflict. The variables stay in the environment after adoption. A child spawned later fails the `LISTEN_PID` check, so no cleanup is needed.
 
 Inherited sockets are Unix only. Elsewhere an inherited endpoint fails startup as unsupported, and an `Endpoint::Addr` is unaffected.
 

@@ -3,7 +3,7 @@ title: Error Handling
 description: Classified domain errors, the problem-details body, and the error handlers that can claim, pass on or reshape an error.
 ---
 
-One error model serves every transport. A domain error, an error type of your own such as `NoteNotFound` below, says what kind of failure it is, the transport renders that kind its own way, and error handlers can intercept the error before it is rendered. The examples are `examples/15-http-requests` (classification and rendering) and `examples/16-http-enhancers` (error handlers).
+One error model serves every transport. A domain error is an error type of your own, such as `NoteNotFound` below, and says what kind of failure it is. Each transport renders that kind its own way, and error handlers can intercept the error before it is rendered. The examples are `examples/15-http-requests` (classification and rendering) and `examples/16-http-enhancers` (error handlers).
 
 ## Classifying a domain error
 
@@ -33,7 +33,7 @@ fn find(&self, Path(id): Path<u32>) -> Found {
 }
 ```
 
-A handler returns `Result<V, E>` for any `E` that is `Classify` or converts into a `CallError`, and the error reaches the error handlers. The spelling of the return type decides nothing, so an alias works the same: the `Found` above is `type Found = Result<Json<Note>, NoteNotFound>`.
+A handler returns `Result<V, E>` for any `E` that is `Classify` or converts into a `CallError`, and the error reaches the error handlers. The spelling of the return type decides nothing. An alias works the same: the `Found` above is `type Found = Result<Json<Note>, NoteNotFound>`.
 
 On an enum the attribute goes on each variant, or on the enum as the default for variants without one. A variant with no kind is a compile error.
 
@@ -185,7 +185,7 @@ impl ErrorHandler<Http> for Shape {
 
 ### Order
 
-Handlers are asked method tier first, then controller, then global, and within a tier the last declared first. The first to answer `Ok` claims the error and the rest never see it. A handler that returns `Err` hands the next one the error it returned, so a handler can reshape an error for the tiers after it, or observe one and pass it on unchanged.
+Handlers are asked method tier first, then controller, then global, and within a tier the last declared first. The first to answer `Ok` claims the error and the rest never see it. A handler that returns `Err` hands the next one the error it returned. That lets a handler reshape an error for the tiers after it, or observe one and pass it on unchanged.
 
 `order.rs` registers `Telemetry` and `Method` on one handler, in that order, and a controller and a global handler beside them. For `GET /stock/7` the handlers run:
 
@@ -193,7 +193,7 @@ Handlers are asked method tier first, then controller, then global, and within a
 method, telemetry: sku 7 is out of stock, controller, global
 ```
 
-`Method`, declared last, goes first; the global handler answers the 409. A handler that answers ends the search: with `#[error_handlers(Telemetry, Claimer)]` only `claimer` runs.
+`Method`, declared last, goes first. The global handler answers the 409. A handler that answers ends the search: with `#[error_handlers(Telemetry, Claimer)]` only `claimer` runs.
 
 An error no handler claims is rendered by the transport:
 
@@ -203,7 +203,7 @@ An error no handler claims is rendered by the transport:
 
 ## Panics
 
-A panic in a guard, an interceptor, the handler or an error handler is caught at its own stage and offered to the error handlers as `PanicRecovered`. The next request is served normally. The panic message is redacted before it reaches a handler, and an unclaimed panic renders a 500 that withholds it. The default panic hook prints the raw message to stderr before any of this runs; `ulo::panic::install_redacting_hook()` in `main` replaces it with one that prints the message redacted. `crates/ulo-http/tests/errors.rs` asserts that a handler's panic text never appears in the response and that the app keeps serving.
+A panic in a guard, an interceptor, the handler or an error handler is caught at its own stage and offered to the error handlers as `PanicRecovered`. The next request is served normally. The panic message is redacted before it reaches a handler, and an unclaimed panic renders a 500 that withholds it. The default panic hook prints the raw message to stderr before any of this runs. `ulo::panic::install_redacting_hook()` in `main` replaces it with one that prints the message redacted. `crates/ulo-http/tests/errors.rs` asserts that a handler's panic text never appears in the response and that the app keeps serving.
 
 A panic while the container builds an enhancer or the controller arrives as a lookup error rather than `PanicRecovered`; `is_panic` recognises both.
 

@@ -22,11 +22,11 @@ A guard answers with one of these:
 | `Err(CallError::unauthorized(..))` | a caller that has not authenticated | 401 with the challenge | `UNAUTHENTICATED` |
 | any other `Err` | a failure | offered to the error handlers as it stands | same |
 
-`crates/ulo-http/tests/guard_refusals.rs` pins the 403 and the 401. `Ok(false)` reaches the error handlers as `GuardRejected { guard }`, so a handler can reshape the refusal per route; unclaimed, the transport renders its forbidden status.
+`crates/ulo-http/tests/guard_refusals.rs` pins the 403 and the 401. `Ok(false)` reaches the error handlers as `GuardRejected { guard }`, so a handler can reshape the refusal per route. Unclaimed, the transport renders its forbidden status.
 
 ## Writing one
 
-A guard is a type that implements `Guard<Http>` and is registered like any other binding. `Dep<Trace>` injects the example's `Trace`, a provider that records what ran ([Providers](/docs/core-concepts/providers)); `HttpCx` is the HTTP call's context. This one admits a call whose `x-role` header names the role the handler declared with `#[meta(RequiresRole(..))]`:
+A guard is a type that implements `Guard<Http>` and is registered like any other binding. `Dep<Trace>` injects the example's `Trace`, a provider that records what ran ([Providers](/docs/core-concepts/providers)). `HttpCx` is the HTTP call's context. This one admits a call whose `x-role` header names the role the handler declared with `#[meta(RequiresRole(..))]`:
 
 ```rust
 use ulo::{BoxError, Dep, Guard, injectable};
@@ -100,7 +100,7 @@ A guard is built only once the one before it has admitted. `examples/16-http-enh
 fn closed(&self) -> &'static str { /* .. */ }
 ```
 
-For `/lazy/closed` the trace is `built first`, `ran first`, and then the refusal: the second guard is never built, no interceptor is built, and the handler does not run. The order is a security property, so an authentication guard written before a role guard always runs first.
+For `/lazy/closed` the trace is `built first`, `ran first`, and then the refusal: the second guard is never built, no interceptor is built, and the handler does not run. The order is a security property: an authentication guard written before a role guard always runs first.
 
 A refusal still goes through the error handlers. In the same example `Refusals` is an error handler on the controller, and it answers the 403 in its own words:
 

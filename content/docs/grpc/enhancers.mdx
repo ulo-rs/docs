@@ -3,7 +3,7 @@ title: Enhancers
 description: Guards, interceptors, error handlers and pre-dispatch middleware on gRPC services.
 ---
 
-Enhancers are the same roles as on every transport, written over the gRPC context: `Guard<Grpc>`, `Interceptor<Grpc>` and `ErrorHandler<Grpc>`. Their order and scoping rules are shared with the other transports; see [Request lifecycle](/docs/request-lifecycle). This page covers what is specific to gRPC.
+Enhancers are the same roles as on every transport, written over the gRPC context: `Guard<Grpc>`, `Interceptor<Grpc>` and `ErrorHandler<Grpc>`. Their order and scoping rules are shared with the other transports; see [Request lifecycle](/docs/request-lifecycle).
 
 ## Where they attach
 
@@ -55,7 +55,7 @@ impl Guard<Grpc> for TokenGuard {
 
 ## Interceptors
 
-An interceptor wraps the handler. It reads and writes reply metadata through the reply's headers and cannot read the message, which lets one interceptor list serve every method of a service. From `tests/enhancers.rs`:
+An interceptor wraps the handler. It reads and writes reply metadata through the reply's headers and cannot read the message. That is what lets one interceptor list serve every method of a service. From `tests/enhancers.rs`:
 
 ```rust
 use http::HeaderValue;
@@ -83,7 +83,7 @@ An error handler sees every error: a handler's own error, a guard's refusal, an 
 | `cx.reply_stream(stream)` | a `Result` of a reply stream; an `Err` item is written to the trailers |
 | `cx.reply_status(status)` | a trailers-only reply for a `tonic::Status` |
 
-`reply` and `reply_stream` return `Result<Reply, IntoReplyError>`, which fails when a `Response` holds a metadata entry its builder refused. An error handler writes `Ok(cx.reply(..)?)`, since its error type is `BoxError`.
+`reply` and `reply_stream` return `Result<Reply, IntoReplyError>`, which fails when a `Response` contains a metadata entry its builder refused. An error handler writes `Ok(cx.reply(..)?)`, since its error type is `BoxError`.
 
 From `crates/ulo-codegen-tests/tests/grpc_interceptor_headers.rs`:
 
@@ -103,7 +103,7 @@ An error returned as a `tonic::Status` reaches the next handler and, if none cla
 
 ## Pre-dispatch middleware
 
-gRPC is HTTP/2, so `http::Request` and `http::Response` are its types and `ulo_grpc::PreDispatch` takes `apply`, `apply_value`, `apply_for` and `exclude` as HTTP does, scoped by method path such as `/codegen.probe.v1.Known/*`. From `tests/grpc_scope_by_path.rs`:
+gRPC is HTTP/2, so `http::Request` and `http::Response` are its types. `ulo_grpc::PreDispatch` takes `apply`, `apply_value`, `apply_for` and `exclude` as HTTP does, scoped by method path such as `/codegen.probe.v1.Known/*`. From `tests/grpc_scope_by_path.rs`:
 
 ```rust
 m.meta::<ulo_grpc::PreDispatch>()
@@ -112,6 +112,6 @@ m.meta::<ulo_grpc::PreDispatch>()
     .exclude(["/codegen.probe.v1.Known/Ping"]);
 ```
 
-A scope is matched against the call's path, including a path no handler answers, so an anonymous caller is refused alike whether or not the method exists. Scoped entries run before reflection and never before health, which Kubernetes probes and load balancers call without credentials. A layer that answers a non-200 HTTP status is translated by the specification's table: 400 `INTERNAL`, 401 `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `UNIMPLEMENTED`, 429, 502, 503 and 504 `UNAVAILABLE`, anything else `UNKNOWN`.
+A scope is matched against the call's path, including a path no handler answers, so an anonymous caller is refused the same way whether or not the method exists. Scoped entries run before reflection. They never run before health, which Kubernetes probes and load balancers call without credentials. A layer that answers a non-200 HTTP status is translated by the specification's table: 400 `INTERNAL`, 401 `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `UNIMPLEMENTED`, 429, 502, 503 and 504 `UNAVAILABLE`, anything else `UNKNOWN`.
 
 The middleware API is shared with HTTP; see [Request lifecycle](/docs/request-lifecycle).

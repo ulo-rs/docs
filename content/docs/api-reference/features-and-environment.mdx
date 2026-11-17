@@ -3,7 +3,7 @@ title: Features and environment
 description: Every cargo feature flag the published crates declare and every environment variable the framework reads.
 ---
 
-Features are read from each crate's `Cargo.toml`; a crate not listed declares none. Features are additive: turning one on adds an optional dependency or an implementation and changes nothing that compiled without it.
+Features are read from each crate's `Cargo.toml`. A crate not listed declares none. Features are additive: turning one on adds an optional dependency or an implementation and changes nothing that compiled without it.
 
 ## Cargo features
 
@@ -51,10 +51,10 @@ The framework reads few variables. A variable the application chooses, such as a
 | `PROTOC` | `ulo-build` | Path to a `protoc` executable. Wins over the vendored one. |
 | `OUT_DIR` | `ulo-build` | Where the generated gRPC code is written, unless `Builder::out_dir` says otherwise. Cargo sets it for a build script. |
 | `OTEL_SERVICE_NAME` | `OtelOptions::from_env` | The `service.name` resource attribute. Unset, the resource names `unknown_service` with the executable's name. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `OtelOptions::from_env` | The OTLP receiver's base URL; the exporter appends the signal's path. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `OtelOptions::from_env` | The OTLP receiver's base URL. The exporter appends the signal's path. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `OtelOptions::from_env` | Request headers as `key=value,key=value`. Held as a `Secret`, since they carry credentials. |
 | `OTEL_TRACES_SAMPLER` | `OtelOptions::from_env` | Sampling is always parent-based, so `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`, matched without regard to case. Any other sampler is a problem and not a silent change of meaning. |
-| `OTEL_TRACES_SAMPLER_ARG` | `OtelOptions::from_env` | The ratio, between 0 and 1, read only under `parentbased_traceidratio`; 1.0 when unset. |
+| `OTEL_TRACES_SAMPLER_ARG` | `OtelOptions::from_env` | The ratio, between 0 and 1, read only under `parentbased_traceidratio`. It is 1.0 when unset. |
 
 A variable set to the empty string is read as unset by `OtelOptions::from_env`. The per-signal names, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` among them, are not read.
 
@@ -62,4 +62,4 @@ A variable set to the empty string is read as unset by `OtelOptions::from_env`. 
 
 The core installs no signal handler and reads no variable. `ulo_runtime_tokio::shutdown_signal()` is a future that resolves to a `Signal` on SIGTERM or Ctrl-C, handed to `App::serve`. The `PORT` variable some example binaries read is the example's own.
 
-Test-only variables, read by the conformance crates, of which `ulo-conformance-support` and `ulo-rpc-conformance` are published: `ULO_CONFORMANCE_PARALLEL` (a positive integer bounding how many scenarios hold an environment at once; the smaller of it and the suite's own bound applies), `ULO_CONFORMANCE_FAILURES` (a directory where a failed startup writes its message for CI to upload; unset, the directory is `conformance-failures` in the target directory the running test binary was built into) and `ULO_CONF_REPORT_STALL` (a switch for a database stall report).
+The conformance crates read test-only variables, and `ulo-conformance-support` and `ulo-rpc-conformance` are the published ones. `ULO_CONFORMANCE_PARALLEL` is a positive integer bounding how many scenarios hold an environment at once, and the smaller of it and the suite's own bound applies. `ULO_CONFORMANCE_FAILURES` is a directory where a failed startup writes its message for CI to upload. Unset, the directory is `conformance-failures` in the target directory the running test binary was built into. `ULO_CONF_REPORT_STALL` is a switch for a database stall report.

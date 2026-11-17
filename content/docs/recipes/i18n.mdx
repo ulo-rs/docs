@@ -3,7 +3,7 @@ title: Localised responses with Fluent
 description: "Negotiate Accept-Language in an extractor, translate with fluent, and localise the problem document in a global ErrorHandler."
 ---
 
-An API that serves several languages needs the caller's preferred language in every handler and in every error the framework renders. An `Accept-Language` extractor gives handlers the preference, a singleton `Translator` holds the Fluent bundles, and a global error handler replaces the `detail` of the problem document with its translation.
+An API that serves several languages needs the caller's preferred language in every handler and in every error the framework renders. An `Accept-Language` extractor gives handlers the preference. A singleton `Translator` holds the Fluent bundles, and a global error handler replaces the `detail` of the problem document with its translation.
 
 This recipe compiled and ran against `fluent-bundle` 0.16.0, `fluent-langneg` 0.13.1 and `unic-langid` 0.9.6 with `ulo` `0.1.0-alpha.3`.
 
@@ -202,12 +202,12 @@ pub fn builder() -> AppBuilder {
 
 ## What each seam does
 
-- `Locale` implements `FromCall<Http>`, so `locale: Locale` is a handler parameter. It never fails: no header gives an empty list, which negotiates to the default. `Locale::of` holds the parsing so the error handler, which has an `HttpCx` and no extractor machinery, reads the same value.
+- `Locale` implements `FromCall<Http>`, so `locale: Locale` is a handler parameter. It never fails: no header gives an empty list, which negotiates to the default. `Locale::of` does the parsing so that the error handler, which has an `HttpCx` and no extractor machinery, reads the same value.
 - `by_weight` orders the header by `q` and drops `q=0`. `fluent_langneg::accepted_languages::parse` keeps header order and ignores the weights, so `fr;q=0.2, en;q=0.9` negotiates to French with it. The test below covers that header.
 - `Translator::negotiate` asks `negotiate_languages` with the `Filtering` strategy for the best language that a bundle exists for, and falls back to the default when none matches.
 - `FluentBundle` comes from `fluent_bundle::concurrent`, the variant used for a bundle that a singleton shares across calls. `set_use_isolating(false)` removes the Unicode isolation marks Fluent puts around each argument, which otherwise appear in JSON.
 - `Localise` is registered twice in the module: as a provider, so `Dep<Translator>` is injected, and under `into AnyErrorHandler<Http>`, which makes it the global error handler.
-- The handler never claims an error. It rebuilds the `CallError` with the translated message, the same kind and the same details, and returns it as `Err`, so the transport renders the problem document as it always does, with the status the kind gives. For an `Unauthorized` it rebuilds through `CallError::unauthorized` with the original challenge.
+- The handler never claims an error. It rebuilds the `CallError` with the translated message, the same kind and the same details. It returns the rebuilt error as `Err`, so the transport renders the problem document as it always does, with the status the kind gives. For an `Unauthorized` it rebuilds through `CallError::unauthorized` with the original challenge.
 - The message id comes from the error. A typed domain error (`OutOfStock`, found through `source_as`) names its own id and supplies the arguments. Any other error uses `error-` plus its kind with `_` replaced by `-`. An id the bundle lacks leaves the error as it was.
 - `cx.response_headers()` sets `content-language` on the response. It reached the problem document in the run below.
 

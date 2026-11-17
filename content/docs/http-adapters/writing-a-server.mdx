@@ -15,7 +15,7 @@ Three extension points exist. Which one applies depends on what is new.
 
 ## A listener for a runtime
 
-`ulo-server-hyper` holds the accept loop that the HTTP server, the standalone WebSocket server and the gRPC server share. A runtime crate supplies the sockets and TLS stack through `Listener`; everything else (one task per connection spawned through the app's `Runtime`, the handshake timeout on the app's `Timer`, the drain, the close) is the loop's and identical on every runtime.
+`ulo-server-hyper` implements the accept loop that the HTTP server, the standalone WebSocket server and the gRPC server share. A runtime crate supplies the sockets and TLS stack through `Listener`; everything else (one task per connection spawned through the app's `Runtime`, the handshake timeout on the app's `Timer`, the drain, the close) is the loop's and identical on every runtime.
 
 ```rust
 pub trait Listener: Sized + Send + Sync + 'static {
@@ -70,7 +70,7 @@ The backend's `HttpConfig` carries the settings listed on the [hyper page](/docs
 
 ## An embedding adapter
 
-An `Embed` implementation names the host's request type, declares what the host cannot do (`EmbedLimits`), and, through `strips_prefix`, whether the host strips the mount prefix. See [Embedding](/docs/http-adapters/embedding) for what each field means. `EmbedLimits::NONE` holds every capability, and a host declares one absent through its `without_<capability>(reason)` setter: `without_strips_prefix(reason)` for a host that leaves the prefix on the path, where `Service::respond` strips it. The associated items are:
+An `Embed` implementation names the host's request type, declares what the host cannot do (`EmbedLimits`), and, through `strips_prefix`, whether the host strips the mount prefix. See [Embedding](/docs/http-adapters/embedding) for what each field means. `EmbedLimits::NONE` has every capability, and a host declares one absent through its `without_<capability>(reason)` setter: `without_strips_prefix(reason)` for a host that leaves the prefix on the path, where `Service::respond` strips it. The associated items are:
 
 ```rust
 pub trait Embed: Send + Sync + 'static {
@@ -86,6 +86,6 @@ A host that mounts tower services names `http::request::Parts` as `HostRequest<'
 
 ## Conformance
 
-Both kinds of crate are held to one test suite. `ulo-http-conformance` runs the same scenarios against the hyper backend and every adapter. A server or adapter crate implements its `Host` trait in `tests/` and stamps the scenarios with `http_conformance_suite!(HostType)`, listing any scenario that cannot apply in `not_applicable { .. }` with a reason. A scenario about an absence first waits for a positive signal that the moment passed, and a host that passes a scenario it declares unsupported fails it.
+One test suite checks both kinds of crate. `ulo-http-conformance` runs the same scenarios against the hyper backend and every adapter. A server or adapter crate implements its `Host` trait in `tests/` and stamps the scenarios with `http_conformance_suite!(HostType)`, listing any scenario that cannot apply in `not_applicable { .. }` with a reason. A scenario about an absence first waits for a positive signal that the moment passed, and a host that passes a scenario it declares unsupported fails it.
 
 The suites are `ulo-http-conformance` for HTTP, `ulo-ws-conformance` for [WebSocket servers](/docs/websocket/separate-port) and `ulo-runtime-conformance` for runtime crates. `ulo-runtime-conformance` is published; the HTTP and WebSocket suites are dev-dependencies of their crates and are not.

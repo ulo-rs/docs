@@ -30,7 +30,7 @@ Each `Problem` has `path()`, `origin()` and `message()`. An `Origin` is one of `
 
 ### What is collected
 
-The top-level keys of the type being read are sections, and each is read on its own. Every problem in every section is reported: missing fields, wrong types and out-of-range numbers. Within a section, the report holds the problems found up to the first error raised by a leaf type's own `Deserialize`, an `IpAddr` or a `Url` refusing a string, because serde stops there and nothing outside serde can resume it.
+The top-level keys of the type being read are sections, and each is read on its own. Every problem in every section is reported: missing fields, wrong types and out-of-range numbers. Within a section, the report holds the problems found up to the first error raised by a leaf type's own `Deserialize`, such as an `IpAddr` or a `Url` refusing a string, because serde stops there and nothing outside serde can resume it.
 
 Three consequences follow from that limit:
 

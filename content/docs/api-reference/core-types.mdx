@@ -51,7 +51,7 @@ impl App {
 }
 ```
 
-`App<S>` holds the validated graph and the singleton store. Keep the `App` value, or the future serving it, alive for as long as the app serves: an `AppHandle` is a view and not an owner, and dropping the `App` ends the app. Dropping an app that was bound but never served releases its servers without running their `close`.
+`App<S>` holds the validated graph and the singleton store. Keep the `App` value, or the future serving it, alive for as long as the app serves. An `AppHandle` is a view without ownership, and dropping the `App` ends the app. Dropping an app that was bound but never served releases its servers without running their `close`.
 
 Methods by state:
 
@@ -87,7 +87,7 @@ impl App<Bound> {
 }
 ```
 
-`listen` prepares every queued server first, so a configuration error is always reported before a port conflict, and an app that binds a transport with no `Runtime` is refused before either step (`StartupError::Bind` carrying `RuntimeMissing`). `serve` returns when the signal resolves, when `close` is called on any handle, or when a transport's `serve` ends; the first to arrive starts the shutdown and its `Signal` is the one the shutdown hooks receive. `addresses` reports the port the OS chose for port 0.
+`listen` prepares every queued server first, so a configuration error is always reported before a port conflict. An app that binds a transport with no `Runtime` is refused before either step (`StartupError::Bind` carrying `RuntimeMissing`). `serve` returns when the signal resolves, when `close` is called on any handle, or when a transport's `serve` ends. The first to arrive starts the shutdown, and its `Signal` is the one the shutdown hooks receive. `addresses` reports the port the OS chose for port 0.
 
 `get` and `execute` resolve with the root module's visibility. A binding exported only inside a subtree is reached through `module::<M>()`.
 
@@ -140,7 +140,7 @@ impl AppHandle {
 }
 ```
 
-Use it for anything that needs the app while it serves: a background loop, a request handler that loads a lazy module, a task that closes the app. A loop reads `draining()` to stop pulling work when the transports stop accepting, and runs each unit of work through `execute` so the drain waits for it. `load` wires a module against the frozen graph and connects it; it is refused with `LoadError::Closed` from the Stopping phase on, and a module with controllers, middleware, global exports, execution inputs or contributions to a collection it does not introduce is refused with `LoadError::Refused`. `AppHandle` also carries the transport-facing methods `handlers`, `mounted`, `root`, `redact`, `trace_source`, `trace_mode` and `catch_panic`.
+Use it for anything that needs the app while it serves: a background loop, a request handler that loads a lazy module, a task that closes the app. A loop reads `draining()` to stop pulling work when the transports stop accepting, and runs each unit of work through `execute` so the drain waits for it. `load` wires a module against the frozen graph and connects it. Loading is refused with `LoadError::Closed` from the Stopping phase on. A module with controllers, middleware, global exports, execution inputs or contributions to a collection it does not introduce is refused with `LoadError::Refused`. `AppHandle` also carries the transport-facing methods `handlers`, `mounted`, `root`, `redact`, `trace_source`, `trace_mode` and `catch_panic`.
 
 ```rust
 pub enum Phase {
@@ -152,7 +152,7 @@ pub enum Phase {
 }
 ```
 
-`Phase` is `#[non_exhaustive]` and ordered. `Running` is serving, or connected and not yet serving. `Stopping` is the before-shutdown stage, where traffic is normal and `is_draining()` is false. `Draining` runs from stop-accepting to the drain's end; new executions are refused with `Closed`. `Destroying` runs from the first destroy hook, and singleton lookups answer `LookupError::Closed`. The shutdown order is: before-shutdown hooks, stop accepting, drain, destroy hooks, sockets closed, shutdown hooks.
+`Phase` is `#[non_exhaustive]` and ordered. `Running` is serving, or connected and not yet serving. `Stopping` is the before-shutdown stage, where traffic is normal and `is_draining()` is false. `Draining` runs from stop-accepting to the drain's end, and new executions are refused with `Closed`. `Destroying` runs from the first destroy hook, and singleton lookups answer `LookupError::Closed`. The shutdown order is: before-shutdown hooks, stop accepting, drain, destroy hooks, sockets closed, shutdown hooks.
 
 ### `Signal`
 
@@ -192,7 +192,7 @@ impl<T: ?Sized, Q> Dep<T, Q> {
 }
 ```
 
-The shared instance of the single binding `T @ Q`. `Dep<T>` derefs to `T` and clones the pointer; every holder of a binding holds the same `Arc`, so mutation goes through interior mutability. `T` must be `Send + Sync`; a trait read as `Dep<dyn Repo>` needs `Send + Sync` as supertraits of `Repo`. Use it for every ordinary dependency.
+The shared instance of the single binding `T @ Q`. `Dep<T>` derefs to `T` and clones the pointer. Every holder of a binding holds the same `Arc`, so mutation goes through interior mutability. `T` must be `Send + Sync`, and a trait read as `Dep<dyn Repo>` needs `Send + Sync` as supertraits of `Repo`. Use it for every ordinary dependency.
 
 ### `Many`
 
@@ -251,7 +251,7 @@ impl Dependencies {
 }
 ```
 
-What the wiring pass reads. `Requirement` is filled by `FromContainer::describe`. `Dependencies` is the declared injection points of a binding or a closure; `field` and `param` carry a name for diagnostics. A hand-written `Construct` states its reads here and again in `construct`, and the first construction refuses a read the declaration omits. `mark::<Self>()` records that the type is a controller, so `wire()` refuses it as a provider even where the graph never registers it as a controller (`WiringError::ControllerProvided`); it is bounded on `Controller`, so it does not compile on a type that is not one.
+What the wiring pass reads. `Requirement` is filled by `FromContainer::describe`. `Dependencies` is the declared injection points of a binding or a closure. `field` and `param` carry a name for diagnostics. A hand-written `Construct` states its reads here and again in `construct`, and the first construction refuses a read the declaration omits. `mark::<Self>()` records that the type is a controller, so `wire()` refuses it as a provider even where the graph never registers it as a controller (`WiringError::ControllerProvided`). The method is bounded on `Controller`, so it does not compile on a type that is not one.
 
 ### `Resolver`
 
@@ -316,7 +316,7 @@ pub trait AllowedIn<S: Scope> {}
 | `Transient` | Built fresh at every injection point. |
 | `Auto` | What `#[injectable]` and `#[controller]` mean with no scope written. A provider is a singleton. A controller or enhancer is a singleton unless something below it needs an execution, then per execution. |
 
-`HookCapable` is implemented for `Singleton` and `Auto`, so a hook on an explicit execution-scoped or transient type is a compile error. `AllowedIn<S>` is what refuses `Ext` and `ExecutionRef` in an explicit singleton. An explicit `singleton` that needs an execution, and an `Auto` provider that does, are refused at `wire()`. Inference reads what a closure takes, not what it does: a closure that creates per-call state but reads nothing is written `with(execution)`. See [Scopes](/docs/core-concepts/scopes).
+`HookCapable` is implemented for `Singleton` and `Auto`, so a hook on an explicit execution-scoped or transient type is a compile error. `AllowedIn<S>` is what refuses `Ext` and `ExecutionRef` in an explicit singleton. An explicit `singleton` that needs an execution, and an `Auto` provider that does, are refused at `wire()`. Inference reads only what a closure takes. A closure that creates per-call state but reads nothing is written `with(execution)`. See [Scopes](/docs/core-concepts/scopes).
 
 ## Construct and lifecycle hooks
 
@@ -330,7 +330,7 @@ pub trait Construct: Sized + Send + Sync + 'static {
 }
 ```
 
-How the container builds a type. `#[injectable]` and `#[controller]` write it. Implement it by hand for a type the macro cannot express; a hand-written `construct` returns `ConstructError::from(lookup_error)` through `?` on a dependency read, and `.map_err(ConstructError::failed)?` for its own errors.
+How the container builds a type. `#[injectable]` and `#[controller]` write it. Implement it by hand for a type the macro cannot express. A hand-written `construct` returns `ConstructError::from(lookup_error)` through `?` on a dependency read, and `.map_err(ConstructError::failed)?` for its own errors.
 
 ```rust
 pub trait OnModuleInit: Construct<Scope: HookCapable> {
@@ -355,7 +355,7 @@ pub trait OnApplicationShutdown: Construct<Scope: HookCapable> {
 }
 ```
 
-The five hooks, in the order they run. `connect` builds the singletons in dependency order, running each binding's readiness check right after it, then every `OnModuleInit` hook, then every `OnApplicationBootstrap` hook. Shutdown runs `BeforeApplicationShutdown` while the app still serves, then stops accepting and drains, then `OnModuleDestroy`, then closes the sockets, then `OnApplicationShutdown`, all in reverse connect order. `TIMEOUT` is per trait, so a type implementing two hooks bounds each separately; `Default` is the app's `hook_timeout`. A hook that returns `Err` during `connect` fails the start as `StartupError::Connect`; a failing shutdown step is recorded and never stops the sequence.
+The five hooks, in the order they run. `connect` builds the singletons in dependency order, running each binding's readiness check right after it, then every `OnModuleInit` hook, then every `OnApplicationBootstrap` hook. Shutdown runs `BeforeApplicationShutdown` while the app still serves, then stops accepting and drains, then `OnModuleDestroy`, then closes the sockets, then `OnApplicationShutdown`, all in reverse connect order. `TIMEOUT` is per trait, so a type implementing two hooks bounds each separately. `Default` is the app's `hook_timeout`. A hook that returns `Err` during `connect` fails the start as `StartupError::Connect`. A failing shutdown step is recorded and never stops the sequence.
 
 From `examples/09-lifecycle`:
 
@@ -374,7 +374,7 @@ impl OnApplicationShutdown for Cache {
 }
 ```
 
-`#[injectable]` and `#[controller]` register whichever hook traits a type implements. A hand-written `Construct::hooks` calls `h.on_module_init()` and kin on `Hooks<T>`, each of which compiles only where `T` implements the trait, or `ulo::hooks!(h)` to probe all five. Hooks run on types the container constructs; a factory's output is a plain value, so its hooks are closures on the binding handle (below).
+`#[injectable]` and `#[controller]` register whichever hook traits a type implements. A hand-written `Construct::hooks` calls `h.on_module_init()` and kin on `Hooks<T>`, each of which compiles only where `T` implements the trait, or `ulo::hooks!(h)` to probe all five. Hooks run on types the container constructs. A factory's output is a plain value, so its hooks are closures on the binding handle (below).
 
 ```rust
 pub enum HookKind {
@@ -396,7 +396,7 @@ pub enum Bound {
 }
 ```
 
-How long a hook, a construction or a readiness check may take. `Default` takes the app's default for that kind of item, and only when a `Timer` is configured. `After(d)` is explicit and needs a `Timer`. `Unbounded` needs none; the outer `shutdown_timeout` still contains it. `After(Duration::ZERO)` is refused as `ZeroBound`.
+How long a hook, a construction or a readiness check may take. `Default` takes the app's default for that kind of item, and only when a `Timer` is configured. `After(d)` is explicit and needs a `Timer`. `Unbounded` needs none. The outer `shutdown_timeout` still contains it. `After(Duration::ZERO)` is refused as `ZeroBound`.
 
 ## Modules
 
@@ -409,7 +409,7 @@ pub trait Module: Send + Sync + 'static {
 }
 ```
 
-`identity` is the module's `TypeId`, plus its configuration value if it has one, plus a qualifier if it is keyed. Two configurations of one type are two modules; the same configuration imported twice is one. `register` is synchronous, free of I/O and never returns early; a value that may fail goes through `m.try_value(result)`, which `wire()` reports beside every other error. `settings` names what the module is configured with outside its identity, such as a connect bound, so that a second import of an equal identity with other settings is refused as `DifferingSettings`.
+`identity` is the module's `TypeId`, plus its configuration value if it has one, plus a qualifier if it is keyed. Two configurations of one type are two modules; the same configuration imported twice is one. `register` is synchronous, free of I/O and never returns early. A value that may fail goes through `m.try_value(result)`, which `wire()` reports beside every other error. `settings` names what the module is configured with outside its identity, such as a connect bound, so that a second import of an equal identity with other settings is refused as `DifferingSettings`.
 
 ```rust
 impl ModuleIdentity {
@@ -501,7 +501,7 @@ impl Handle<'_, T, ..> {
 }
 ```
 
-The signatures are abbreviated; the generic parameters carry the typestate. `ready`, `on_init` and the other hooks exist on singleton and `Auto` handles only, not on execution-scoped or transient ones. `timeout` and `unbounded` bound whatever item was written last, the construction right after the factory, the check after `ready`, the hook after `on_destroy`. A bound is written once per item: a second `timeout`, or `unbounded` beside a bound, is E0599 at the second call. `retries`, `backoff` and `attempt_timeout` exist on a readiness item. A check that writes no bound takes `construct_timeout` for each attempt when a `Timer` exists. `also_as` binds a second key under another type, as in `m.provide::<RedisCache>().also_as::<dyn Cache>(|a| a)`.
+The signatures are abbreviated. The generic parameters carry the typestate. `ready`, `on_init` and the other hooks exist on singleton and `Auto` handles only, not on execution-scoped or transient ones. `timeout` and `unbounded` bound whatever item was written last, the construction right after the factory, the check after `ready`, the hook after `on_destroy`. A bound is written once per item: a second `timeout`, or `unbounded` beside a bound, is E0599 at the second call. `retries`, `backoff` and `attempt_timeout` exist on a readiness item. A check that writes no bound takes `construct_timeout` for each attempt when a `Timer` exists. `also_as` binds a second key under another type, as in `m.provide::<RedisCache>().also_as::<dyn Cache>(|a| a)`.
 
 From `examples/09-lifecycle`:
 
@@ -532,7 +532,7 @@ impl DynamicModule {
 }
 ```
 
-A module built at runtime from a value with no struct of its own. Its identity is the owner type `O` plus the configuration `C`. What the closure captures beside the configuration is opaque to the graph; `with_settings` names it. From `examples/08-dynamic-and-lazy`:
+A module built at runtime from a value with no struct of its own. Its identity is the owner type `O` plus the configuration `C`. What the closure captures beside the configuration is opaque to the graph. `with_settings` names it. From `examples/08-dynamic-and-lazy`:
 
 ```rust
 pub fn feature_module(name: String) -> DynamicModule {
@@ -566,7 +566,7 @@ Typed module metadata written through `m.meta::<T>()`, such as `ulo_http::PreDis
 
 ## Executions
 
-One execution is one HTTP request, WebSocket message, RPC call or gRPC call, or one `execute` closure. A WebSocket connection is not an execution; per-connection state lives in `ulo_ws::Session<T>`.
+One execution is one HTTP request, WebSocket message, RPC call or gRPC call, or one `execute` closure. A WebSocket connection is not an execution. Per-connection state is held in `ulo_ws::Session<T>`.
 
 ```rust
 impl Execution {
@@ -589,9 +589,9 @@ impl Execution {
 }
 ```
 
-`Execution` is not `Clone`: the holder, a transport or `execute`, owns it, and the execution ends when the holder drops it, which drops the execution-scoped instances. Everyone else holds an `ExecutionRef`, which has the same methods except `seed`, with owned `cancelled()` and `draining()` futures. Three events are distinct. **Draining** is the notice that shutdown has begun; a streaming reply finishes what it has and ends. **Cancellation** fires while clones are alive: a disconnect, a passed deadline, the drain's end, or `cancel()`. It is not fired by `execute` completing. **End of execution** is the holder's drop; a clone kept past it still answers what the execution recorded, and its `get` answers `LookupError::ExecutionEnded`.
+`Execution` is not `Clone`: the holder, a transport or `execute`, owns it. The execution ends when the holder drops it, and that drops the execution-scoped instances. Everyone else holds an `ExecutionRef`, which has the same methods except `seed`, with owned `cancelled()` and `draining()` futures. Three events are distinct. **Draining** is the notice that shutdown has begun; a streaming reply finishes what it has and ends. **Cancellation** fires while clones are alive: a disconnect, a passed deadline, the drain's end, or `cancel()`. It is not fired by `execute` completing. **End of execution** is the holder's drop; a clone kept past it still answers what the execution recorded, and its `get` answers `LookupError::ExecutionEnded`.
 
-`seed` is on `Execution` alone. A transport seeds the inputs it declares; a standalone execution that does not seed an input an injection point reads gets `LookupError::NotFound` at runtime.
+`seed` is on `Execution` alone. A transport seeds the inputs it declares. A standalone execution that does not seed an input an injection point reads gets `LookupError::NotFound` at runtime.
 
 ```rust
 pub struct ExecOptions { /* .. */ }
@@ -613,7 +613,7 @@ impl Extensions {
 }
 ```
 
-The typed bag an execution carries. A guard writes an extension with `cx.extensions().insert(CurrentUser(user))` and a later injection point reads it as `Ext<CurrentUser>`. Every method takes `&self`; the bag is an `Arc<Mutex<..>>` handle.
+The typed bag an execution carries. A guard writes an extension with `cx.extensions().insert(CurrentUser(user))` and a later injection point reads it as `Ext<CurrentUser>`. Every method takes `&self`. The bag is an `Arc<Mutex<..>>` handle.
 
 `execute` opens a standalone execution, from `examples/12-standalone`:
 
@@ -625,7 +625,7 @@ app.execute(ExecOptions::new(), async |exec| {
 .await
 ```
 
-The closure is `async |exec|`, an `AsyncFnOnce`, so the future can borrow the execution. `execute` answers `Closed` from the Draining phase on. A deadline is enforced on the app's `Timer`; on an app with none it is stored, reported by `deadline()`, and never fires.
+The closure is `async |exec|`, an `AsyncFnOnce`, so the future can borrow the execution. `execute` answers `Closed` from the Draining phase on. A deadline is enforced on the app's `Timer`. On an app with none it is stored, reported by `deadline()`, and never fires.
 
 ```rust
 pub enum CancelReason {
@@ -671,7 +671,7 @@ pub trait Spawn: Send + Sync + 'static {
 pub trait Runtime: Timer + Spawn {}
 ```
 
-The core has no clock or executor of its own. A `Runtime` is a `Timer` with an executor and is implemented for every `Timer + Spawn`; `ulo-runtime-tokio` and `ulo-runtime-smol` provide one each. A runtime written outside the repository runs the published `ulo-runtime-conformance` suite, stamped with `runtime_suite!` from its `tests/conformance.rs`, to check it keeps the same promises. A runtime that has shut down refuses as a value and never panics: `try_sleep` and `try_spawn` answer `Err(Refused)`. The core binds the configured timer for services as `Dep<dyn Timer>` and the runtime as `Dep<dyn Runtime>`, and these are the app's wrapper around the runtime given, which carries the graph's secret redaction for a spawned task's panic. The free functions `timeout(timer, d, fut)` and `timeout_at(timer, until, fut)` race a future against a bound and answer `Result<F::Output, Cut>`.
+The core has no clock or executor of its own. A `Runtime` is a `Timer` with an executor and is implemented for every `Timer + Spawn`. `ulo-runtime-tokio` and `ulo-runtime-smol` provide one each. A runtime written outside the repository runs the published `ulo-runtime-conformance` suite, stamped with `runtime_suite!` from its `tests/conformance.rs`, to check it keeps the same promises. A runtime that has shut down refuses as a value and never panics: `try_sleep` and `try_spawn` answer `Err(Refused)`. The core binds the configured timer for services as `Dep<dyn Timer>` and the runtime as `Dep<dyn Runtime>`. These are the app's wrapper around the runtime given, which carries the graph's secret redaction for a spawned task's panic. The free functions `timeout(timer, d, fut)` and `timeout_at(timer, until, fut)` race a future against a bound and answer `Result<F::Output, Cut>`.
 
 ## Secrets and redaction
 
@@ -743,7 +743,7 @@ pub trait Server: Send + Sync + 'static {
 }
 ```
 
-What a transport's server implements, and what `App::bind` accepts. Signatures abbreviated: `prepare` has a default body and `bound` a default of the empty list. `prepare` runs for every server before any binds. `drain` receives the `DrainToken` that lets the server open terminal executions during the drain. `close` is a promise: it runs once on every shutdown path that reaches the close step.
+What a transport's server implements, and what `App::bind` accepts. Signatures abbreviated: `prepare` has a default body and `bound` a default of the empty list. `prepare` runs for every server before any binds. `drain` receives the `DrainToken` that lets the server open terminal executions during the drain. `close` is guaranteed to run once on every shutdown path that reaches the close step.
 
 ## Testing
 
@@ -779,12 +779,12 @@ impl TestApp<PendingMany> {
 }
 ```
 
-The production module, with replacements. Use it in a test in place of `App::builder`: it wires the same graph and applies overrides before `wire()`. The `Pending` state after an override is where `.qualified`, `.in_module*` and `.everywhere()` describe it.
+The production module, with replacements. Use it in a test in place of `App::builder`: it wires the same graph and applies overrides before `wire()`. In the `Pending` state after an override, `.qualified`, `.in_module*` and `.everywhere()` describe the override.
 
 Override rules:
 
 - An override replaces the recipe of an existing key and keeps its origin module, visibility and exports.
-- It must match exactly one binding. One that matches none is `OverrideUnmatched`, which catches stale mocks after a refactor. One that matches several, two modules each binding the key privately, is `OverrideAmbiguous` listing every match; `.everywhere()` replaces all, and `.in_module::<M>()` scopes it to one.
+- It must match exactly one binding. One that matches none is `OverrideUnmatched`, which catches stale mocks after a refactor. One that matches several, two modules each binding the key privately, is `OverrideAmbiguous` listing every match. `.everywhere()` replaces all, and `.in_module::<M>()` scopes it to one.
 - It targets `T @ ()`; `.qualified::<Q>()` reaches a qualified binding.
 - It cannot change a key's kind. `override_many` replaces a whole collection.
 - `replace_module` swaps by identity. The replacement must export a superset of the original's keys, or wiring reports `ReplacementMissingExports`.

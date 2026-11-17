@@ -9,8 +9,8 @@ Every macro is sugar over the value API in [Core types](/docs/api-reference/core
 
 | Macro | Kind | Goes on | Crate |
 | --- | --- | --- | --- |
-| `#[injectable]` | attribute | a struct, or an inherent impl holding the constructor | `ulo-macros` |
-| `#[controller]` | attribute | a struct, or an inherent impl holding the constructor | `ulo-macros` |
+| `#[injectable]` | attribute | a struct, or an inherent impl containing the constructor | `ulo-macros` |
+| `#[controller]` | attribute | a struct, or an inherent impl containing the constructor | `ulo-macros` |
 | `#[construct]` | attribute | one fn inside an `#[injectable]` or `#[controller]` impl | `ulo-macros` |
 | `#[module]` | attribute | a struct | `ulo-macros` |
 | `#[handlers]` | attribute | a controller's inherent impl of handlers | `ulo-macros` |
@@ -38,7 +38,7 @@ Arguments, written in any order, each at most once:
 
 No scope word means `Auto`: a provider is a singleton, and an enhancer is a singleton unless something below it needs an execution, in which case it is built per execution. See [Scopes](/docs/core-concepts/scopes).
 
-`Construct::hooks` is filled by probing the five lifecycle traits at the concrete type, so implementing `OnModuleInit` (and the others) is all a type does to register a hook. The probes are named with a `__ulo_` prefix, which keeps a user trait with a method every type has from meeting them.
+`Construct::hooks` is filled by probing the five lifecycle traits at the concrete type, so implementing `OnModuleInit` (and the others) is all a type does to register a hook. The probes are named with a `__ulo_` prefix, which keeps a user trait with a method every type has from colliding with them.
 
 A type whose handlers a transport calls is a controller and takes `#[controller]` instead. An `#[injectable]` type is not a `Controller`, so `#[handlers]` on it and `#[module]`'s `controllers` both refuse it.
 
@@ -88,7 +88,7 @@ A controller: a type the container builds and its transports reach through the h
 
 It writes what `#[injectable]` writes, from a struct or from an impl block's `new` or `#[construct]` fn, and takes the same arguments: a scope and `timeout = <Duration expression>`. With no scope it is `Auto`. On a struct, a field set from `Default` is marked `#[controller(default)]`, and every other field is an injection point.
 
-It also writes `impl Controller for T`, the mark that makes a type a controller. The impl holds where `T: Handlers` holds, so a concrete `#[controller]` type with no `#[handlers]` impl fails to compile at the attribute. A WebSocket gateway is a controller and takes `#[controller]` too.
+It also writes `impl Controller for T`, the mark that makes a type a controller. The impl carries the bound `T: Handlers`, so a concrete `#[controller]` type with no `#[handlers]` impl fails to compile at the attribute. A WebSocket gateway is a controller and takes `#[controller]` too.
 
 A controller takes no route prefix. The module mounts it under one with `m.controller::<T>().at(prefix)`.
 
@@ -135,7 +135,7 @@ Marks the constructor inside an `#[injectable]` or `#[controller]` impl when it 
 
 A module, written on a struct. It lowers to `impl Module` whose `register` calls the `ModuleDef` API in a fixed order: `global`, the secrets, the imports, the providers, the controllers, the exports. Imports and providers keep the order written, which is part of collection order.
 
-A unit struct is identified by type (`ModuleIdentity::of_type::<Self>()`). A struct with fields is a configured module, identified by value (`ModuleIdentity::of_value(self)`), so it must be `Clone + Eq + Hash`, and every field whose type is named `Secret` is registered with `m.secret(..)` for redaction.
+A unit struct is identified by type (`ModuleIdentity::of_type::<Self>()`). A struct with fields is a configured module, identified by value (`ModuleIdentity::of_value(self)`), so it must be `Clone + Eq + Hash`. Every field whose type is named `Secret` is registered with `m.secret(..)` for redaction.
 
 Arguments, in any order, each at most once:
 
@@ -169,7 +169,7 @@ A closure's body extends as far as it can, which is why the key comes first in `
 
 `with` says how a binding is built and nothing about how long it lives. `with = ..` is `Auto`. Inference reads what the closure takes, not what it does, so a closure that creates per-call state but reads nothing per call is written `with(execution) = || RequestTimer::start()`.
 
-`#[module]` has no spelling for a readiness check (`.ready(..)`), a closure hook (`.on_init(..)`, `.on_destroy(..)`), a qualified closure binding, the `enhancer` mark or module metadata. A module that needs one implements `Module` by hand; it imports and is imported by attribute-written modules like any other. See [Without macros](/docs/core-concepts/without-macros).
+`#[module]` has no spelling for a readiness check (`.ready(..)`), a closure hook (`.on_init(..)`, `.on_destroy(..)`), a qualified closure binding, the `enhancer` mark or module metadata. A module that needs one implements `Module` by hand. It imports and is imported by attribute-written modules like any other. See [Without macros](/docs/core-concepts/without-macros).
 
 Unit module, qualified values and exports, from `examples/03-traits-and-qualifiers`:
 
@@ -245,7 +245,7 @@ Goes on a controller's inherent impl of handlers, on every transport. It writes 
 
 Takes no arguments.
 
-A method is a handler when it carries an attribute outside the language's own (`doc`, `allow`, `warn`, `deny`, `expect`, `cfg`, `cfg_attr`, `inline`, `must_use`, `deprecated`, `track_caller`) and the enhancer and `#[meta]` attributes. A helper carrying `#[tracing::instrument]` is read as a handler and fails; helpers go in a separate `impl` block. Attributes are read through `cfg_attr` at any depth. A handler behind `#[cfg]` is mounted, and its transport key counted, only in a build that compiles it.
+A method is a handler when it carries an attribute outside the language's own (`doc`, `allow`, `warn`, `deny`, `expect`, `cfg`, `cfg_attr`, `inline`, `must_use`, `deprecated`, `track_caller`) and the enhancer and `#[meta]` attributes. A helper carrying `#[tracing::instrument]` is read as a handler and fails. Helpers go in a separate `impl` block. Attributes are read through `cfg_attr` at any depth. A handler behind `#[cfg]` is mounted, and its transport key counted, only in a build that compiles it.
 
 The enhancer attributes and `#[meta]` are read as markers by name. A marker is written bare, `#[guards]`, or as `ulo::guards` or `::ulo::guards`. Any other qualifier is a compile error at the attribute: ``write the marker bare, or as `ulo::guards`; under a renamed dependency, alias it at the crate root, `extern crate <name> as ulo;` ``. The same holds for the `construct` marker and a field's `injectable(default)` and `controller(default)`. The attributes `#[injectable]`, `#[controller]` and `#[handlers]` are resolved by rustc, so any path that reaches one is accepted. The generated code names `::ulo`, so a crate that depends on `ulo` under another name aliases it at its root with `extern crate <name> as ulo;`.
 
@@ -272,7 +272,7 @@ Refused:
 
 ## `#[guards]`, `#[interceptors]`, `#[error_handlers]`
 
-Declare the enhancers of a controller or of one handler. Each is read by `#[handlers]`: on the impl it goes below `#[handlers]`, on a method it may sit inside `cfg_attr`, and anywhere else it is an error.
+Declare the enhancers of a controller or of one handler. Each is read by `#[handlers]`: on the impl it goes below `#[handlers]`, on a method it may be written inside `cfg_attr`, and anywhere else it is an error.
 
 Each takes a comma list of entries:
 
@@ -337,7 +337,7 @@ Refused:
 
 ## `#[meta]`
 
-Declares metadata on a handler or on its `#[handlers]` impl: plain `Send + Sync + 'static` values, built once when the handler mounts. Guards and interceptors read them through `exec.handler()`, as the `Maintenance` guard above does with `handler.meta::<Shut>()`. `Metadata::get` returns the most specific declaration of a type, the method's if it has one and otherwise the controller's; `get_all` returns every declaration, the method's first.
+Declares metadata on a handler or on its `#[handlers]` impl: plain `Send + Sync + 'static` values, built once when the handler mounts. Guards and interceptors read them through `exec.handler()`, as the `Maintenance` guard above does with `handler.meta::<Shut>()`. `Metadata::get` returns the most specific declaration of a type: the method's if it has one and otherwise the controller's. `get_all` returns every declaration, the method's first.
 
 A metadata type that implements `TransportMetadata` is valid on that transport only. `ulo_http::Timeout` on an RPC handler fails at the value, because every transport's handler attribute probes each `#[meta(..)]` value at the concrete site. A type that implements no `TransportMetadata` is valid on every transport.
 

@@ -54,7 +54,7 @@ A handler with a stream return or an `Inbound<T>` parameter on an `#[event]` is 
 
 An event's emitter does not wait for the handler. `emit(..)` completes when the link has published the event, and the handler commonly runs after the emitter has finished.
 
-An event reaches one server instance by default. `#[ulo_rpc::event("pattern", every_instance)]` declares an event every instance receives, such as a cache invalidation or a configuration reload. TCP and UDP refuse that declaration when the server prepares, since the caller names one server, and `every_instance` on a `#[message]` is a compile error, since a request reaches one instance and its caller takes one reply. Redis delivers every event to every instance, and a server logs a warning for the ones left at the default. See [Links](/docs/microservices/links).
+An event reaches one server instance by default. `#[ulo_rpc::event("pattern", every_instance)]` declares an event every instance receives, such as a cache invalidation or a configuration reload. TCP and UDP refuse that declaration when the server prepares, since the caller names one server. `every_instance` on a `#[message]` is a compile error, since a request reaches one instance and its caller takes one reply. Redis delivers every event to every instance, and a server logs a warning for the ones left at the default. See [Links](/docs/microservices/links).
 
 A pattern belongs to one handler. Two handlers for one pattern are refused when the server prepares. A pattern is its own name, so a prefix a module gives a controller with `.at(prefix)` does not apply to it, and `wire()` refuses such a prefix on a controller whose handlers are all RPC handlers.
 
@@ -77,7 +77,7 @@ A payload that does not decode is answered `bad_request`. `Payload<Bytes>` carri
 
 ## Errors
 
-A handler fails with any error implementing `Classify`, which requires `std::error::Error`. The derive names the error's kind, and the error implements `Display` and `Error` beside it, by hand or with `thiserror`:
+A handler fails with any error implementing `Classify`, which requires `std::error::Error`. The derive names the error's kind, and the error also implements `Display` and `Error`, by hand or with `thiserror`:
 
 ```rust
 use ulo_rpc::Classify;
@@ -145,6 +145,6 @@ impl Guard<Rpc> for RoleGuard {
 }
 ```
 
-A guard that returns `Ok(false)` refuses the call with `Forbidden` and the message `forbidden`; the handler does not run. A guard that returns an error fails the call with that error's kind. The caller sets the header on the call: `client.request::<_, usize>("calc.clear", &()).header("x-role", "admin")`.
+A guard that returns `Ok(false)` refuses the call with `Forbidden` and the message `forbidden`. The handler does not run. A guard that returns an error fails the call with that error's kind. The caller sets the header on the call: `client.request::<_, usize>("calc.clear", &()).header("x-role", "admin")`.
 
 `#[guards(..)]` accepts a transport selector, `#[guards(rpc = ServiceTokenGuard)]`, for a guard that should apply to RPC handlers only on an impl that mixes transports. `examples/41-one-guard-two-transports` writes one guard generic over the transport and uses it on an HTTP route and an RPC message. Interceptors and error handlers attach the same way; see [Request lifecycle](/docs/request-lifecycle).
