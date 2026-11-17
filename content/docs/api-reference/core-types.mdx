@@ -247,10 +247,11 @@ impl Dependencies {
     pub fn field<S: FromContainer>(&mut self, name: &'static str) -> &mut Self;
     pub fn param<S: FromContainer>(&mut self, name: &'static str) -> &mut Self;
     pub fn add<S: FromContainer>(&mut self) -> &mut Self;
+    pub fn mark<C: Controller>(&mut self) -> &mut Self;
 }
 ```
 
-What the wiring pass reads. `Requirement` is filled by `FromContainer::describe`. `Dependencies` is the declared injection points of a binding or a closure; `field` and `param` carry a name for diagnostics. A hand-written `Construct` states its reads here and again in `construct`, and the first construction refuses a read the declaration omits.
+What the wiring pass reads. `Requirement` is filled by `FromContainer::describe`. `Dependencies` is the declared injection points of a binding or a closure; `field` and `param` carry a name for diagnostics. A hand-written `Construct` states its reads here and again in `construct`, and the first construction refuses a read the declaration omits. `mark::<Self>()` records that the type is a controller, so `wire()` refuses it as a provider even where the graph never registers it as a controller (`WiringError::ControllerProvided`); it is bounded on `Controller`, so it does not compile on a type that is not one.
 
 ### `Resolver`
 
@@ -313,7 +314,7 @@ pub trait AllowedIn<S: Scope> {}
 | `Singleton` | Built once during `connect`, in dependency order. |
 | `PerExecution` | Built once per execution and shared inside it. |
 | `Transient` | Built fresh at every injection point. |
-| `Auto` | What `#[injectable]` means with no scope written. A provider is a singleton. A controller or enhancer is a singleton unless something below it needs an execution, then per execution. |
+| `Auto` | What `#[injectable]` and `#[controller]` mean with no scope written. A provider is a singleton. A controller or enhancer is a singleton unless something below it needs an execution, then per execution. |
 
 `HookCapable` is implemented for `Singleton` and `Auto`, so a hook on an explicit execution-scoped or transient type is a compile error. `AllowedIn<S>` is what refuses `Ext` and `ExecutionRef` in an explicit singleton. An explicit `singleton` that needs an execution, and an `Auto` provider that does, are refused at `wire()`. Inference reads what a closure takes, not what it does: a closure that creates per-call state but reads nothing is written `with(execution)`. See [Scopes](/docs/core-concepts/scopes).
 
@@ -329,7 +330,7 @@ pub trait Construct: Sized + Send + Sync + 'static {
 }
 ```
 
-How the container builds a type. `#[injectable]` writes it. Implement it by hand for a type the macro cannot express; a hand-written `construct` returns `ConstructError::from(lookup_error)` through `?` on a dependency read, and `.map_err(ConstructError::failed)?` for its own errors.
+How the container builds a type. `#[injectable]` and `#[controller]` write it. Implement it by hand for a type the macro cannot express; a hand-written `construct` returns `ConstructError::from(lookup_error)` through `?` on a dependency read, and `.map_err(ConstructError::failed)?` for its own errors.
 
 ```rust
 pub trait OnModuleInit: Construct<Scope: HookCapable> {
@@ -373,7 +374,7 @@ impl OnApplicationShutdown for Cache {
 }
 ```
 
-`#[injectable]` registers whichever hook traits a type implements. A hand-written `Construct::hooks` calls `h.on_module_init()` and kin on `Hooks<T>`, each of which compiles only where `T` implements the trait, or `ulo::hooks!(h)` to probe all five. Hooks run on types the container constructs; a factory's output is a plain value, so its hooks are closures on the binding handle (below).
+`#[injectable]` and `#[controller]` register whichever hook traits a type implements. A hand-written `Construct::hooks` calls `h.on_module_init()` and kin on `Hooks<T>`, each of which compiles only where `T` implements the trait, or `ulo::hooks!(h)` to probe all five. Hooks run on types the container constructs; a factory's output is a plain value, so its hooks are closures on the binding handle (below).
 
 ```rust
 pub enum HookKind {
@@ -424,7 +425,7 @@ impl ModuleSettings {
 }
 ```
 
-`#[module]` writes `Module` for a struct. Implement it by hand for a readiness check, a closure hook, a qualified closure binding, the `enhancer` mark or module metadata, which `#[module]` has no spelling for. The configuration's `Debug` output is never printed because it may hold credentials.
+`#[module]` writes `Module` for a struct. Implement it by hand for a readiness check, a closure hook, a qualified closure binding, the `enhancer` mark or module metadata, which `#[module]` has no spelling for. The configuration's `Debug` output is never printed because it may hold credentials. A setting name written twice in one module's `settings` is refused as `DuplicateSetting`.
 
 ### `ModuleDef`
 
@@ -451,7 +452,7 @@ impl ModuleDef<'_> {
     pub fn enhancer<R: Role + ?Sized>(&mut self) -> Contribute<'_, R, (), Enhancer>;
     pub fn alias<T: ?Sized + Send + Sync + 'static, Q: 'static>(&mut self) -> Alias<'_, T, Q>;
     pub fn input<T: Send + Sync + 'static>(&mut self) -> Input<'_, T>;
-    pub fn controller<C: Controller>(&mut self) -> ControllerHandle<'_>;
+    pub fn controller<C: Handlers>(&mut self) -> ControllerHandle<'_>;
     pub fn on_init<Args, F, E>(&mut self, hook: F) -> ModuleHook<'_>;
     pub fn on_destroy<Args, F>(&mut self, hook: F) -> ModuleHook<'_>;
     pub fn before_shutdown<Args, F>(&mut self, hook: F) -> ModuleHook<'_>;
@@ -460,6 +461,24 @@ impl ModuleDef<'_> {
 ```
 
 Bounds on `F` elided. `try_` forms exist for `with`, `singleton`, `execution`, `transient` and `provide_with`. Each scope has a plain and a fallible method because one method cannot serve both outputs. A factory's parameters are injection points and its output type is the key. A `Construct` type that needs a custom build goes through `provide_with::<T>(factory)`, which runs `T::hooks`.
+
+### `Controller` and `Handlers`
+
+```rust
+pub trait Controller: Construct {}
+
+pub trait Handlers: Controller {
+    fn mount(m: &mut Mount<'_>);
+}
+```
+
+`Controller` is the mark of a dispatch target: a `Construct` type a transport reaches through handlers. It has no methods. `#[controller]` writes the impl, bounded on `Self: Handlers`, so a `#[controller]` type with no handler impl fails to compile.
+
+`Handlers` carries what a controller mounts. `#[handlers]` writes `mount`, which declares each handler of the impl block through `Mount::handler`. `ModuleDef::controller::<C>()` and `#[module]`'s `controllers` accept a type that implements `Handlers`, and through it `Controller`. A type that is only a `Controller` mounts nothing and is refused there.
+
+A controller written by hand implements `Construct`, `Controller` and `Handlers`, and calls `d.mark::<Self>()` in its `dependencies`. A WebSocket gateway implementing `Gateway` by hand implements `Handlers` with `<Self as Gateway>::mount(m)`. See [Without macros](/docs/core-concepts/without-macros).
+
+With `Auto` scope a controller is a singleton if nothing below it needs an execution, and is built per call otherwise. `wire()` refuses a read of a controller by any binding that is not a controller (`ControllerRead`) and a controller registered as a provider (`ControllerProvided`).
 
 ### Binding handles
 
@@ -623,6 +642,18 @@ pub enum StreamOutcome {
 }
 ```
 
+The first reason written to an execution stays, and a cancelled execution always has one.
+
+| `CancelReason` | Written when |
+| --- | --- |
+| `Disconnected` | The backend observes the peer close the connection or reset the stream: a dropped response body, a closed connection, an HTTP/2 `RST_STREAM`. The call's future dropped before its response head is produced, because the peer closed an HTTP/1.1 connection or reset an HTTP/2 stream, writes it before the handler's future drops. A host that keeps the call running declares so with `without_pending_close` and `without_pending_reset` in its `EmbedLimits`. The server dropping an unread request body is not a disconnect. |
+| `ClientCancelled` | A WebSocket or RPC `cancel` frame, or a gRPC `RST_STREAM(CANCEL)`. |
+| `Deadline` | A passed `grpc-timeout`, RPC `deadline-ms` header, configured route timeout or standalone execution deadline. A transport renders `Timeout` for it. |
+| `Drain` | The end of the drain. |
+| `Explicit` | `cancel()` by whoever holds the execution. |
+
+`StreamOutcome::Completed` is a reply stream that returned `None` and was written out. `CutOff` is a stream dropped before that, holding the execution's reason when it was cancelled and `None` when the stream was cut off without a cancellation: ended on an error item, or dropped by a transport that recorded no reason. `on_stream_end` callbacks receive it.
+
 ## Time and runtime
 
 ```rust
@@ -640,7 +671,7 @@ pub trait Spawn: Send + Sync + 'static {
 pub trait Runtime: Timer + Spawn {}
 ```
 
-The core has no clock or executor of its own. A `Runtime` is a `Timer` with an executor and is implemented for every `Timer + Spawn`; `ulo-runtime-tokio` and `ulo-runtime-smol` provide one each. A runtime that has shut down refuses as a value and never panics: `try_sleep` and `try_spawn` answer `Err(Refused)`. The core binds the configured timer for services as `Dep<dyn Timer>` and the runtime as `Dep<dyn Runtime>`, and these are the app's wrapper around the runtime given, which carries the graph's secret redaction for a spawned task's panic. The free functions `timeout(timer, d, fut)` and `timeout_at(timer, until, fut)` race a future against a bound and answer `Result<F::Output, Cut>`.
+The core has no clock or executor of its own. A `Runtime` is a `Timer` with an executor and is implemented for every `Timer + Spawn`; `ulo-runtime-tokio` and `ulo-runtime-smol` provide one each. A runtime written outside the repository runs the published `ulo-runtime-conformance` suite, stamped with `runtime_suite!` from its `tests/conformance.rs`, to check it keeps the same promises. A runtime that has shut down refuses as a value and never panics: `try_sleep` and `try_spawn` answer `Err(Refused)`. The core binds the configured timer for services as `Dep<dyn Timer>` and the runtime as `Dep<dyn Runtime>`, and these are the app's wrapper around the runtime given, which carries the graph's secret redaction for a spawned task's panic. The free functions `timeout(timer, d, fut)` and `timeout_at(timer, until, fut)` race a future against a bound and answer `Result<F::Output, Cut>`.
 
 ## Secrets and redaction
 

@@ -9,7 +9,7 @@ The parts, each with the page that covers it:
 
 - A **key** is a type plus an optional qualifier: `PgPool`, or `PgPool @ Replica`. Qualifiers are types, so there are no strings to misspell.
 - A **binding** says how to build the value behind a key: from a type, a value or a closure.
-- An **injection point** is a field or parameter the container fills: `Dep<T>`, `Many<T>`, `Ext<T>`, `Option<..>`.
+- An **injection point** is a field or parameter the container fills: `Dep<T>`, `Many<T>`, `Ext<T>` (a value written into one execution, see [Standalone executions](/docs/core-concepts/standalone-executions#per-execution-data)), `Option<..>`.
 - A **module** declares imports, bindings, controllers and exports, and decides what leaves it.
 - The **graph** is every module registered, frozen and validated. `wire()` reports all of its problems in one pass.
 - An **execution** is one call: an HTTP request, a WebSocket message, an RPC call, or a job you open yourself.

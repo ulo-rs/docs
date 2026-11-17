@@ -8,6 +8,8 @@ description: Running an Ulo application inside an actix-web server with ulo-http
 ## Mounting
 
 ```rust
+use ulo::App;
+
 let server = ulo_http_actix::Embedded::new().nested_at("/api");
 let embedded = server.handle();
 let app = App::builder(AppModule).runtime(ulo_runtime_tokio::Tokio::current()).wire()?.connect().await?.bind(server).listen().await?;
@@ -27,10 +29,11 @@ ulo_http_actix::run(app, &embedded, host, ulo_runtime_tokio::shutdown_signal()).
 ## What it declares
 
 - **No WebSocket upgrades.** A gateway on the HTTP port is refused at `listen`. A gateway declared [`port = own`](/docs/websocket/separate-port) is served by `ulo-ws-hyper`, which works beside any host.
-- **The app strips the prefix.** `web::scope` leaves the path whole, so the adapter declares `STRIPS_PREFIX: false` and the app removes the `nested_at` prefix.
+- **The app strips the prefix.** `web::scope` leaves the path whole, so the adapter declares `without_strips_prefix` and the app removes the `nested_at` prefix.
 - **No host extensions.** A value in actix's request store reaches the app only through a `forward` copy over `HttpRequest`.
 - No miss forwarding and no TLS information.
 - **Request payload pumped through a channel.** actix's payload is not `Send` and the app's body is, so a worker-local task pumps it through a bounded channel.
+- **No close signal for a call in progress.** actix-http keeps running a call whose connection the peer closed, or whose HTTP/2 stream it reset, until the call answers, and a handler gets no signal of it beyond a request body still arriving ending with an error. The adapter declares `without_pending_close` and `without_pending_reset`.
 - A dropped response body is observed at the next failed write, so an idle stream is not cancelled until it has something to send.
 - `OriginalPath` is a built-in forward, read from `req.path()`. Of the app's response extensions, only `Routing` is copied into actix's own store.
 

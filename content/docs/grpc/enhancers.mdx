@@ -7,10 +7,13 @@ Enhancers are the same roles as on every transport, written over the gRPC contex
 
 ## Where they attach
 
-The attributes go on the `#[routes]` impl, which covers every method of the service, or on one method. The `grpc` selector names the transport on an impl that mixes transports. From `crates/ulo-codegen-tests/tests/enhancers.rs`:
+The attributes go on the `#[handlers]` impl, which covers every method of the service, or on one method. The `grpc` selector names the transport on an impl that mixes transports. From `crates/ulo-codegen-tests/tests/enhancers.rs`:
 
 ```rust
-#[routes]
+use ulo::handlers;
+use ulo_grpc::Message;
+
+#[handlers]
 #[guards(grpc = TokenGuard)]
 #[interceptors(grpc(value = Header("x-served-by", "vault")))]
 impl Vault {
@@ -37,6 +40,9 @@ A guard reads the call through `GrpcCx`: `cx.metadata().get("authorization")`, `
 `Ok(false)` refuses the call with `PERMISSION_DENIED`. Returning a `CallError` chooses the kind: `examples/29-grpc-service` returns `CallError::unauthorized("Bearer")`, which is `UNAUTHENTICATED`.
 
 ```rust
+use ulo::{BoxError, Guard};
+use ulo_grpc::{CallError, Grpc, GrpcCx};
+
 impl Guard<Grpc> for TokenGuard {
     async fn can_activate(&self, cx: &GrpcCx) -> Result<bool, BoxError> {
         match cx.metadata().get("authorization") {
@@ -52,6 +58,10 @@ impl Guard<Grpc> for TokenGuard {
 An interceptor wraps the handler. It reads and writes reply metadata through the reply's headers and cannot read the message, which lets one interceptor list serve every method of a service. From `tests/enhancers.rs`:
 
 ```rust
+use http::HeaderValue;
+use ulo::{BoxError, Interceptor, Next};
+use ulo_grpc::{Grpc, GrpcCx, Reply};
+
 impl Interceptor<Grpc> for Header {
     async fn intercept(&self, _cx: &GrpcCx, next: Next<'_, Grpc>) -> Result<Reply, BoxError> {
         let mut reply = next.run().await?;
@@ -69,13 +79,18 @@ An error handler sees every error: a handler's own error, a guard's refusal, an 
 
 | Method | Builds |
 | --- | --- |
-| `cx.reply(value)` | a reply message, or `Response<T>` with metadata |
-| `cx.reply_stream(stream)` | a reply stream; an `Err` item is written to the trailers |
-| `cx.reply_status(status)` | a trailers-only `tonic::Status` |
+| `cx.reply(value)` | a `Result` of a reply message, or of `Response<T>` with metadata |
+| `cx.reply_stream(stream)` | a `Result` of a reply stream; an `Err` item is written to the trailers |
+| `cx.reply_status(status)` | a trailers-only reply for a `tonic::Status` |
+
+`reply` and `reply_stream` return `Result<Reply, IntoReplyError>`, which fails when a `Response` holds a metadata entry its builder refused. An error handler writes `Ok(cx.reply(..)?)`, since its error type is `BoxError`.
 
 From `crates/ulo-codegen-tests/tests/grpc_interceptor_headers.rs`:
 
 ```rust
+use tonic::Status;
+use ulo::{BoxError, ErrorHandler};
+
 impl ErrorHandler<Grpc> for Mend {
     async fn handle(&self, err: BoxError, cx: &GrpcCx) -> Result<Reply, BoxError> {
         let refused = err.downcast_ref::<ulo_transport::CallError>().and_then(|error| error.source_as::<Refusal>()).is_some();
@@ -84,7 +99,7 @@ impl ErrorHandler<Grpc> for Mend {
 }
 ```
 
-An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent as it stands.
+An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent as it stands, with its metadata in the trailers-only reply. An `OK` status is sent as `INTERNAL`.
 
 ## Pre-dispatch middleware
 

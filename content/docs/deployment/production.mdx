@@ -28,6 +28,8 @@ The examples read a single `PORT` variable instead and bind `127.0.0.1`.
 A server binds the endpoint it is given. Inside a container or behind a proxy, bind `0.0.0.0`:
 
 ```rust
+use ulo_http_hyper::Server;
+
 .bind(Server::new("0.0.0.0:8080"))
 ```
 
@@ -46,6 +48,8 @@ pub fn builder() -> AppBuilder {
 ```
 
 ```rust title="examples/10-shutdown/src/main.rs"
+use ulo_runtime_tokio::shutdown_signal;
+
 let shutdown = app.serve(shutdown_signal()).await?;
 println!("closed on {}: {} abandoned", shutdown.signal, shutdown.abandoned);
 ```
@@ -87,6 +91,9 @@ Disconnect handlers at shutdown are best effort: a connection still busy at the 
 `HealthModule` collects every health check that any module contributes, and `HealthHttp` serves `/health/live`, `/health/ready` and `/health/started` as `application/health+json`, with `200` for a pass and `503` for a failure. `ulo new` imports both for an HTTP project.
 
 ```rust
+use ulo_health::HealthModule;
+use ulo_health_http::HealthHttp;
+
 m.import(HealthModule::new());
 m.import(HealthHttp::new());
 ```
@@ -95,7 +102,7 @@ When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness fa
 
 ## Load limits
 
-Each server bounds the calls it holds in flight. HTTP's `max_inflight` defaults to 1,024, and a call over the limit is refused before routing, with `Retry-After` taken from `shed_retry_after` (one second when unset). `Count::Unlimited` removes the bound. `body_limit`, `header_timeout` and `handshake_timeout` are further `Server` options; see [HTTP Servers](/docs/http-adapters).
+Each server bounds the calls it holds in flight. `max_inflight` defaults to 1,024 on the HTTP, gRPC and RPC servers, and `Count::Unlimited` removes the bound. A call over the limit is refused with a hint for when to retry, taken from the server's `shed_retry_after` (one second when unset): HTTP answers `503` with `Retry-After` before routing, gRPC answers UNAVAILABLE with `grpc-retry-pushback-ms`, and an RPC request is answered `unavailable` with a `RetryAfter` detail. An RPC event over the bound has no reply to carry one and is left unacknowledged for the broker to redeliver, and a link with native backpressure (AMQP, Kafka) stops taking messages instead. `max_body`, `header_timeout` and `handshake_timeout` are further HTTP `Server` options; see [HTTP Servers](/docs/http-adapters).
 
 ## systemd
 

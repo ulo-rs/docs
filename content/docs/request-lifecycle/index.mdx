@@ -3,7 +3,7 @@ title: Request Lifecycle
 description: The one pipeline every transport runs a call through, in the order it runs.
 ---
 
-Every call, on every transport, goes through the same pipeline. A transport opens an execution for the call, builds its context, and hands the handler to `dispatch`, which runs guards, interceptors, the controller and the handler, and offers any error to the error handlers. The roles are the same traits everywhere: `Guard<T>`, `Interceptor<T>` and `ErrorHandler<T>`, plus a pre-dispatch `Middleware` on HTTP and gRPC. `T` is the transport marker (`Http`, `Rpc`, `Ws`, `Grpc`).
+Every call, on every transport, goes through the same pipeline, so authentication, timing, error shaping and the like are written once as these roles and apply to any handler. A transport opens an execution for the call (one request, message or call; see [Scopes](/docs/core-concepts/scopes)), builds its context, and hands the handler to `dispatch`, which runs guards, interceptors, the controller and the handler, and offers any error to the error handlers. The roles are the same traits everywhere: `Guard<T>`, `Interceptor<T>` and `ErrorHandler<T>`, plus a pre-dispatch `Middleware` on HTTP and gRPC. `T` is the transport marker (`Http`, `Rpc`, `Ws`, `Grpc`).
 
 ## The order of one call
 
@@ -42,14 +42,14 @@ Each role is generic over the transport:
 | Interceptor | `Interceptor<T>` | around the handler; sees the reply on the way out |
 | Error handler | `ErrorHandler<T>` | on any error, method tier first |
 
-A type implements the role for each transport it serves. A handler's enhancers are checked against the handler's own transport at compile time, so a guard that does not implement `Guard<Rpc>` cannot be named on an RPC handler. [Guards](/docs/request-lifecycle/guards#one-guard-for-several-transports) shows one type guarding an HTTP route and an RPC message (`examples/41-one-guard-two-transports`).
+`Guard`, `Interceptor` and `ErrorHandler` are imported from `ulo`, and `Middleware` from `ulo_http`. A type implements the role for each transport it serves. A handler's enhancers are checked against the handler's own transport at compile time, so a guard that does not implement `Guard<Rpc>` cannot be named on an RPC handler. [Guards](/docs/request-lifecycle/guards#one-guard-for-several-transports) shows one type guarding an HTTP route and an RPC message (`examples/41-one-guard-two-transports`).
 
 ## Tiers and how they are declared
 
 An enhancer is declared at one of three tiers, and the tiers stack global, then controller, then method:
 
 - **Global**: an `into` list in `#[module(providers = [..])]`, contributing under a role key such as `AnyGuard<Http>`.
-- **Controller**: `#[guards(..)]`, `#[interceptors(..)]` and `#[error_handlers(..)]` on the `#[routes]` impl. Each applies to every handler in the impl, and an entry that lacks the role for one handler's transport is a compile error. `#[guards(http = AuthGuard)]` scopes the entry to the impl's HTTP handlers.
+- **Controller**: `#[guards(..)]`, `#[interceptors(..)]` and `#[error_handlers(..)]` on the `#[handlers]` impl. Each applies to every handler in the impl, and an entry that lacks the role for one handler's transport is a compile error. `#[guards(http = AuthGuard)]` scopes the entry to the impl's HTTP handlers.
 - **Method**: the same attributes on one handler.
 
 Each entry is written one of three ways, and the written order is the run order whichever spelling an entry uses:
@@ -60,7 +60,7 @@ Each entry is written one of three ways, and the written order is the run order 
 | a value | `#[guards(value = RateLimit::per_second(100))]` | once, shared by every call |
 | a closure | `#[guards(with = \|trace: Dep<Trace>\| Stamp::new("method", trace))]` | by the closure, its parameters resolved from the container; per call when a parameter reads execution data such as `Ext<T>`, and `with(execution) = \|\| ..` forces it |
 
-`examples/16-http-enhancers/src/lib.rs` uses all three tiers, and `crates/ulo-codegen-tests/tests/enhancers.rs` holds the `value =` form.
+`Dep<T>` injects a provider the container builds ([Providers](/docs/core-concepts/providers)). `examples/16-http-enhancers/src/lib.rs` uses all three tiers, and `crates/ulo-codegen-tests/tests/enhancers.rs` holds the `value =` form.
 
 ## In this chapter
 

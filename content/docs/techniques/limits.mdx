@@ -8,18 +8,18 @@ The HTTP server carries its limits as settings on `Server`, and a route can over
 ## Body limit
 
 ```rust
-Server::new(endpoint).body_limit(SERVER_LIMIT)
+Server::new(endpoint).max_body(SERVER_LIMIT)
 ```
 
-The default is 2 MiB. A body over the limit fails with 413 before it is deserialised. `#[meta(BodyLimit(..))]` overrides it for one route (`examples/19-http-uploads`; see [Multipart](/docs/extractors/multipart#limits)).
+The default is 2 MiB. A body over the limit fails with 413 before it is deserialised. `#[meta(MaxBody(..))]` overrides it for one route (`examples/19-http-uploads`; see [Multipart](/docs/extractors/multipart#limits)).
 
 ## Route timeouts
 
-`Timeout` is declared metadata on a handler or on a `#[routes]` impl:
-
-{/* unverified: the attribute form is from the type's documentation, not an example */}
+`Timeout` is declared metadata on a handler or on a `#[handlers]` impl, as in `crates/ulo-http/tests/hand_written.rs`:
 
 ```rust
+use ulo_http::Timeout;
+
 #[meta(Timeout::after(Duration::from_secs(5)))]
 ```
 

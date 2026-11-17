@@ -33,7 +33,7 @@ Without `RPC_LINK` the handlers listen on TCP at `PORT`. The broker tests start 
 cargo test -p ex-28-rpc-links --features integration --test brokers
 ```
 
-Each link crate runs the same conformance suite from `ulo-rpc-conformance`, so a behaviour listed on this page as common to all links is held by a test per link.
+Each link crate runs the same conformance suite from [`ulo-rpc-conformance`](https://docs.rs/ulo-rpc-conformance), which is published, so a behaviour listed on this page as common to all links is held by a test per link and a link written elsewhere can run the same suite.
 
 ## What every link does alike
 
@@ -52,10 +52,12 @@ The frames are one grammar on every link. A request is `req`, an event `evt`, a 
 | URL / constructor | `Tcp::new(addr)` | `Udp::new(addr)` | `Nats::url("nats://..")` | `Redis::url("redis://..")` | `Mqtt::url("mqtt://..")` | `RabbitMq::url("amqp://..")` | `Kafka::brokers("host:9092")` |
 | Pattern is | in the frame | in the frame | a subject | a channel | a topic | a queue | a topic |
 | Streamed shapes | yes | no | yes | yes | yes | yes | yes |
-| Delivery to instances | addressed | addressed | competing (queue group) | every instance | competing (`$share`) | competing | competing (consumer group) |
+| Request delivery to instances | addressed | addressed | competing (queue group) | every instance | competing (`$share`) | competing | competing (consumer group) |
+| Event delivery to instances | addressed | addressed | one (queue group) | every instance | one (`$share`) | one (queue) | one (consumer group) |
+| Event declared `every_instance` | refused at `listen` | refused at `listen` | every instance | every instance | every instance | every instance | every instance |
 | Order | per connection | none | per publisher and subject | per channel | per topic and QoS | per queue | per partition |
 | Request guarantee | connection | none | at most once | at most once | by QoS (1 by default) | at least once, ack after the handler | offset stored after the handler |
-| Largest frame | 4 MiB, `max_frame` | 65,507 bytes | the server's max payload | none declared | CONNACK max packet | none declared | 1,000,000 bytes |
+| Largest frame | 1 MiB, `max_frame` | 65,507 bytes | the server's max payload | none declared | CONNACK max packet | none declared | 1,000,000 bytes |
 | TLS | `.tls(Tls)` on the server | none | `tls://` | `rediss://`, feature `tls` | `mqtts://` | `amqps://` | `ssl://`, feature `tls` |
 | Unhandled pattern | `unavailable`, `pattern_unhandled` | `unavailable`, `pattern_unhandled` | `unavailable`, `no_destination` | `unavailable`, `no_destination` | `unavailable`, `no_destination` at QoS 1 and 2 | `unavailable`, `no_destination` unless the queue exists | caller `Timeout` |
 | Drain is confirmed | yes | no | no | yes | yes | yes | nothing to confirm |
@@ -70,19 +72,21 @@ The caller's error depends on whether the link can tell. TCP and UDP answer from
 - RabbitMQ: a returned `mandatory` publish, for a pattern whose queue no server ever declared. A queue outlives its server, so a request for a pattern that was once served waits in the queue for the next instance and the caller sees its own `Timeout`.
 - Kafka: nothing signals the miss. With the broker's `auto.create.topics.enable` on, the default, a publish to an unhandled pattern creates the topic and the caller waits out its `Timeout`.
 
-Where the miss is the caller's own `Timeout`, the difference is declared by the link, not discovered: RabbitMQ and Kafka hold requests that arrive while no instance is consuming, and the next instance runs them.
+Where the miss is the caller's own `Timeout`, the difference is declared by the link, not discovered: RabbitMQ and Kafka hold requests that arrive while no instance is consuming (the `unserved_hold` capability), and the next instance runs them.
 
 ### Delivery to two instances
 
-With two instances of one application on a broker, a request should run once.
+With two instances of one application on a broker, a request should run once, and so should an event.
 
 - TCP and UDP are addressed: the caller names the server.
 - NATS subscribes through a queue group and MQTT through a shared subscription `$share/<group>/<topic>`. RabbitMQ queues and Kafka consumer groups compete by construction. The group defaults to the application's root module's full type path and `.group(..)` overrides it on NATS, MQTT and Kafka. Two instances of one application share a group, and two different applications on one broker never compete for each other's patterns.
-- Redis Pub/Sub has no competing mode. Every server instance subscribed to a pattern runs a request's handler, and the client drops all but the first reply. Redis therefore supports one server instance for requests, and the server logs a warning when it mounts request handlers on it.
+- Redis Pub/Sub has no competing mode. Every server instance subscribed to a pattern runs a request's handler, and the client drops all but the first reply. Redis therefore supports one server instance for requests and for events left at the default, and the server logs a warning when it mounts either on it.
+
+An event reaches one instance unless its handler is declared `#[ulo_rpc::event("pattern", every_instance)]`, for a cache invalidation or a configuration reload. Such an event reaches every instance on NATS (a plain subscription), MQTT (a plain topic filter), RabbitMQ (a queue of the instance's own on the pattern's fanout exchange), Kafka (a consumer of the instance's own, outside the group) and Redis. TCP and UDP refuse the declaration when the server prepares, because the caller names one server.
 
 ### Shapes and events
 
-UDP is unary-only: a server that mounts a handler with a streamed shape is refused at `listen`. Every other link carries all four shapes. A streamed request on a broker opens with an empty body and a header `ulo-t: open`; the server answers `ulo-t: opened` before the caller sends anything more, and the items, the end and any `cancel` travel on a control channel every instance reads (`ulo.rpc.control` on NATS, RabbitMQ and Kafka, `ulo/rpc/control` on MQTT, `ulo:rpc:control` on Redis).
+UDP is unary-only: a server that mounts a handler with a streamed shape is refused at `listen`, and a client refuses a streamed call before any I/O with `Unimplemented` and the reason `shape_unsupported`. A `stream` call is refused too, although a unary handler would answer it with one reply: `request` is the call for that. Every other link carries all four shapes. A streamed request on a broker opens with an empty body and a header `ulo-t: open`; the server answers `ulo-t: opened` before the caller sends anything more, and the items, the end and any `cancel` travel on a control channel every instance reads (`ulo.rpc.control` on NATS, RabbitMQ and Kafka, `ulo/rpc/control` on MQTT, `ulo:rpc:control` on Redis).
 
 ## Per-link pages
 

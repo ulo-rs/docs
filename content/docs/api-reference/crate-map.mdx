@@ -3,7 +3,7 @@ title: Crate map
 description: Every crate in the workspace, grouped by role, with its features, MSRV, runtime level and the Ulo crates it depends on.
 ---
 
-The workspace has 70 member crates besides the examples. 55 are published; 15 are test-only (`publish = false`). Every member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.2`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
+The workspace has 72 member crates besides the examples. 58 are published and 14 are test-only (`publish = false`). Of the published crates, 17 release together as the core under one tag and 41 are leaves. Every member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.3`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
 
 The minimum supported Rust version is 1.88, set once in `[workspace.package]`. Five crates carry a higher floor because a dependency does: `ulo-http-salvo` 1.92, `ulo-graphql-async-graphql` 1.89, `ulo-db-diesel` 1.89, and `ulo-db-sqlx` and `ulo-db-seaorm` 1.94. Every other crate keeps 1.88.
 
@@ -54,7 +54,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
 | `ulo` | The core: keys, bindings, injection points, scopes, executions, modules, lifecycle, errors, the enhancer traits and `TestApp`. | `serde` | 1.88 | runtime-free | `ulo-macros` |
-| `ulo-macros` | `#[injectable]`, `#[construct]`, `#[module]`, `#[routes]`, `#[guards]`, `#[interceptors]`, `#[error_handlers]` and `#[meta]`. | none | 1.88 | runtime-free | `ulo-handler-codegen` |
+| `ulo-macros` | `#[injectable]`, `#[controller]`, `#[construct]`, `#[module]`, `#[handlers]`, `#[guards]`, `#[interceptors]`, `#[error_handlers]` and `#[meta]`. | none | 1.88 | runtime-free | `ulo-handler-codegen` |
 | `ulo-handler-codegen` | The handler protocol every Ulo transport attribute macro is written against | none | 1.88 | runtime-free | none |
 
 ### Runtimes
@@ -105,7 +105,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | `ulo-rpc-tcp-core` | For link authors, not applications: the runtime-free half of Ulo's TCP RPC links, shared by ulo-rpc-tcp and ulo-rpc-tcp-smol | none | 1.88 | runtime-free | `ulo`, `ulo-net`, `ulo-rpc`, `ulo-transport` |
 | `ulo-rpc-udp` | The UDP link for Ulo RPC: one frame per datagram, unary calls and events | none | 1.88 | tokio-bound | `ulo`, `ulo-net`, `ulo-rpc`, `ulo-runtime-tokio`, `ulo-transport` |
 | `ulo-rpc-nats` | The NATS link for Ulo RPC: queue-group subscriptions, inbox replies, no-responders | `integration`, `conformance-probe` | 1.88 | tokio-bound | `ulo`, `ulo-rpc`, `ulo-runtime-tokio`, `ulo-transport` |
-| `ulo-rpc-redis` | The Redis link for Ulo RPC: Pub/Sub per pattern carrying the whole frame | `tls`, `integration` | 1.88 | tokio-bound | `ulo`, `ulo-rpc`, `ulo-runtime-tokio`, `ulo-transport` |
+| `ulo-rpc-redis` | The Redis link for Ulo RPC: Pub/Sub per pattern carrying the whole frame | `tls`, `integration`, `conformance-probe` | 1.88 | tokio-bound | `ulo`, `ulo-rpc`, `ulo-runtime-tokio`, `ulo-transport` |
 | `ulo-rpc-rabbitmq` | The RabbitMQ (AMQP 0-9-1) link for Ulo RPC: queues, reply_to and correlation_id, confirms | `integration`, `conformance-probe` | 1.88 | tokio-bound | `ulo`, `ulo-rpc`, `ulo-runtime-tokio`, `ulo-transport` |
 | `ulo-rpc-mqtt` | The MQTT v5 link for Ulo RPC: shared subscriptions, Response Topic and Correlation Data | `integration`, `conformance-probe` | 1.88 | tokio-bound | `ulo`, `ulo-rpc`, `ulo-runtime-tokio`, `ulo-transport` |
 | `ulo-rpc-kafka` | The Kafka link for Ulo RPC: consumer groups, a reply topic and correlation headers | `tls`, `integration`, `conformance-probe` | 1.88 | tokio-bound | `ulo`, `ulo-rpc`, `ulo-runtime-tokio`, `ulo-transport` |
@@ -133,6 +133,14 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | `ulo-otel-otlp` | OTLP export over HTTP with protobuf for ulo-otel, on an HTTP client over ureq by default and reqwest's blocking client behind a feature | `ureq`, `reqwest-blocking`; default = [`ureq`] | 1.88 | runtime-free, tokio-bound | `ulo`, `ulo-otel` |
 | `ulo-ws-redis` | The Redis broadcast adapter for Ulo's WebSocket transport, carrying broadcasts across processes | `integration` | 1.88 | tokio-bound | `ulo`, `ulo-runtime-tokio`, `ulo-ws` |
 
+### Conformance suites
+
+| Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
+| --- | --- | --- | --- | --- | --- |
+| `ulo-conformance-support` | The harness pieces the Ulo conformance suites share | `tokio`, `smol` | 1.88 | runtime-free | `ulo`, `ulo-runtime-smol`, `ulo-runtime-tokio` |
+| `ulo-rpc-conformance` | The conformance suite every Ulo RPC link runs | `tokio`, `smol` | 1.88 | runtime-free | `ulo`, `ulo-conformance-support`, `ulo-rpc`, `ulo-transport` |
+| `ulo-runtime-conformance` | The conformance suite every Ulo runtime runs | none | 1.88 | runtime-free | `ulo`, `ulo-transport` |
+
 ### Tooling
 
 | Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
@@ -143,26 +151,25 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 | Crate | Role | Features | Depends on (Ulo crates) |
 | --- | --- | --- | --- |
+| `ulo-bench-overhead` | Framework overhead: one GET / route served by ulo and by bare hyper, driven over loopback by one load loop | none | `ulo`, `ulo-http`, `ulo-http-hyper`, `ulo-runtime-tokio` |
 | `ulo-codegen-tests` | The generated code of ulo-build and `#[ulo_grpc::method]`, compiled and served, and the compile-fail checks the attributes emit; the UI snapshots live here | none | `ulo-grpc` |
-| `ulo-conformance-support` | The harness pieces the Ulo conformance suites share | `tokio`, `smol` | `ulo`, `ulo-runtime-smol`, `ulo-runtime-tokio` |
 | `ulo-db-conformance` | The conformance suite every Ulo database store runs | `tokio` | `ulo`, `ulo-config`, `ulo-conformance-support`, `ulo-db`, `ulo-health` |
 | `ulo-db-sqlx-smol-probe` | SQLx built with runtime-smol beside runtime-tokio, to measure where a PoolConnection dropped off the runtime returns | none | none |
+| `ulo-grpc-interop` | The gRPC project's interop TestService on ulo-grpc, for the CI job that runs the standard interop client against it | none | `ulo`, `ulo-build`, `ulo-grpc`, `ulo-runtime-tokio`, `ulo-test-certs` |
 | `ulo-http-conformance` | The embedding conformance suite every Ulo HTTP host runs, the hyper backend as the reference | `tokio`, `smol`, `rocket` | `ulo`, `ulo-http`, `ulo-http-hyper`, `ulo-listener-smol`, `ulo-listener-tokio`, `ulo-runtime-smol`, `ulo-runtime-tokio`, `ulo-server-hyper`, `ulo-transport` |
 | `ulo-macro-lints` | Every attribute and derive macro the framework exports, expanded in one crate for CI to lint as a user's crate | none | `ulo`, `ulo-grpc`, `ulo-http`, `ulo-rpc`, `ulo-transport`, `ulo-ws` |
-| `ulo-reexport-facade` | Writes the attributes `#[routes]` and `#[injectable]` remove through a crate re-exporting ulo, with no `ulo` in the manifest | none | `ulo-http`, `ulo-reexport-renamed` |
+| `ulo-reexport-facade` | Writes the attributes `#[handlers]`, `#[controller]` and `#[injectable]` remove through a crate re-exporting ulo, with no `ulo` in the manifest | none | `ulo-http`, `ulo-reexport-renamed` |
 | `ulo-reexport-grpc` | Derives Classify and Validate through ulo-grpc alone, to pin the re-exports the derives' output names | none | `ulo-grpc` |
 | `ulo-reexport-renamed` | Writes the same attributes with `ulo` renamed in the manifest, and re-exports the renamed crate for `ulo-reexport-facade` | none | `ulo`, `ulo-http` |
 | `ulo-reexport-rpc` | Derives Classify and Validate through ulo-rpc alone, to pin the re-exports the derives' output names | none | `ulo-rpc` |
 | `ulo-reexport-ws` | Derives Classify and Validate through ulo-ws alone, to pin the re-exports the derives' output names | none | `ulo-ws` |
-| `ulo-rpc-conformance` | The conformance suite every Ulo RPC link runs | `tokio`, `smol` | `ulo`, `ulo-conformance-support`, `ulo-rpc`, `ulo-transport` |
-| `ulo-runtime-conformance` | The conformance suite every Ulo runtime runs | none | `ulo`, `ulo-transport` |
 | `ulo-test-certs` | Test certificates generated at run time for the Ulo crates' TLS tests | none | none |
 | `ulo-ws-conformance` | The conformance suite every Ulo WebSocket server runs, ulo-ws-hyper's standalone server as the reference | none | `ulo`, `ulo-transport`, `ulo-ws` |
 
 ## Notes on the tables
 
 - A feature named `integration` gates the tests that need a running broker or database. Without it a plain `cargo test` on the crate compiles the integration test target to nothing and reports `0 passed`.
-- A feature named `conformance-probe` exposes counters the conformance suites read. It is not for applications.
+- A feature named `conformance-probe` exposes counters the conformance suites read. Its items are `#[doc(hidden)]` and outside the crate's semver promise. It is not for applications.
 - `ulo-rpc` and `ulo-ws` also carry `conformance-probe`, which the links and servers forward.
 - The RPC links are tokio-based on a runtime of their own, captured where the link is built or named with `with_handle(h)`. `ulo-rpc-tcp-smol` is the TCP link on smol's sockets.
 - `ulo-db-sqlx-smol-probe` builds SQLx with `runtime-smol` beside `runtime-tokio` to measure where a pool connection dropped off the runtime returns. It is a measurement and is not released.

@@ -9,9 +9,9 @@ This page builds `examples/29-grpc-service`: a `Catalog` service with a unary me
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "0.1.0-alpha.2"
-ulo-grpc = "0.1.0-alpha.2"
-ulo-runtime-tokio = "0.1.0-alpha.2"
+ulo = "=0.1.0-alpha.3"
+ulo-grpc = "=0.1.0-alpha.3"
+ulo-runtime-tokio = "=0.1.0-alpha.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 futures-util = "0.3"
 # What the generated code names.
@@ -20,10 +20,9 @@ tonic = { version = "0.14", default-features = false, features = ["channel", "co
 tonic-prost = "0.14"
 
 [build-dependencies]
-ulo-build = "0.1.0-alpha.2"
+ulo-build = "=0.1.0-alpha.3"
 ```
 
-{/* unverified: versions replace the example's workspace and path dependencies */}
 
 ## 2. The contract
 
@@ -68,14 +67,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## 4. The service
 
 ```rust title="src/lib.rs"
+use futures_util::{Stream, stream};
+use ulo::{controller, handlers, module};
+use ulo_grpc::Message;
+
 pub mod pb {
     ulo_grpc::include_proto!("catalog.v1");
 }
 
-#[injectable]
+#[controller]
 pub struct CatalogService;
 
-#[routes]
+#[handlers]
 #[guards(grpc = TokenGuard)]
 impl CatalogService {
     #[ulo_grpc::method(pb::catalog::GetItem)]
@@ -103,6 +106,9 @@ The attribute checks the handler's signature against the marker at compile time:
 The guard is an ordinary `Guard<Grpc>`:
 
 ```rust title="src/lib.rs"
+use ulo::{BoxError, Guard};
+use ulo_grpc::{CallError, Grpc, GrpcCx};
+
 impl Guard<Grpc> for TokenGuard {
     async fn can_activate(&self, cx: &GrpcCx) -> Result<bool, BoxError> {
         match cx.metadata().get("authorization") {
@@ -118,6 +124,9 @@ See [Enhancers](/docs/grpc/enhancers) and [Errors and status](/docs/grpc/error-h
 ## 5. Serving
 
 ```rust title="src/main.rs"
+use ulo_grpc::Server;
+use ulo_runtime_tokio::{Tokio, shutdown_signal};
+
 let app = ex_29_grpc_service::builder()
     .runtime(Tokio::current())
     .wire()?

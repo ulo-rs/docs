@@ -3,7 +3,7 @@ title: Database
 description: A database is a module that reads its options from configuration, connects under a bound, contributes a health check and closes with the application.
 ---
 
-Each store crate supplies one module. Import it with the options it reads from a configuration section, and inject the library's own client by type. Ulo does not wrap the driver, so the query API is the one the driver's documentation describes.
+Each store crate, one per database library, supplies one module. Import it with the options it reads from a configuration section, and inject the library's own client by type. Ulo does not wrap the driver, so the query API is the one the driver's documentation describes.
 
 `ulo-db` holds the policy every store shares, written once: the connect and retry loop, the health check, the migration lock and the close. A store crate supplies the pieces that name a driver.
 
@@ -15,6 +15,8 @@ Each store crate supplies one module. Import it with the options it reads from a
 | [MongoDB](/docs/database/mongodb) | `MongoModule` | `mongodb::Client` | `mongodb://`, `mongodb+srv://` |
 | [Redis](/docs/database/redis) | `RedisModule` | `ConnectionManager` | `redis://`, `rediss://` |
 
+The Rust Prisma client is archived, so no Prisma module ships and a generated client registers by hand like any other, as in [A client as a provider](/docs/recipes/client-as-provider).
+
 Every store crate needs the application to run on tokio. An application on another runtime fails `connect` with `ulo_db::UnsupportedRuntime`, wrapped in `ulo::Permanent`, naming the module and the runtime it was given.
 
 ## One database
@@ -22,6 +24,12 @@ Every store crate needs the application to run on tokio. An application on anoth
 This is `examples/35-db-sqlx`. The module reads the `database` section, applies the migrations in `migrations/`, and binds SQLx's own `PgPool`:
 
 ```rust title="examples/35-db-sqlx/src/lib.rs"
+use ulo::{Module, ModuleDef, ModuleIdentity, controller};
+use ulo_db_sqlx::sqlx::{self, PgPool};
+use ulo_db_sqlx::{Postgres, SqlxModule};
+use ulo_health::HealthModule;
+use ulo_health_http::HealthHttp;
+
 fn register(&self, m: &mut ModuleDef<'_>) {
     let store = SqlxModule::<Postgres>::from_config(&self.config, "database");
     m.import(store.migrate(sqlx::migrate!("./migrations")));
@@ -35,6 +43,8 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 A provider takes the pool as a dependency, and queries go through the library:
 
 ```rust title="examples/35-db-sqlx/src/lib.rs"
+use ulo::{BoxError, Dep, injectable};
+
 #[injectable]
 pub struct Notes {
     pool: Dep<PgPool>,
@@ -51,6 +61,8 @@ impl Notes {
 The options come from the [configuration](/docs/configuration) the application loaded in `main`. The example uses the environment alone:
 
 ```rust title="examples/35-db-sqlx/src/lib.rs"
+use ulo_config::{Config, Env, Values};
+
 pub fn config(env: Env, explicit: Values) -> Config {
     Config::builder().source(env.prefix("APP_").separator("__")).source(explicit).load()
 }
@@ -66,7 +78,7 @@ A module built in code, without a `Config`, uses `from_options(options)` instead
 
 | Phase | What the module does |
 | --- | --- |
-| `wire` | Validates its options and records every problem, registers the URL and the URL's password as secrets, contributes its health check. |
+| `wire` (see [Application phases](/docs/core-concepts/application-phases)) | Validates its options and records every problem, registers the URL and the URL's password as secrets, contributes its health check. |
 | `connect` | Checks the runtime's name, creates the client on the app's runtime, pings under the retry policy, runs migrations under a lock when asked. |
 | `listen`, drain | Nothing. In-flight requests keep using the client. |
 | destroy | Closes the client, after every transport has drained. |

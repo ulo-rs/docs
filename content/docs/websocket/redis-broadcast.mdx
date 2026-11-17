@@ -10,6 +10,10 @@ The in-memory adapter reaches the connections of one process. `ulo-ws-redis` car
 `examples/24-ws-rooms` picks the adapter in its root module, from `REDIS_URL`:
 
 ```rust
+use ulo::{Module, ModuleDef, ModuleIdentity};
+use ulo_ws::WsModule;
+use ulo_ws_redis::Redis;
+
 impl Module for Root {
     fn identity(&self) -> ModuleIdentity {
         ModuleIdentity::of_type::<Self>()
@@ -43,6 +47,17 @@ Run two processes on one Redis and a shout on either reaches both:
 REDIS_URL=redis://127.0.0.1:6379 PORT=3000 cargo run -p ex-24-ws-rooms
 REDIS_URL=redis://127.0.0.1:6379 PORT=3001 cargo run -p ex-24-ws-rooms
 ```
+
+### Two registrations of the adapter
+
+The module's settings read from the URL are the connection target, `username`, `database`, `protocol` and, on `rediss`, certificate verification. Two imports whose settings are equal are one registration, and two that differ are refused at `wire()` naming the setting, as are different `connect_within` values.
+
+- The target is `redis://`, `rediss://` or `redis+unix://`, then the host and port with 6379 filled in. The host's ASCII letters are lowercased, so `redis://Cache` and `redis://cache` are equal. A trailing dot is kept, and `redis://cache.` and `redis://cache` are refused naming `url`, since a resolver can send them to different servers.
+- `database` is the URL's path, 0 unset: `redis://a:6379` and `redis://a:6379/0` are equal.
+- `username` is the ACL user, `default` unset. The client authenticates only with a password, so `redis://alice@cache` is `default` and equals `redis://cache`, while `redis://alice:key@cache` and `redis://bob:key@cache` are refused.
+- `protocol` is `resp2` unset, or `resp3` from `?protocol=resp3`.
+- `#insecure` on a `rediss` URL turns certificate verification off. A registration differing only in it is refused.
+- A password is never compared or printed: two URLs differing only in it are equal, and the first registration's is used.
 
 ## How it works
 

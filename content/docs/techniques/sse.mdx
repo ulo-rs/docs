@@ -10,6 +10,11 @@ A handler can answer with a stream: Server-Sent Events for a long-lived feed, or
 `Sse::new(stream)` answers `200` with `content-type: text/event-stream; charset=utf-8` and `cache-control: no-cache`. The stream's items are `Event` values, or `Result<Event, E>`.
 
 ```rust
+use futures_util::stream::BoxStream;
+use futures_util::StreamExt;
+use ulo::ExecutionRef;
+use ulo_http::{Event, LastEventId, Sse};
+
 #[ulo_http::get("/events")]
 fn events(&self, last: LastEventId, exec: ExecutionRef) -> Sse<BoxStream<'static, Event>> {
     let after = last.0.and_then(|id| id.parse().ok()).unwrap_or(0);
@@ -17,7 +22,7 @@ fn events(&self, last: LastEventId, exec: ExecutionRef) -> Sse<BoxStream<'static
 }
 ```
 
-An `Event` carries `data`, `id`, `event` and `retry`, built with a chain:
+`ExecutionRef` is the handle to the running call (its cancellation and drain signals); `Feed` is the example's own log of numbered messages that readers wait on, and `KEEP_ALIVE` a `Duration`. An `Event` carries `data`, `id`, `event` and `retry`, built with a chain:
 
 ```rust
 let id = EventId::new((next + 1).to_string()).expect("digits are a valid id");
@@ -56,6 +61,11 @@ The status is sent before the first item is polled, so an `Err` item cannot chan
 `Body::stream(stream)` takes a stream of `Result<Bytes, E>`. The body is written in chunked encoding on HTTP/1.1 and as data frames on HTTP/2, with no `content-length`.
 
 ```rust
+use std::convert::Infallible;
+
+use futures_util::stream;
+use ulo_http::{Body, Bytes};
+
 #[ulo_http::get("/export")]
 fn export(&self) -> Body {
     let pace = self.pace.clone();
@@ -78,14 +88,12 @@ The example paces rows with a semaphore so a test can read each frame as it is w
 
 ## Disconnects
 
-When the client closes the connection or resets the stream before the response ends, the execution is cancelled with reason `Disconnected`. A handler watching `exec.cancelled()` stops its work, and a stream is dropped at the next poll.
+When the client closes the connection or resets the stream before the response's head is written or before the body ends, the execution (the call's unit of work, see [Scopes](/docs/core-concepts/scopes)) is cancelled with reason `Disconnected`. A handler watching `exec.cancelled()` stops its work, and a stream is dropped at the next poll. On actix, poem and rocket a disconnect before the head is written is observed only once the host drops the response body.
 
 ## Streams that borrow the controller
 
 A reply outlives the handler call. The handler attribute appends `use<>` to each opaque return type so the stream does not capture `&self`. A stream that needs the controller takes `self: Arc<Self>` as the receiver:
 
-{/* unverified */}
-
 ```rust
-async fn watch(self: Arc<Self>, ..) -> impl Stream<Item = Event>
+async fn watch(self: Arc<Self>, ..) -> Sse<impl Stream<Item = Event>>
 ```

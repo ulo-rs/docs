@@ -23,7 +23,7 @@ curl http://127.0.0.1:3000/greetings/Ada
 # {"message":"Hello, Ada!"}
 ```
 
-The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.2"`, which resolves from crates.io.
+The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.3"`, which resolves from crates.io.
 
 ### Transports
 
@@ -97,16 +97,25 @@ Register it in the module that serves it:
     m.controller::<crate::user_profile_controller::UserProfileController>();
 
 It needs these in Cargo.toml:
-    ulo-http = "=0.1.0-alpha.2"
+    ulo-http = "=0.1.0-alpha.3"
 ```
 
 The generated controller serves `GET /user-profile`:
 
 ```rust title="src/user_profile_controller.rs"
-#[injectable]
+use serde::Serialize;
+use ulo::{controller, handlers};
+use ulo_http::Json;
+
+#[derive(Debug, Serialize)]
+pub struct UserProfileListing {
+    pub items: Vec<String>,
+}
+
+#[controller]
 pub struct UserProfileController;
 
-#[routes]
+#[handlers]
 impl UserProfileController {
     #[ulo_http::get("/user-profile")]
     fn list(&self) -> Json<UserProfileListing> {

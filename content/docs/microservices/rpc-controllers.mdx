@@ -3,15 +3,18 @@ title: RPC controllers
 description: Messages that answer their caller, events that answer nobody, payload extraction, error kinds and guards.
 ---
 
-An RPC controller is an injectable struct whose methods carry `#[ulo_rpc::message("pattern")]` or `#[ulo_rpc::event("pattern")]`, inside an impl marked `#[routes]`. The example below is `examples/25-rpc-basics`.
+An RPC controller is a struct marked `#[controller]` whose methods carry `#[ulo_rpc::message("pattern")]` or `#[ulo_rpc::event("pattern")]`, inside an impl marked `#[handlers]`. The example below is `examples/25-rpc-basics`.
 
 ```rust title="src/lib.rs"
-#[injectable]
+use ulo::{Dep, controller, handlers, module};
+use ulo_rpc::Payload;
+
+#[controller]
 pub struct Calculator {
     journal: Dep<Journal>,
 }
 
-#[routes]
+#[handlers]
 #[guards(RoleGuard)]
 impl Calculator {
     #[ulo_rpc::message("calc.divide")]
@@ -51,7 +54,9 @@ A handler with a stream return or an `Inbound<T>` parameter on an `#[event]` is 
 
 An event's emitter does not wait for the handler. `emit(..)` completes when the link has published the event, and the handler commonly runs after the emitter has finished.
 
-A pattern belongs to one handler. Two handlers for one pattern are refused when the server prepares. A pattern is its own name, so a controller prefix does not apply to it, and `wire()` refuses a prefix on a controller whose handlers are all RPC handlers.
+An event reaches one server instance by default. `#[ulo_rpc::event("pattern", every_instance)]` declares an event every instance receives, such as a cache invalidation or a configuration reload. TCP and UDP refuse that declaration when the server prepares, since the caller names one server, and `every_instance` on a `#[message]` is a compile error, since a request reaches one instance and its caller takes one reply. Redis delivers every event to every instance, and a server logs a warning for the ones left at the default. See [Links](/docs/microservices/links).
+
+A pattern belongs to one handler. Two handlers for one pattern are refused when the server prepares. A pattern is its own name, so a prefix a module gives a controller with `.at(prefix)` does not apply to it, and `wire()` refuses such a prefix on a controller whose handlers are all RPC handlers.
 
 ## Parameters
 
@@ -64,7 +69,7 @@ Every parameter is extracted from the call, in any order:
 | `CallHeaders` | the headers the caller sent |
 | `RpcCx` | the call's context: pattern, headers, link name, peer, execution |
 | `ExecutionRef` | the call's execution, including its deadline |
-| `Dep<T>` | an injected dependency, as in any other injectable method |
+| `Dep<T>` | an injected dependency, as in any other handler |
 
 A handler that needs no payload takes none, as `clear` does above. `ExecutionRef` is how a handler reads its deadline and forwards it; see [Deadlines](/docs/microservices/deadlines).
 
@@ -72,14 +77,24 @@ A payload that does not decode is answered `bad_request`. `Payload<Bytes>` carri
 
 ## Errors
 
-A handler fails with any error implementing `Classify`. The derive names the error's kind:
+A handler fails with any error implementing `Classify`, which requires `std::error::Error`. The derive names the error's kind, and the error implements `Display` and `Error` beside it, by hand or with `thiserror`:
 
 ```rust
+use ulo_rpc::Classify;
+
 #[derive(Debug, Classify)]
 pub enum CalcError {
     #[classify(unprocessable)]
     DivideByZero,
 }
+
+impl fmt::Display for CalcError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the divisor is zero")
+    }
+}
+
+impl std::error::Error for CalcError {}
 ```
 
 The caller receives the kind, the error's `Display` text as the message, and any `details` the error carries. From `examples/25-rpc-basics/tests/rpc.rs`:
@@ -114,6 +129,9 @@ Domain errors, error kinds and error handlers are shared with every transport; s
 A guard for RPC implements `Guard<Rpc>` and reads the call through `RpcCx`. `examples/25-rpc-basics/src/roles.rs` admits a call whose `x-role` header names the role the handler declared with `#[meta(..)]`:
 
 ```rust
+use ulo::{BoxError, Guard, injectable};
+use ulo_rpc::{Rpc, RpcCx};
+
 pub struct RequiresRole(pub &'static str);
 
 #[injectable]

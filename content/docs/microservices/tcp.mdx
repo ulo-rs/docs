@@ -18,8 +18,12 @@ Each frame is a 4-byte big-endian length followed by the frame. Calls are multip
 | `Tcp::new(endpoint)` | text, a `SocketAddr` or an `Endpoint`. A server may listen on an inherited socket |
 | `tls(Tls)` | TLS on the server's endpoint, loaded when the server prepares, with no ALPN. `Tls` is `ulo_net::Tls` |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
-| `max_frame(bytes)` | the largest frame read or written. 4 MiB unset. A larger length prefix closes the connection before the body is read. Zero is refused |
+| `max_frame(bytes)` | the largest frame read or written. 1 MiB unset. A server holds the request frame of each call it admits, so its memory for frames is bounded by this times `max_inflight`, 1 GiB at the defaults. A payload larger than the limit needs `max_frame` raised on the server's link and the client's. Zero is refused |
 | `with_handle(Handle)` | the tokio runtime for the link's sockets and tasks, when it is built outside one |
+
+## A frame over the limit
+
+Of a larger frame the server reads the length prefix and the first 4 KiB, and the connection then ends. When the frame's leading bytes name a request, a streamed request's `open` or an item of a streamed request in flight, the server first answers that call `BadRequest` with the reason `payload_too_large`. A frame whose leading bytes name no call closes the connection with no answer.
 
 ## Client limits
 

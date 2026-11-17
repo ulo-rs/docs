@@ -20,6 +20,10 @@ Routing, extraction, pre-dispatch, dispatch and error rendering run inside the a
 `examples/21-http-in-axum` answers `/api/*` from an Ulo app and `/health` from axum, on one socket.
 
 ```rust
+use axum::Router;
+use axum::routing::get;
+use ulo_http_axum::{Embedded, Handle};
+
 /// The embedding server the app binds to: it binds no socket, the host owns them.
 pub fn embedded() -> Embedded {
     Embedded::new().nested_at("/api")
@@ -47,7 +51,7 @@ async fn main() -> Result<(), ulo::BoxError> {
 }
 ```
 
-Routes in the controller are written as in any Ulo app. The host strips `/api` before the app sees the path, and `nested_at` tells the app which prefix that was.
+`AppModule` in the host pages' mounting snippets is the application's root module. Routes in the controller are written as in any Ulo app. The host strips `/api` before the app sees the path, and `nested_at` tells the app which prefix that was.
 
 The order is the same as for a server: `Embedded::new()` is the server given to `bind`, and `server.handle()` is taken before `bind` consumes it. `listen` still prepares the server: it builds the route table, checks CORS and path parameters, and checks the app against the host's declared limits. Nothing is bound, so `app.addresses()` is empty. Port 0, inherited sockets and TLS are set on the host.
 
@@ -63,7 +67,7 @@ The host's graceful stop starts when the app begins to drain. Connections the ho
 
 | Method | Effect |
 | --- | --- |
-| `body_limit(bytes)` | As on a server: 2 MiB unset. |
+| `max_body(bytes)` | As on a server: 2 MiB unset. |
 | `max_inflight(Count)` | As on a server: 1,024 unset. |
 | `shed_retry_after(Duration)` | As on a server. |
 | `challenge(..)` | As on a server. |
@@ -87,7 +91,8 @@ Each adapter declares what the host cannot do, and `listen` checks the app again
 | `Miss::Forward` | no | no | no | **yes** | no |
 | Host extensions reach the app | yes | no, use `forward` | yes | no, use `forward` | yes |
 | TLS info in `ConnInfo` | no | no | no | no | no |
-| Request body | streamed | streamed | streamed | buffered up to `body_limit` | streamed |
+| Request body | streamed | streamed | streamed | buffered up to `max_body` | streamed |
+| Call dropped when the peer closes or resets before the response head | yes | no, it runs to its answer | HTTP/2 reset only | no, it runs to its answer | yes |
 | Abandoned response noticed | at close | at the next failed write | at the next failed write | at the next failed write | at close |
 
 Where a host cannot supply the peer address, a handler reading `Dep<ClientAddr>` without `Option` is refused at startup, unless `.peer_addr(true)` says the host provides it. Where host extensions do not reach the app, a handler reading `Host<T>` is refused unless a `forward` copy supplies `T`.

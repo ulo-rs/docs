@@ -21,6 +21,8 @@ A source that fails, a file that does not parse for instance, contributes its ow
 The structured list stays reachable. `examples/33-config` reads it back from the wiring error:
 
 ```rust title="examples/33-config/tests/layers.rs"
+use ulo_config::ConfigError;
+
 let problems = failed[0].downcast_ref::<ConfigError>().expect("the structured list stays reachable").problems();
 ```
 
@@ -45,6 +47,8 @@ At most 2048 sections and missing fields are reported together. A longer report 
 `ConfigModule::validate` takes a closure that runs on the loaded value. Each `p.at(path, message)` joins the report:
 
 ```rust title="crates/ulo-config/tests/layers.rs"
+use ulo_config::{ConfigModule, Problems};
+
 m.import(ConfigModule::<Whole>::new(&self.0).validate(|whole: &Whole, p: &mut Problems| {
     if whole.http.port == 1 {
         p.at("http.port", "must not be a privileged port");

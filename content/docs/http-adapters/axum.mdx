@@ -11,6 +11,7 @@ description: Running an Ulo application inside an axum server with ulo-http-axum
 
 ```rust
 use tower::Layer;
+use ulo::App;
 
 let server = ulo_http_axum::Embedded::new().nested_at("/api").peer_addr(true);
 let embedded = server.handle();

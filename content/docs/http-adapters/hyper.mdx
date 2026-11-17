@@ -28,7 +28,7 @@ Each setting is a builder method on the server. Defaults are read from `ulo-http
 | Method | Default | Effect |
 | --- | --- | --- |
 | `tls(Tls)` | none | HTTPS on every endpoint. See [TLS](/docs/http-adapters/tls). |
-| `body_limit(bytes)` | 2 MiB | Request body cap of a route without `#[meta(BodyLimit(..))]`. |
+| `max_body(bytes)` | 2 MiB | Request body cap of a route without `#[meta(MaxBody(..))]`. |
 | `max_inflight(Count)` | 1,024 requests | Over it a request is answered 503 with `Retry-After`. |
 | `shed_retry_after(Duration)` | 1 second | The `Retry-After` of a shed or draining refusal. |
 | `max_concurrent_streams(Count)` | hyper's own | HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection. |
@@ -54,4 +54,4 @@ A setting that would refuse everything it governs fails `listen` as `Configure`:
 
 At the drain the server stops accepting, sends HTTP/2 GOAWAY, closes idle HTTP/1.1 keep-alive connections and marks busy ones `Connection: close` on their next response. SSE handlers see `draining()` and end their streams. A request that still arrives after the drain began is answered 503 with `Retry-After` and `Connection: close`, and the pre-dispatch stage does not run for it. The window is `AppBuilder::drain_timeout`, ten seconds unset.
 
-A peer that closes the connection or resets the stream before a response ends cancels the execution with `Disconnected`.
+A peer that closes the connection or resets the stream cancels the execution with `Disconnected`, before the response's head is produced as well as before its body ends.

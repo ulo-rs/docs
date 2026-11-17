@@ -22,7 +22,7 @@ The migrator type depends on the store.
 | --- | --- |
 | SQLx | `sqlx::migrate::Migrator`, from `sqlx::migrate!` |
 | SeaORM | `SeaOrmMigrations::<Migrator>::new()` over a `sea-orm-migration` `Migrator` |
-| Diesel | `DieselMigrations::new(embed_migrations!())` over `diesel_migrations` |
+| Diesel | `DieselMigrations::new(MIGRATIONS)` over a `const` holding `diesel_migrations::embed_migrations!()` |
 
 ## One lock for every library
 

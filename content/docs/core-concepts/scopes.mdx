@@ -10,7 +10,7 @@ A scope sets when a new instance is built and who shares it. There are three, pl
 | `singleton` | `#[injectable(singleton)]` | One instance for the application, built during `connect()`. |
 | `execution` | `#[injectable(execution)]` | One instance per execution, shared by everything in that execution. |
 | `transient` | `#[injectable(transient)]` | A fresh instance at every injection point. |
-| `Auto` | `#[injectable]` | A provider is a singleton. A controller or enhancer is a singleton, or per-execution when anything below it needs an execution. |
+| `Auto` | `#[injectable]` or `#[controller]` | A provider is a singleton. A controller or enhancer (a guard, interceptor or error handler; see [request lifecycle](/docs/request-lifecycle)) is a singleton, or per-execution when anything below it needs an execution. |
 
 An execution is one HTTP request, one WebSocket message, one RPC or gRPC call, or one [standalone execution](/docs/core-concepts/standalone-executions).
 
@@ -55,7 +55,7 @@ impl Defaulted {
 
 ```rust
 /// Reads an execution-scoped dependency, so `Auto` makes the controller per-execution too.
-#[injectable]
+#[controller]
 pub struct ScopesController {
     first: Dep<First>,
     second: Dep<Second>,
@@ -72,9 +72,9 @@ A singleton can be read from outside a request with the same type, `server.handl
 
 ## Inferring a controller's scope
 
-A controller or enhancer written with a bare `#[injectable]` is a singleton when nothing below it needs an execution, and per-execution otherwise. `ScopesController` reads `Dep<First>`, which is execution-scoped, so the container builds the controller once per call. Writing `#[injectable(singleton)]` on a controller opts out of the inference, and a controller declared that way which needs execution data is refused.
+A controller written with a bare `#[controller]`, or an enhancer written with a bare `#[injectable]`, is a singleton when nothing below it needs an execution, and per-execution otherwise. `ScopesController` reads `Dep<First>`, which is execution-scoped, so the container builds the controller once per call. Writing `#[controller(singleton)]` on a controller opts out of the inference, and a controller declared that way which needs execution data is refused.
 
-A binding needs an execution when one of its injection points is `Ext<T>`, `ExecutionRef`, an execution input, or a dependency that needs one. Transients and `Auto` bindings pass the need upward.
+A binding needs an execution when one of its injection points is `Ext<T>` (a value written into the execution's extension bag, see [Standalone executions](/docs/core-concepts/standalone-executions#per-execution-data)), `ExecutionRef` (a handle to the running execution), an execution input (a value a transport seeds into each execution, such as the HTTP request head; see [The wiring report](/docs/core-concepts/wiring-report#input-not-seeded)), or a dependency that needs one. Transients and `Auto` bindings pass the need upward.
 
 A closure binding is inferred from what its parameters read, not from what its body does. `|| RequestTimer::start()` reads nothing, so `Auto` builds it once and every call shares the timer. A closure that creates per-call state and reads nothing writes `with(execution) = ..`.
 
@@ -94,13 +94,15 @@ struct PinnedModule;
 let Err(StartupError::Wiring(errors)) = App::builder(PinnedModule).wire() else {
     panic!("wiring should fail");
 };
-let [WiringError::ScopeViolation { binding, declared, by_closure, module, path }] =
+let [WiringError::ScopeViolation { binding, declared, by_closure, controller, module, path }] =
     errors.iter().collect::<Vec<_>>()[..]
 else {
     panic!("expected one scope violation, got {errors}");
 };
 assert_eq!(binding.to_string(), "Pinned");
 assert_eq!(*declared, ScopeKind::Singleton);
+assert!(!by_closure);
+assert!(!controller);
 assert_eq!(module.to_string(), "PinnedModule");
 assert_eq!(path.join(" -> "), "Pinned -> PerCall (execution)");
 ```
@@ -117,6 +119,7 @@ The printed form of that error is:
 | --- | --- | --- |
 | An explicit singleton reads execution data, through transients too | `wire()` | `ScopeViolation`, with the path. For a closure binding, `ClosureScopeViolation`. |
 | An `Auto` provider reads execution data | `wire()` | `ScopeViolation`; the help names `#[injectable(execution)]`, or `with(execution)` for a closure. |
+| A controller declared `singleton` reads execution data | `wire()` | `ScopeViolation` with `controller` set. The help leads with "remove `singleton`", since an `Auto` controller is built per call when it needs to be, and names `#[controller(execution)]` second. |
 | A hook on an `Auto` type that inference made per-execution | `wire()` | `HooksOnPerExecution` |
 | A hook, readiness check, module hook or metadata closure reads `Ext`, `ExecutionRef`, an input or a per-execution key | `wire()` | `ClosureNeedsExecution`: nothing can satisfy the read where the closure runs. |
 | `Ext<T>` or `ExecutionRef` in a type declared `singleton` | compile | The `AllowedIn` bound: E0277, ``a `ulo::scope::Singleton` type cannot read `Ext<CurrentUser>` `` for that example, with the note to declare the type `#[injectable(execution)]` or `#[injectable(transient)]`. |

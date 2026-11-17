@@ -3,11 +3,11 @@ title: Configuration
 description: Layer defaults, files, the environment and explicit values into one typed value, and have wire() report every problem with its source.
 ---
 
-`ulo-config` builds a `Config` in `main` from sources the application names. Each source overrides the ones before it. The `Config` is handed to the modules that read it, and every problem in it is reported by `wire()` in one report, with the field's path and the file and line, or the variable, that supplied the value.
+`ulo-config` builds a `Config` in `main` from sources the application names. Each source overrides the ones before it. The `Config` is handed to the modules that read it, and every problem in it is reported by `wire()`, the phase that builds the container (see [Application phases](/docs/core-concepts/application-phases)), in one report, with the field's path and the file and line, or the variable, that supplied the value.
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo-config = "0.1.0-alpha.2"
+ulo-config = "=0.1.0-alpha.3"
 ```
 
 ## Layers
@@ -15,6 +15,8 @@ ulo-config = "0.1.0-alpha.2"
 This is `examples/33-config`. Each source overrides the ones added before it:
 
 ```rust title="examples/33-config/src/lib.rs"
+use ulo_config::{Config, Defaults, DotEnv, Env, File, Values};
+
 pub fn config(dir: &Path, env: Env, explicit: Values) -> Config {
     Config::builder()
         .source(Defaults::of::<Fallbacks>())
@@ -42,6 +44,10 @@ A test passes `Env::from_map([...])` instead.
 `ConfigModule::<T>::new(&config)` registers the whole tree as one binding of type `T` and exports it. The module that imports it holds the `Config`, because `ConfigModule` reads its sections while the module registers:
 
 ```rust title="examples/33-config/src/lib.rs"
+use serde::Deserialize;
+use ulo::{Module, ModuleDef, ModuleIdentity, controller};
+use ulo_config::{Config, ConfigModule};
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct AppConfig {
     pub greeting: String,

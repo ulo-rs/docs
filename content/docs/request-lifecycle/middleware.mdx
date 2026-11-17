@@ -9,9 +9,12 @@ Middleware is HTTP-specific, and gRPC has a stage of the same shape (`PreDispatc
 
 ## Writing a middleware
 
-A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`.
+A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`; `Hits` below is the example's own request counter.
 
 ```rust
+use std::sync::atomic::Ordering;
+
+use ulo::{BoxError, Dep, injectable};
 use ulo_http::middleware::Next;
 use ulo_http::{CallError, Middleware, Request, Response};
 
@@ -40,6 +43,9 @@ A middleware does not render its own failures. It returns `Err`, and the applica
 The stage is module metadata, `m.meta::<PreDispatch>()`. The `#[module]` macro has no slot for it, so a module that declares one implements `Module` by hand.
 
 ```rust
+use ulo::{Module, ModuleDef, ModuleIdentity};
+use ulo_http::{Cors, Method, PreDispatch};
+
 impl Module for EdgeModule {
     fn identity(&self) -> ModuleIdentity {
         ModuleIdentity::of_type::<Self>()

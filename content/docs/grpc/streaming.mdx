@@ -24,7 +24,11 @@ service Counter {
 ```
 
 ```rust
-#[routes]
+use futures_util::{Stream, StreamExt, stream};
+use ulo::handlers;
+use ulo_grpc::{Message, Request, Response, Streaming};
+
+#[handlers]
 impl CounterService {
     #[ulo_grpc::method(pb::counter::Add)]
     async fn add(&self, req: Request<AddRequest>) -> Result<Response<Sum>, Refusal> {
@@ -71,7 +75,7 @@ impl CounterService {
 | `ExecutionRef` | the call's execution, including its deadline |
 | `Dep<T>` | an injected dependency |
 
-`Message`, `Request` and `Streaming` each consume the request body, so a handler taking two of them fails to compile with both named. A handler that reads no message is accepted and leaves the request unread. `GrpcCx`, `ExecutionRef` and `Dep` may appear in any number and order.
+`Message`, `Request` and `Streaming` are `ulo_grpc` types, and `Request` is not `tonic::Request`. Each consumes the request body, so a handler taking two of them fails to compile with both named. A handler that reads no message is accepted and leaves the request unread. `GrpcCx`, `ExecutionRef` and `Dep` may appear in any number and order.
 
 A message over 4 MiB fails extraction and is answered `INVALID_ARGUMENT`.
 
@@ -80,13 +84,23 @@ A message over 4 MiB fails extraction and is answered `INVALID_ARGUMENT`.
 A handler may return:
 
 - the reply message, or `()`, which is `google.protobuf.Empty`,
-- `Response<T>`, which adds reply metadata with `.metadata(key, value)`,
+- `Response<T>`, which adds reply headers with `.metadata(key, value)` and reply trailers with `.trailer(key, value)`,
 - a stream of `Result<M, E>` for a streaming reply, or `Response<S>` around one,
 - a `Result` of any of those.
 
-The error implements `Classify`, or is a `tonic::Status`, which is sent as it stands. A stream of bare items is not an answer. See [Errors and status](/docs/grpc/error-handling).
+The error implements `Classify`, or is a `tonic::Status`, which is sent as it stands (an `OK` status is sent as `INTERNAL`). `ulo_grpc::from_status(status)` as a stream item's error ends the stream with that status and its metadata. A stream of bare items is not an answer. See [Errors and status](/docs/grpc/error-handling).
 
-Reply metadata keys must be ASCII. An entry that is not is dropped with a warning. A key beginning `grpc-`, and `te`, `content-type` and `content-length`, are reserved by gRPC over HTTP/2: the entry is dropped and the rest of the metadata is kept.
+`.metadata` writes the reply's headers and `.trailer` its trailers, written beside `grpc-status` when the reply ends. A unary reply's trailers follow its message; a stream's are written when it ends on its own. A stream the server ends, at the deadline, at the drain's end or after a panic, ends with the status alone.
+
+`MetadataEntry::ascii(key, value)` and `MetadataEntry::binary(key, bytes)` build an entry checked where it is built, and `Response::metadata_entry` and `Response::trailer_entry` take one. A key ending `-bin` carries bytes, sent base64-encoded, and any other key carries printable ASCII. An entry is refused when its key is off gRPC's grammar, begins `grpc-`, is `te`, `content-type`, `content-length` or one of the connection-specific names HTTP/2 forbids, or when its value's form does not match the key's `-bin` suffix. `.metadata` and `.trailer` check their entry the same way, and one they refuse fails the reply: the error handlers see a `CallError` of kind `Internal`, and unclaimed the call is answered `INTERNAL` with the message withheld.
+
+```rust
+let reply = Response::new(())
+    .metadata("x-cache", "miss")
+    .trailer("x-rows", "12")
+    .trailer_entry(MetadataEntry::binary("x-digest-bin", vec![0x00, 0xff])?);
+```
+
 
 ## Streams in flight
 

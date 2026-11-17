@@ -9,15 +9,15 @@ Each limit is set on the gateway attribute and defaulted by `WsModule` (gateways
 
 | Setting | Scope | Default | Over the limit |
 | --- | --- | --- | --- |
-| `message_limit` | bytes per message after reassembly | 64 MiB | the connection closes with 1009 |
-| `max_connections` | per gateway | none | the connection is accepted, then closed with 1013 `too many connections` |
+| `max_message` | bytes per message after reassembly | 64 MiB | the connection closes with 1009 |
+| `max_connections` | per gateway | none | the connection is accepted, then closed with 1013 `unavailable: too many connections`; under `refuse = handshake` the upgrade is refused 503 with `Retry-After` |
 | `max_inflight` | messages queued or running per connection | 64 | the gateway stops reading from that connection |
 | `server_max_inflight` | messages in flight across all connections of the server | 1,024 | every connection stops reading while no place is free |
 | `max_outbound` | queued outgoing messages per connection | 1,024 | closes with 1008 `slow consumer`, or drops the oldest with `overflow = drop_oldest` |
 | `ping_interval` | keep-alive Ping period | 30 seconds | `Bound::Unbounded` sends none |
 | `pong_timeout` | time for a Pong | 30 seconds | the connection ends as `Lost` |
 
-`message_limit` counts bytes per message; tungstenite also caps a frame at 16 MiB. `Count::Max(0)`, a zero `message_limit` and a zero `Bound::After` are refused in `prepare`, with the HTTP server's hint to write `Unlimited` or `Unbounded` instead.
+`max_message` counts bytes per message; tungstenite also caps a frame at 16 MiB. `Count::Max(0)`, a zero `max_message` and a zero `Bound::After` are refused in `prepare`, with the HTTP server's hint to write `Unlimited` or `Unbounded` instead.
 
 `max_inflight` and `server_max_inflight` apply backpressure rather than refusing: the TCP connection carries it to the client. Answers to different messages, a stream's items among them, may interleave, each carrying its message's `id`. Only unary answers under a bound of one come back in the order their messages arrived.
 
@@ -33,11 +33,16 @@ A connection turned away for capacity runs no connect hook and no `on_disconnect
 | 1002 | a protocol violation |
 | 1003 | a binary frame on a text-only gateway |
 | 1007 | a text frame that is not UTF-8 |
-| 1008 | `Unauthorized`, `Forbidden`, `BadRequest`, `NotFound`, `Conflict` or `Unprocessable` at connect, and a slow consumer |
-| 1009 | a message over `message_limit` |
-| 1011 | any other kind at connect (`Internal`, `Timeout`, `Unimplemented`), including a panic in `OnConnect` |
+| 1008 | `BadRequest`, `NotFound`, `Conflict` or `Unprocessable` at connect, and a slow consumer |
+| 1009 | a message over `max_message` |
+| 1011 | `Internal` or `Unimplemented` at connect, including a panic in `OnConnect`, and a panic in a hand-written gateway's `on_message` |
 | 1013 | `TooManyRequests` or `Unavailable` at connect, and a gateway over `max_connections` |
-| 4000 to 4999 | codes a gateway sets itself through `ConnectRefused::code`, as graphql-transport-ws does |
+| 3000 | `Unauthorized` at connect |
+| 3003 | `Forbidden` at connect, a connect guard's `Ok(false)` included |
+| 3008 | `Timeout` at connect |
+| 3000 to 4999 | codes a gateway sets itself through `ConnectRefused::code(CloseCode, reason)` or `CallError::with_close_code(CloseCode)`, as graphql-transport-ws does with 4401 |
+
+A refusal by kind under 1008, 1011 or 1013 starts its reason with the kind as the envelope spells it, then `: `: `not_found: no such room`, `unavailable: too many connections`, `internal: internal error`. A client reads the kind back from the reason. A code one kind owns (3000, 3003, 3008) carries the reason alone.
 
 Frames Ping, Pong and Close are handled by the protocol layer. A client that offers `permessage-deflate` is answered without it, since tungstenite has no RFC 7692 support, and messages travel uncompressed.
 

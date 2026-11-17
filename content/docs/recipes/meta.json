@@ -1,0 +1,25 @@
+{
+  "title": "Recipes",
+  "pages": [
+    "index",
+    "static-files",
+    "compression",
+    "security-headers",
+    "sessions",
+    "cookies",
+    "request-id",
+    "access-log",
+    "sentry",
+    "i18n",
+    "client-as-provider",
+    "mongodb-odm",
+    "explicit-transactions",
+    "mailer",
+    "object-storage",
+    "cli-commands",
+    "mocking-with-mockall",
+    "feature-flags",
+    "authorization",
+    "moving-from-axum-or-actix"
+  ]
+}

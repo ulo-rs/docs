@@ -3,7 +3,7 @@ title: Interceptors
 description: Wrap the handler, run code on both sides of it, or answer in its place.
 ---
 
-An interceptor wraps the handler. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back. The example for this page is `examples/16-http-enhancers`.
+An interceptor wraps the handler, which suits timing, logging or mapping a reply, work that needs both the call and its result. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back. The example for this page is `examples/16-http-enhancers`.
 
 ## The trait
 
@@ -15,7 +15,12 @@ pub trait Interceptor<T: Transport>: Send + Sync + 'static {
 
 `next.run()` consumes the `Next`, so the rest of the chain runs at most once. An interceptor that returns without calling it answers the call itself and the handler never runs.
 
+`Stamp` is the example's own type: a tier name and a `Dep<Trace>`, where `Trace` is a provider that records what ran.
+
 ```rust
+use ulo::{BoxError, Interceptor, Next};
+use ulo_http::{Http, HttpCx, Response};
+
 impl Interceptor<Http> for Stamp {
     async fn intercept(&self, _cx: &HttpCx, next: Next<'_, Http>) -> Result<Response, BoxError> {
         self.trace.push(format!("{} in", self.tier));
@@ -53,7 +58,7 @@ On HTTP the reply of a streaming handler is returned without pulling the stream,
 An interceptor is declared the way a guard is: an `into AnyInterceptor<Http>` entry in the module for a global one, and `#[interceptors(..)]` on the impl or the handler.
 
 ```rust
-#[routes]
+#[handlers]
 #[interceptors(with = |trace: Dep<Trace>| Stamp::new("controller", trace))]
 impl ReportsController {
     #[ulo_http::get("/reports/payroll")]

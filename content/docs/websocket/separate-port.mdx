@@ -59,7 +59,7 @@ Rooms and broadcast are `WsModule`'s. An application that binds `ulo-ws-hyper` w
 | `Server::new(endpoint)`, `.endpoint(..)` | where to listen: text, `SocketAddr` or an inherited socket |
 | `.tls(Tls)` | `wss`, ALPN `http/1.1`. See [TLS](/docs/http-adapters/tls) for loading. |
 | `.header_timeout(Bound)`, `.handshake_timeout(Bound)` | as on the HTTP server: 30 seconds unset |
-| `.message_limit`, `.max_connections`, `.max_inflight`, `.max_outbound`, `.ping_interval`, `.pong_timeout` | defaults for a gateway attribute that leaves the value unset |
+| `.max_message`, `.max_connections`, `.max_inflight`, `.max_outbound`, `.ping_interval`, `.pong_timeout` | defaults for a gateway attribute that leaves the value unset |
 | `.server_max_inflight(Count)` | messages in flight across every connection of the server: 1,024 unset |
 
 A zero limit is refused in `prepare`, with every other configuration failure of the server.

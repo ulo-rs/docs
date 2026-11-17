@@ -9,6 +9,7 @@ description: Running an Ulo application inside a poem server with ulo-http-poem.
 
 ```rust
 use poem::listener::TcpListener;
+use ulo::App;
 
 let server = ulo_http_poem::Embedded::new().nested_at("/api");
 let embedded = server.handle();
@@ -28,5 +29,6 @@ ulo_http_poem::run(app, &embedded, poem::Server::new(TcpListener::bind("0.0.0.0:
 - WebSocket upgrades, so gateways on the HTTP port work.
 - Host extensions from `Request::extensions`.
 - No miss forwarding and no TLS information.
+- **No close signal on HTTP/1.1.** poem awaits hyper's connection again after the peer closes it, so an HTTP/1.1 call runs on to its answer. The adapter declares `without_pending_close`. A reset HTTP/2 stream cancels the call with `Disconnected`.
 - Streamed bodies. A dropped response body is observed at the next failed write.
 - `OriginalPath` is a built-in forward, read from `req.original_uri()`. The app's response, `Routing` included, keeps its extensions in poem's response, where middleware around the endpoint reads them.

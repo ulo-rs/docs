@@ -9,6 +9,7 @@ description: Running an Ulo application inside a salvo server with ulo-http-salv
 
 ```rust
 use salvo::prelude::*;
+use ulo::App;
 
 let server = ulo_http_salvo::Embedded::new().nested_at("/api");
 let embedded = server.handle();

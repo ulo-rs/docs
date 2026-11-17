@@ -20,14 +20,17 @@ Kafka suits events and work that tolerates latency. A request-reply call crosses
 | `reply_topic(name)` | the client's reply topic |
 | `topic_partitions(n)` | partitions for topics the link creates. Each of `topic_partitions` and `replication_factor` must be at least 1 |
 | `replication_factor(n)` | replication for topics the link creates |
+| `connect_within(Duration)` | how long a server's `listen` may take. 30 seconds unset, timed on the app's `Timer`. A zero bound is refused when the server prepares, and a client's connect is not bounded by it |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
 
 ## Behaviour
 
-- **Topics are created at `bind`.** A stopped server's topics therefore exist. With the broker's auto-create on, a request for an unhandled pattern creates the topic and the caller waits out its own `Timeout`; Kafka signals no miss.
-- **Requests wait for an owner.** At `bind` the group's offsets are committed at the topics' end where the group has none, so a request produced while no instance consumes, or while a rebalance moves its partition, waits for the next owner. The link declares this as `holds_unserved`.
-- **Rolling out a new handler.** Kafka accepts that first commit only while the group has no member, so it anchors a topic only when the group's first instance binds. A handler added by a deployment that rolls out while the group runs gets a topic with no committed offset. A request produced to it before its first assignment, or during a rebalance, is skipped and its caller sees its own `Timeout`. Stopping every instance before starting the new version anchors it.
+- **Topics are created at `listen`.** A stopped server's topics therefore exist. With the broker's auto-create on, a request for an unhandled pattern creates the topic and the caller waits out its own `Timeout`; Kafka signals no miss.
+- **Requests wait for an owner.** At `listen` the group's offsets are committed at the topics' end where the group has none, so a request produced while no instance consumes, or while a rebalance moves its partition, waits for the next owner. The link holds unserved requests (the `unserved_hold` capability).
+- **Events reach one instance.** An event left at the default is consumed through the group, so one instance handles it. An event declared `#[ulo_rpc::event("pattern", every_instance)]` is read by a consumer of each instance's own, outside any group and committing nothing, assigned every partition of its topic at the topic's end when `listen` runs. A partition added to such a topic afterwards is not read by an instance already running, and the server logs a warning naming the topic and both counts.
+- **`listen` waits for assignment.** The server's `listen` returns once its two consumers of its own, the control topic's and the every-instance events', are assigned, so a record produced to those topics afterwards is read. It fails with `ConnectTimedOut` when that takes longer than `connect_within`.
+- **Rolling out a new handler.** Kafka accepts that first commit only while the group has no member, so it anchors a topic only when the group's first instance listens. A handler added by a deployment that rolls out while the group runs gets a topic with no committed offset. A request produced to it before its first assignment, or during a rebalance, is skipped and its caller sees its own `Timeout`. Stopping every instance before starting the new version anchors it.
 - **Replies are durable.** A reply published while the client is disconnected waits on its reply topic for the client to reconnect.
 - **In-flight limit.** At `max_inflight` (1,024 unset) the group consumer pauses its partitions until a request settles, so excess requests wait in their topics.
 - **Frame limit.** The producer's `message.max.bytes`, 1,000,000 bytes. A broker configured lower refuses with the same error.

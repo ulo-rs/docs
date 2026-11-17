@@ -126,7 +126,7 @@ The configuration is layered: `config/app.toml` first, then environment variable
 
 ## The manifest
 
-The generated `Cargo.toml` names every `ulo-*` crate at the CLI's exact version (`ulo = "=0.1.0-alpha.2"`), so a later release never meets templates written for an earlier one. The HTTP project depends on `ulo`, `ulo-config`, `ulo-runtime-tokio`, `ulo-health`, `ulo-health-http`, `ulo-http`, `ulo-http-hyper`, `serde`, `tokio`, `tracing` and `tracing-subscriber`. Its `rust-version` is 1.88, or higher when `--db` needs it (1.94 for sqlx and SeaORM, 1.89 for diesel).
+The generated `Cargo.toml` names every `ulo-*` crate at the CLI's exact version (`ulo = "=0.1.0-alpha.3"`), so a later release never meets templates written for an earlier one. The HTTP project depends on `ulo`, `ulo-config`, `ulo-runtime-tokio`, `ulo-health`, `ulo-health-http`, `ulo-http`, `ulo-http-hyper`, `serde`, `tokio`, `tracing` and `tracing-subscriber`. Its `rust-version` is 1.88, or higher when `--db` needs it (1.94 for sqlx and SeaORM, 1.89 for diesel).
 
 These resolve from crates.io, where every published `ulo-*` crate is at that version (see [Installation](/docs/getting-started/installation)).
 

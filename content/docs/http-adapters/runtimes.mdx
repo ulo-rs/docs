@@ -34,6 +34,10 @@ pub fn server(endpoint: &str) -> ulo_http_hyper::ServerOn<ulo_listener_smol::Smo
 ```
 
 ```rust
+use std::sync::Arc;
+
+use ulo_runtime_smol::{Executor, Smol};
+
 fn main() -> Result<(), ulo::BoxError> {
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
     let smol = Smol::new(Arc::new(Executor::new()));
@@ -54,6 +58,8 @@ fn main() -> Result<(), ulo::BoxError> {
     })
 }
 ```
+
+`shutdown_signal` here is the function the example defines, described below.
 
 The example's Cargo manifest turns the tokio feature off:
 

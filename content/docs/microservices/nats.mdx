@@ -24,7 +24,7 @@ Because the payload is the message body and headers are NATS headers, a request 
 
 ## Behaviour
 
-- **Delivery.** Requests reach one instance of the queue group. NATS is at most once, and ordered per publisher and subject. The largest frame is the server's maximum payload, read from its `INFO`.
+- **Delivery.** Requests and events reach one instance of the queue group. An event declared `#[ulo_rpc::event("pattern", every_instance)]` is subscribed through a plain subscription and reaches every instance. NATS is at most once, and ordered per publisher and subject. The largest frame is the server's maximum payload, read from its `INFO`.
 - **Misses.** A request for a subject nobody subscribes to is answered by NATS's no-responders status, which the client maps to `unavailable` with the reason `no_destination`.
 - **Lost connection.** A call waiting when the client's connection drops fails `Unavailable`: async-nats resubscribes the inbox, but what was published to it meanwhile is gone.
 - **TLS.** `tls://` selects TLS, and a `nats://` server that requires it upgrades the connection. Both trust the platform's root certificates. The process reads them once while any link holds them and writes them to one PEM file in the OS temp directory, which is removed when the last link and connection holding it drop it. A process killed first leaves that one file, uniquely named and holding public data.

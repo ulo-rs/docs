@@ -6,6 +6,8 @@ description: redis-rs's ConnectionManager as a store, built lazily so the module
 `ulo-db-redis` binds redis-rs's `ConnectionManager`. Redis has no migrator, so the module has no `.migrate(..)`.
 
 ```rust title="crates/ulo-db-redis/src/lib.rs"
+use ulo_db_redis::RedisModule;
+
 m.import(RedisModule::from_config(&config, "redis"));
 ```
 

@@ -10,6 +10,8 @@ A room is a named set of connections. `examples/24-ws-rooms` joins connections t
 A connection joins a room through its `Connection` handle:
 
 ```rust
+use ulo_ws::{Payload, WsCx};
+
 #[ulo_ws::message("join")]
 async fn join(&self, room: Payload<String>, cx: WsCx) {
     cx.conn().join(room.0).await;
@@ -41,18 +43,21 @@ To limit a broadcast to one gateway, address it first. `rooms.gateway::<Lobby>()
 rooms.gateway::<ChatGateway>().to_room("lobby").except([me]).emit("chat.message", &m).await?;
 ```
 
-{/* unverified: the gateway::<G>() form is from transports/DESIGN.md 4.3; examples/24-ws-rooms broadcasts through the unscoped `Rooms` */}
 ## Pushing from HTTP
 
 `Rooms` is an ordinary injectable, so any controller on any transport can broadcast through the adapter the gateways use. `POST /notify/{room}` in example 24:
 
 ```rust
-#[injectable]
+use ulo::{Dep, controller, handlers};
+use ulo_http::{Json, Path};
+use ulo_ws::{BroadcastError, Rooms};
+
+#[controller]
 pub struct Notifier {
     rooms: Dep<Rooms>,
 }
 
-#[routes]
+#[handlers]
 impl Notifier {
     /// Delivers `text` to the members of `room` as a `notice` event.
     #[ulo_http::post("/notify/{room}")]
@@ -69,7 +74,6 @@ The gateway in that example shares the HTTP server's port (no `port = own`), so 
 curl -X POST -H 'content-type: application/json' -d '{"text":"hello"}' http://127.0.0.1:3000/notify/lobby
 ```
 
-{/* unverified: the curl line is assembled from the README description of POST /notify/{room} (body {"text"}) */}
 ## The adapter
 
 Delivery goes through a `BroadcastAdapter`. `WsModule::for_root()` binds the in-memory adapter, which reaches this process's connections only. It is a 1,024-deep broadcast channel: the sender never waits, and a subscriber that falls behind loses the oldest broadcasts, logged at `warn`.

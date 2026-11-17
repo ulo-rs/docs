@@ -61,7 +61,7 @@ pub struct Db(pub &'static str);
 )]
 pub struct DbModule;
 
-#[injectable]
+#[controller]
 pub struct UserController {
     repo: Dep<dyn UserRepo>,
     primary: Dep<Db, Primary>,
@@ -80,9 +80,17 @@ A closure binding and an `into` contribution take no `@`. A binding like that, s
 The unqualified `Dep<Db>` is a different key from `Db @ Primary`. A consumer that reads it, with only qualified `Db` bindings in sight, fails `wire()`:
 
 ```rust
-#[injectable]
+#[controller]
 struct Unqualified {
     _db: Dep<Db>,
+}
+
+#[handlers]
+impl Unqualified {
+    #[ulo_http::get("/")]
+    fn read(&self) -> &'static str {
+        "never"
+    }
 }
 
 #[module(imports = [DbModule], controllers = [Unqualified])]

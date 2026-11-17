@@ -26,9 +26,12 @@ A guard answers with one of these:
 
 ## Writing one
 
-A guard is a type that implements `Guard<Http>` and is registered like any other binding. This one admits a call whose `x-role` header names the role the handler declared with `#[meta(RequiresRole(..))]`:
+A guard is a type that implements `Guard<Http>` and is registered like any other binding. `Dep<Trace>` injects the example's `Trace`, a provider that records what ran ([Providers](/docs/core-concepts/providers)); `HttpCx` is the HTTP call's context. This one admits a call whose `x-role` header names the role the handler declared with `#[meta(RequiresRole(..))]`:
 
 ```rust
+use ulo::{BoxError, Dep, Guard, injectable};
+use ulo_http::{Http, HttpCx};
+
 /// Declared on a handler with `#[meta(..)]`; a guard reads it through the handler's info.
 pub struct RequiresRole(pub &'static str);
 
@@ -50,14 +53,14 @@ impl Guard<Http> for RoleGuard {
 
 `cx.exec().handler()` returns the information of the handler the call is dispatched to, set before the first guard runs. `meta::<T>()` reads declared metadata, and the most specific declaration wins: a method's `#[meta(..)]` overrides the impl's. A handler without the metadata reads `None` and the guard above admits it.
 
-A guard passes data to later stages by writing to the execution's extensions, `cx.extensions().insert(value)`, which a handler reads as `Ext<T>`.
+A guard passes data to later stages by writing to the execution's extensions, `cx.extensions().insert(value)`, which a handler or a later stage reads as `Ext<T>`, a typed view of that bag.
 
 ## Declaring guards
 
 A global guard is an `into AnyGuard<Http>` entry in the module's `providers`. A controller or method guard is a `#[guards(..)]` attribute on the impl or the handler:
 
 ```rust
-#[routes]
+#[handlers]
 #[guards(RoleGuard, with = |trace: Dep<Trace>| Stamp::new("controller", trace))]
 impl ReportsController {
     #[ulo_http::get("/reports")]
@@ -79,7 +82,7 @@ impl ReportsController {
 pub struct AppModule;
 ```
 
-The three spellings of an entry (type, `value =`, `with =`) and the three tiers are described in [Request Lifecycle](/docs/request-lifecycle#tiers-and-how-they-are-declared).
+`Stamp` is the example's type that writes a trace line as a guard and as an interceptor. The three spellings of an entry (type, `value =`, `with =`) and the three tiers are described in [Request Lifecycle](/docs/request-lifecycle#tiers-and-how-they-are-declared).
 
 ## Order and lazy construction
 
@@ -110,6 +113,8 @@ GET /reports/payroll          -> 403 "RoleGuard needs role admin"
 A guard written `impl<T: Transport> Guard<T>` serves every transport whose context it can read. `examples/41-one-guard-two-transports` refuses any handler that declares `#[meta(Shut)]`, on HTTP and on RPC alike:
 
 ```rust
+use ulo::{BoxError, ExecutionRef, Guard, Transport, injectable};
+
 pub struct Shut;
 
 #[injectable]
@@ -129,7 +134,7 @@ where
 `AsRef<ExecutionRef>` is what every transport's context implements, so the guard names neither HTTP nor RPC. Both controllers name it with the same attribute:
 
 ```rust
-#[routes]
+#[handlers]
 #[guards(Maintenance)]
 impl ShopHttp {
     #[ulo_http::get("/shop")]
@@ -140,7 +145,7 @@ impl ShopHttp {
     fn shut(&self) -> &'static str { "unreachable" }
 }
 
-#[routes]
+#[handlers]
 #[guards(Maintenance)]
 impl ShopRpc {
     #[ulo_rpc::message("shop.open")]
@@ -159,4 +164,4 @@ The refusal is the same event rendered by each transport's own rules. `tests/gua
 
 A controller-level `#[guards(Maintenance)]` applies to every handler on the impl, so each handler's transport must have the role. A controller that serves several transports scopes an entry with the transport-scoped form, `#[guards(http = AuthGuard)]`, which applies to that transport's handlers alone.
 
-A guard that needs the HTTP request, such as one reading a header, implements `Guard<Http>` and takes `&HttpCx`. Metadata declared with a transport-specific type, such as `BodyLimit`, is HTTP metadata and fails to compile on a handler of another transport.
+A guard that needs the HTTP request, such as one reading a header, implements `Guard<Http>` and takes `&HttpCx`. Metadata declared with a transport-specific type, such as `MaxBody`, is HTTP metadata and fails to compile on a handler of another transport.

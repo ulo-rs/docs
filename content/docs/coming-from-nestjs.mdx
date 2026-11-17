@@ -17,16 +17,16 @@ What changes is the language and what the compiler can check. Decorators become 
 | `imports` / `controllers` / `providers` / `exports` | The same four keys, with the same meaning |
 | `@Global()` | `#[module(global, ...)]` |
 | `@Injectable()` | `#[injectable]` on a struct (its fields are injected), or on an `impl` whose `new` takes the dependencies and may be `async` and fallible |
-| `Scope.DEFAULT`, `Scope.REQUEST`, `Scope.TRANSIENT` | `#[injectable]` (a singleton; a controller or enhancer becomes per-execution when it reads per-execution data), `#[injectable(execution)]`, `#[injectable(transient)]` |
-| `@Controller('users')` | `#[injectable]` on the struct and `#[routes]` on its `impl`; each route carries its full path |
+| `Scope.DEFAULT`, `Scope.REQUEST`, `Scope.TRANSIENT` | `#[injectable]` (a singleton), `#[injectable(execution)]`, `#[injectable(transient)]`; a controller or enhancer with no scope written becomes per-execution when it reads per-execution data, and a controller takes the same scopes on `#[controller(execution)]` |
+| `@Controller('users')` | `#[controller]` on the struct and `#[handlers]` on its `impl`; each route carries its full path |
 | `@Get()` `@Post()` `@Put()` `@Delete()` `@Patch()` `@Head()` `@Options()` | `#[ulo_http::get("/users/{id}")]` and `post`, `put`, `delete`, `patch`, `head`, `options` |
 | `@Sse()` | A `#[ulo_http::get]` handler returning `Sse<..>` |
-| `@WebSocketGateway()` / `@SubscribeMessage('say')` | `#[ulo_ws::gateway(path = "/chat")]` on the `#[routes]` impl, and `#[ulo_ws::message("say")]` on the handler |
-| `@MessagePattern()` / `@EventPattern()` | `#[ulo_rpc::message("calc.divide")]` / `#[ulo_rpc::event("calc.note")]` |
+| `@WebSocketGateway()` / `@SubscribeMessage('say')` | `#[ulo_ws::gateway(path = "/chat")]` on the `#[handlers]` impl, and `#[ulo_ws::message("say")]` on the handler |
+| `@MessagePattern()` / `@EventPattern()` | `#[ulo_rpc::message("calc.divide")]` / `#[ulo_rpc::event("calc.note")]`; an event reaches one instance of a service by default, and `#[ulo_rpc::event("calc.note", every_instance)]` reaches every instance |
 | `@GrpcMethod()` | `#[ulo_grpc::method(pb::catalog::GetItem)]` |
 | `@SetMetadata()` + `Reflector` | `#[meta(RequiresRole("admin"))]`, read in an enhancer with `cx.exec().handler().and_then(\|h\| h.meta::<RequiresRole>())` |
 
-Route parameters are spelled `{id}`. A route prefix is set at registration, in a hand-written module: `m.controller::<UsersController>().at("/api")`. Sources: examples `02-providers`, `15-http-requests`, `16-http-enhancers`, `18-http-streaming`, `23-ws-gateway`, `25-rpc-basics`, `29-grpc-service`.
+Route parameters are spelled `{id}`. A controller takes no route prefix. The prefix is set at registration, in a hand-written module: `m.controller::<UsersController>().at("/api")`. Sources: examples `02-providers`, `15-http-requests`, `16-http-enhancers`, `18-http-streaming`, `23-ws-gateway`, `25-rpc-basics`, `29-grpc-service`.
 
 ### Enhancers
 
@@ -36,7 +36,7 @@ Route parameters are spelled `{id}`. A route prefix is set at registration, in a
 | `NestInterceptor` | `Interceptor<T>`: `intercept(&self, cx, next)`, which calls `next.run().await` |
 | `ExceptionFilter` + `@Catch()` | `ErrorHandler<T>`: `handle(&self, err: BoxError, cx)`, which downcasts and returns `Err(err)` to pass the error on |
 | `NestMiddleware` | `Middleware`, declared in module metadata (see below) |
-| `@UseGuards()` `@UseInterceptors()` `@UseFilters()` | `#[guards(..)]` `#[interceptors(..)]` `#[error_handlers(..)]` on the `#[routes]` impl or on one method |
+| `@UseGuards()` `@UseInterceptors()` `@UseFilters()` | `#[guards(..)]` `#[interceptors(..)]` `#[error_handlers(..)]` on the `#[handlers]` impl or on one method |
 | `useGlobalGuards()`, `APP_GUARD` | A contribution in a module's `providers`: `into AnyGuard<Http>: [AuthGuard]` |
 | `HttpException` | `CallError::new(ErrorKind::NotFound, "..")`, or a domain error implementing `Classify` |
 | `ValidationPipe` | `Valid<Json<T>>` with `#[derive(Validate)]` on `T`; a failure is a `422` |
@@ -117,7 +117,7 @@ export class NotesController {
 }
 ```
 
-The same controller in Ulo, from `examples/15-http-requests`:
+The same controller in Ulo, from `examples/15-http-requests`, which imports `Dep` and the macros from `ulo`, and `Classify`, `Created`, `Json`, `Path`, `Valid` and `Validate` from `ulo_http`:
 
 ```rust
 #[derive(Deserialize, Validate)]
@@ -139,12 +139,12 @@ impl fmt::Display for NoteNotFound {
 
 impl std::error::Error for NoteNotFound {}
 
-#[injectable]
+#[controller]
 pub struct NotesController {
     notes: Dep<Notes>,
 }
 
-#[routes]
+#[handlers]
 impl NotesController {
     #[ulo_http::post("/notes")]
     fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> {
@@ -173,11 +173,11 @@ pub struct AppModule;
 
 ### The graph is validated before anything is built
 
-`wire()` checks the whole module graph and reports every problem together: a provider that is not bound, a binding another module cannot see because it was not exported, an `export` of something the module does not bind, an import cycle, a dependency cycle, a scope mismatch, a duplicate binding. No instance exists yet and no I/O has happened. NestJS reports the first failure during bootstrap.
+`wire()` checks the whole module graph and reports every problem together: a provider that is not bound, a binding another module cannot see because it was not exported, an `export` of something the module does not bind, a module that imports itself, a dependency cycle, a scope mismatch, a duplicate binding. No instance exists yet and no I/O has happened. NestJS reports the first failure during bootstrap.
 
 ### There is no `forwardRef`
 
-Import cycles and dependency cycles are wiring errors that print the path, such as `A → B → C → A`. Each reported cycle is a construction cycle, and the fix is to remove one dependency in it.
+Modules may import one another, because an import decides what a module sees and builds nothing. A dependency cycle between providers is a wiring error that prints the path, such as `A → B → C → A`, and the fix is to remove one dependency in it. Only a module importing itself is an `ImportCycle`.
 
 ### Types are the tokens
 
@@ -210,6 +210,8 @@ Unscoped entries run before routing, see misses, and can answer without calling 
 
 An `execution`-scoped provider is built once per execution: one HTTP request, one WebSocket message, one RPC or gRPC call, or one standalone `execute`. A WebSocket connection is not an execution, so per-connection state belongs in `Session<T>`. A singleton cannot depend on an execution-scoped provider, and `wire()` reports the dependency path. A controller or enhancer with no scope written (`Auto`) becomes per-execution when it reads per-execution data such as `Ext<T>`. A provider with no scope written stays a singleton, and `wire()` refuses it with a `ScopeViolation` if it reads that data.
 
+`Ext<T>` and the execution scope are the counterpart of `nestjs-cls`: a value written once per request, by a guard or middleware, is read anywhere below it without being passed as an argument.
+
 ### Startup is phases, and shutdown needs a signal
 
 There is no `app.listen(port)`. The application is built, wired, connected, bound to servers, listened and served in separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` finishes, and `serve` finishes on the signal future it was given, so a binary that passes no signal future has nothing to drain on. See [Deployment](/docs/deployment).
@@ -223,3 +225,5 @@ Every macro expands to calls on a public value API (`impl Module for X`, `Module
 - [Quick Start](/docs/getting-started/quick-start): a route, served.
 - [Core Concepts](/docs/core-concepts): modules, providers, scopes.
 - [Request Lifecycle](/docs/request-lifecycle): the order of middleware, guards, interceptors, handler and error handlers.
+
+For the NestJS topic list, section by section, see [NestJS topics, mapped](/docs/coming-from-nestjs-coverage).

@@ -88,6 +88,7 @@ assert_eq!(primary.name().to_string(), "StoreModule @ Primary");
 | A module keyed twice, `m.keyed::<A>().keyed::<B>()` | `NestedKeyed`, naming both qualifiers; key it once. |
 | A keyed module declares an execution input | `KeyedInput`: inputs are app-wide and belong to transports. |
 | Equal identities imported with different `Module::settings` | `DifferingSettings`, naming the module, both import sites and each setting that differs with both values. |
+| A setting name written twice in one module's `Module::settings` | `DuplicateSetting`, naming the setting and both `with` calls. |
 
 Builder knobs that do not belong to a module's identity, such as a store's connect timeout, are the module's *settings*. Two imports of one identity must agree on them, since only the first registers.
 

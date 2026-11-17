@@ -8,6 +8,10 @@ An application can read from a primary and a replica, or write to two databases 
 This is `examples/36-db-two-instances`:
 
 ```rust title="examples/36-db-two-instances/src/lib.rs"
+use ulo_db_sqlx::{Postgres, SqlxModule};
+use ulo_health::HealthModule;
+use ulo_health_http::HealthHttp;
+
 /// The two qualifiers that tell the pools apart.
 pub struct Primary;
 pub struct Replica;
@@ -27,6 +31,9 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 `keyed::<Q>()` requalifies the module's exports as `T @ Q`. A provider asks for the one it wants:
 
 ```rust title="examples/36-db-two-instances/src/lib.rs"
+use ulo::{Dep, injectable};
+use ulo_db_sqlx::sqlx::PgPool;
+
 #[injectable]
 pub struct PrimaryNotes {
     pool: Dep<PgPool, Primary>,

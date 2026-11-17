@@ -36,6 +36,8 @@ pub struct AppModule;
 
 ## Starting one
 
+The test imports `TestApp`, `Dep`, `StartupError` and `WiringError` from `ulo`, and `Tokio` from `ulo_runtime_tokio`, as `examples/13-testing/tests/testing.rs` does. `App` and `Connected` are also in `ulo`, and `Bound` is `ulo::app::Bound`.
+
 ```rust
 fn test_app() -> TestApp {
     TestApp::of(AppModule).runtime(Tokio::current())

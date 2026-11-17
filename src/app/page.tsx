@@ -9,12 +9,12 @@ pub struct Notes {
     all: Mutex<Vec<Note>>,
 }
 
-#[injectable]
+#[controller]
 pub struct NotesController {
     notes: Dep<Notes>,
 }
 
-#[routes]
+#[handlers]
 impl NotesController {
     #[ulo_http::post("/notes")]
     fn create(
@@ -193,7 +193,7 @@ export default function Home() {
             Coming from NestJS
           </Link>
           <code className="rounded-lg border bg-fd-card px-3 py-2 font-mono text-sm text-fd-muted-foreground">
-            {'ulo = "0.1.0-alpha.2"'}
+            {'ulo = "=0.1.0-alpha.3"'}
           </code>
         </div>
       </section>

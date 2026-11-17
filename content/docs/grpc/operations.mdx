@@ -13,6 +13,7 @@ description: Server settings, TLS, reflection, health checks, deadlines on the w
 | `tls(Tls)` | none | TLS on every endpoint, ALPN `h2`, loaded when the server prepares |
 | `max_inflight(Count)` | 1,024 | calls in flight across the server. Over it a call gets `UNAVAILABLE` |
 | `max_per_connection(Count)` | none of its own | calls in flight per connection |
+| `shed_retry_after(Duration)` | 1 second | the wait a call refused over `max_inflight` or `max_per_connection` is asked to observe, sent as `grpc-retry-pushback-ms` in whole milliseconds rounded up |
 | `max_concurrent_streams(Count)` | hyper's | `SETTINGS_MAX_CONCURRENT_STREAMS`. Excess streams get `REFUSED_STREAM` |
 | `handshake_timeout(Bound)` | 30 seconds | how long a TLS handshake may take |
 | `timeout_grace(Bound)` | 1 second | how long error handlers may take with a passed deadline's `Timeout` before `DEADLINE_EXCEEDED` is sent |
@@ -21,7 +22,7 @@ description: Server settings, TLS, reflection, health checks, deadlines on the w
 
 `Count::Max(0)` and `Bound::After(Duration::ZERO)` are refused when the server prepares. `Count`, `Bound`, `Endpoint`, `EndpointSpec` and `Tls` are re-exported from `ulo_grpc::config`.
 
-Over a limit, a call gets `UNAVAILABLE` ("the server is at its in-flight limit") before an execution opens. Clients treat it as retryable.
+Over a limit, a call gets `UNAVAILABLE` ("the server is at its in-flight limit") before an execution opens, with `grpc-retry-pushback-ms` set from `shed_retry_after`. Clients treat it as retryable. The refusal during the drain carries no pushback.
 
 ## TLS
 
@@ -39,13 +40,11 @@ This is from `crates/ulo-codegen-tests/tests/grpc_tls.rs`. `Tls::from_pem_files(
 ulo_build::configure().file_descriptor_set_path("users.bin").compile(&["proto/users.proto"], &["proto"])?;
 ```
 
-{/* unverified: composed from Builder::file_descriptor_set_path in crates/ulo-build/src/lib.rs */}
 
 ```rust
 ulo_grpc::Server::new(addr).file_descriptor_set(pb::FILE_DESCRIPTOR_SET).reflection(true)
 ```
 
-{/* unverified: composed from Server::file_descriptor_set and Server::reflection; tests/builtins.rs uses the same two calls with a probe set */}
 
 `include_proto!` exposes the set as `FILE_DESCRIPTOR_SET` when the build wrote one. Reflection is on in debug builds and behind `reflection(true)` in release builds. With reflection on and no set, the two services describe only themselves. A set that does not decode fails startup.
 
@@ -81,10 +80,14 @@ The server parses `grpc-timeout` itself, as `1` to `8` digits and a unit from `H
 
 ## Messages and compression
 
-Requests decode under tonic's 4 MiB limit, and the server has no setting for it. A request whose `grpc-encoding` is not `identity` is answered `UNIMPLEMENTED` with `grpc-accept-encoding: identity` before dispatch.
+Requests decode under tonic's 4 MiB limit, and the server has no setting for it. A request whose `grpc-encoding` is not `identity` is answered `UNIMPLEMENTED` with `grpc-accept-encoding: identity` before dispatch. Compression is unsupported.
 
 ## Shutdown
 
 On shutdown the server sends GOAWAY, and calls in flight finish within the drain window. A call that arrives after the drain begins gets `UNAVAILABLE`, "the server is shutting down". A call or reply stream still running when the window ends is cancelled with the reason `Drain` and ends `UNAVAILABLE` with the same phrase in its trailers. `close` then gives the connections up to 500 ms to finish writing before it aborts them.
 
 Wiring the shutdown signal is covered in [Deployment](/docs/deployment).
+
+## Interoperability
+
+CI's `grpc interop` job serves the gRPC project's interop `TestService` from `ulo-grpc` and calls it with grpc-go's standard interop client: 16 cases over plaintext and again over TLS. The compression cases are not run. The server, the runner and the case list are in `crates/ulo-grpc-interop`.

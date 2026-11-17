@@ -20,6 +20,9 @@ A source is added with `Config::builder().source(..)`. The order added is the or
 `Secret` has no `Serialize`, so a section holding a `Secret` cannot use `Defaults::of`. `examples/33-config` keeps the defaults in a type of their own, with no database URL, and gives the URL no default:
 
 ```rust title="examples/33-config/src/lib.rs"
+use serde::Serialize;
+use ulo_config::Defaults;
+
 /// The bottom layer. `Defaults::of` needs `Serialize`, which a `Secret` does not have, so the
 /// defaults are a type of their own and the URL has none.
 #[derive(Serialize)]

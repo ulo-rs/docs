@@ -1,0 +1,179 @@
+---
+title: NestJS topics, mapped
+description: Every topic in NestJS's documentation, with the Ulo page that covers it, the recipe that replaces it, or the reason it is absent.
+---
+
+Each row is one topic from the NestJS documentation, grouped by NestJS's own sections. The status says how close Ulo is: supported, different by design, partly, not yet, or covered by a recipe. See [Coming from NestJS](/docs/coming-from-nestjs) for the construct-by-construct map.
+
+## Overview
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| First steps | supported | [Quick Start](/docs/getting-started/quick-start) |
+| Controllers | supported | [Responses](/docs/techniques/responses) |
+| Providers | supported | [Providers](/docs/core-concepts/providers) |
+| Modules | supported | [Modules](/docs/core-concepts/modules) |
+| Middleware | different by design | [Middleware](/docs/request-lifecycle/middleware): one app-wide stage, scoped by path |
+| Exception filters | different by design | [Error Handling](/docs/request-lifecycle/error-handling) |
+| Pipes | different by design | [Extractors](/docs/extractors) and [Validation](/docs/extractors/validation) |
+| Guards | supported | [Guards](/docs/request-lifecycle/guards) |
+| Interceptors | supported | [Interceptors](/docs/request-lifecycle/interceptors) |
+| Custom decorators | different by design | [Custom extractors](/docs/extractors/custom) |
+
+## Fundamentals
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| Custom providers | supported | [Providers](/docs/core-concepts/providers) |
+| Asynchronous providers | supported | [Providers](/docs/core-concepts/providers) |
+| Dynamic modules | supported | [Configured Modules](/docs/core-concepts/configured-modules) |
+| Injection scopes | partly | [Scopes](/docs/core-concepts/scopes): singleton, execution and transient; absent: durable per-tenant providers and `INQUIRER` |
+| Circular dependency | different by design | [Coming from NestJS](/docs/coming-from-nestjs): there is no `forwardRef` |
+| Module reference | supported | [Core types](/docs/api-reference/core-types) |
+| Lazy-loading modules | supported | [Dynamic and Lazy Modules](/docs/core-concepts/dynamic-and-lazy-modules) |
+| Execution context | different by design | [Request Lifecycle](/docs/request-lifecycle) |
+| Lifecycle events | supported | [Lifecycle Hooks](/docs/core-concepts/lifecycle-hooks) |
+| Discovery service | different by design | [Collections and Optional](/docs/core-concepts/collections-and-optional) and the [Wiring Report](/docs/core-concepts/wiring-report) |
+| Platform agnosticism | supported | [HTTP Adapters](/docs/http-adapters) |
+| Testing | partly | [Testing](/docs/testing); absent: an in-process HTTP client, so a test sends requests to a bound server |
+
+## Techniques
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| Configuration | supported | [Configuration](/docs/configuration) |
+| Database, SQL (TypeORM, Sequelize, Prisma, Drizzle) | different by design | [Database](/docs/database): sqlx, SeaORM and Diesel |
+| Mongo | supported | [MongoDB](/docs/database/mongodb), and an ODM in [a MongoDB ODM over the injected client](/docs/recipes/mongodb-odm) |
+| Redis | supported | [Redis](/docs/database/redis) |
+| Migrations | supported | [Migrations](/docs/database/migrations) |
+| Validation | supported | [Validation](/docs/extractors/validation) |
+| Caching | not yet | absent: no cache interceptor or `ETag` support |
+| Serialization | different by design | serde; see [Responses](/docs/techniques/responses) |
+| API versioning | not yet | absent: the router matches path and method only |
+| Task scheduling | not yet | absent: no cron or interval scheduler |
+| Queues | not yet | absent: no job-queue integration |
+| Logging | different by design | [Logging and Tracing](/docs/techniques/logging): `tracing` spans with OpenTelemetry export |
+| Access log and correlation id | recipe | [access-log](/docs/recipes/access-log), [request-id](/docs/recipes/request-id) |
+| Cookies | recipe | [cookies](/docs/recipes/cookies) |
+| Events | not yet | absent: no in-process event emitter |
+| Compression | recipe | [compression](/docs/recipes/compression) |
+| File upload | partly | [Multipart](/docs/extractors/multipart); absent: per-field size limits |
+| Streaming files | partly | [Responses](/docs/techniques/responses) streams a body; absent: attachment and range helpers |
+| Serve static | recipe | [static-files](/docs/recipes/static-files) |
+| HTTP module (outbound client) | not yet | absent: the framework has no HTTP client |
+| Session | recipe | [sessions](/docs/recipes/sessions) |
+| Model-view-controller | not yet | absent: no `Html` or redirect responder for templates |
+| Server-sent events | supported | [Server-Sent Events](/docs/techniques/sse) |
+| Mailer | recipe | [mailer](/docs/recipes/mailer) |
+| File storage | recipe | [object-storage](/docs/recipes/object-storage) |
+| Internationalization | recipe | [i18n](/docs/recipes/i18n) |
+| Feature flags | recipe | [feature-flags](/docs/recipes/feature-flags) |
+| Router module, global prefix | partly | prefix set per controller at registration with `.at(..)`; see [Coming from NestJS](/docs/coming-from-nestjs); absent: an app-wide prefix |
+| Host-based routing | not yet | absent: the router matches path only |
+| Raw body | supported | [Built-in extractors](/docs/extractors/built-in) |
+| Webhooks | partly | read the raw `Bytes` and verify the signature in the handler; absent: outbound delivery |
+| Distributed locks | partly | `MigrationLock` in [Migrations](/docs/database/migrations); absent: a general lock |
+| Health checks (Terminus) | supported | [Health checks](/docs/techniques/health) |
+| Graceful shutdown | supported | [Graceful Shutdown](/docs/techniques/graceful-shutdown) |
+| HTTPS | supported | [TLS](/docs/http-adapters/tls) |
+| Performance, adapters | supported | [HTTP Adapters](/docs/http-adapters) |
+| Multiple servers | supported | [Separate Port](/docs/websocket/separate-port) binds HTTP and WebSocket servers on one app |
+| Hot reload | supported | [Development Workflow](/docs/getting-started/development-workflow): `ulo dev` |
+| Async local storage (`nestjs-cls`) | different by design | [Request scope in Coming from NestJS](/docs/coming-from-nestjs): `Ext<T>` and execution scope |
+| Transactions through context | recipe | [transactions](/docs/recipes/explicit-transactions) |
+| Resilience (retry, circuit breaker) | not yet | absent: route [timeouts and load shedding](/docs/techniques/limits) only; no client retry or breaker |
+| Idempotency keys | not yet | absent: no interceptor |
+| Mocking providers | recipe | [mocking](/docs/recipes/mocking-with-mockall) |
+
+## Security
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| Authentication | partly | [Guards](/docs/request-lifecycle/guards); absent: a JWT or bearer-token guard |
+| Authorization | recipe | [authorization](/docs/recipes/authorization) |
+| Encryption and hashing | absent | absent: use `argon2` or `ring` directly; nothing in the framework |
+| Helmet | recipe | [security-headers](/docs/recipes/security-headers) |
+| CORS | supported | [CORS](/docs/techniques/cors) |
+| CSRF protection | not yet | absent: no CSRF middleware |
+| Rate limiting | not yet | absent: no throttler; `max_inflight` in [Limits](/docs/techniques/limits) caps total load |
+
+## GraphQL
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| Quick start, resolvers, scalars, directives, interfaces, unions, mutations | supported | [GraphQL](/docs/graphql), through the engine |
+| Subscriptions | supported | [Subscriptions](/docs/graphql/subscriptions) |
+| Guards and interceptors | partly | endpoint-level in [GraphQL over HTTP](/docs/graphql/http); absent: per-resolver |
+| Federation | partly | a subgraph through async-graphql; absent: a Rust gateway |
+| Schema generation | partly | the engine prints its SDL; absent: a CI schema diff |
+| Mapped types, CLI plugin | different by design | plain structs and derives; see [Engines](/docs/graphql/engines) |
+| Apollo and Mercurius drivers | different by design | [Engines](/docs/graphql/engines): async-graphql and juniper |
+
+## WebSockets
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| Gateways | supported | [Gateways](/docs/websocket/gateways) |
+| Guards, interceptors, exception filters | supported | [Gateways](/docs/websocket/gateways) |
+| Adapters (`ws`) | supported | [WebSocket](/docs/websocket) |
+| Rooms and broadcasting | supported | [Rooms](/docs/websocket/rooms) |
+| Redis adapter | supported | [Redis Broadcast](/docs/websocket/redis-broadcast) |
+| Socket.IO | not yet | absent: gateways speak plain WebSocket |
+
+## Microservices
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| Overview, request-response, events | supported | [Microservices](/docs/microservices) |
+| TCP | supported | [TCP](/docs/microservices/tcp) |
+| Redis | supported | [Redis](/docs/microservices/redis) |
+| MQTT | supported | [MQTT](/docs/microservices/mqtt) |
+| NATS | supported | [NATS](/docs/microservices/nats) |
+| RabbitMQ | supported | [RabbitMQ](/docs/microservices/rabbitmq) |
+| Kafka | partly | [Kafka](/docs/microservices/kafka); absent: a per-call message key |
+| gRPC | supported | [gRPC](/docs/grpc) |
+| Custom transporters | supported | [Links](/docs/microservices/links) |
+| UDP | supported | [UDP](/docs/microservices/udp) |
+| Message context (`@Ctx()`) | partly | headers only; see [RPC Controllers](/docs/microservices/rpc-controllers); absent: broker-specific context |
+| Streams | supported | [Streaming](/docs/microservices/streaming) |
+| Guards, interceptors, filters, pipes | supported | [RPC Controllers](/docs/microservices/rpc-controllers) |
+| Hybrid application | supported | [Separate Port](/docs/websocket/separate-port): one app, several servers |
+| Cloud queues (SQS, Pub/Sub) | not yet | absent: no link for them |
+
+## Standalone applications
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| Standalone application | supported | [Standalone Executions](/docs/core-concepts/standalone-executions) |
+| Command-line programs (`nest-commander`) | recipe | [cli-with-clap](/docs/recipes/cli-commands) |
+| REPL | different by design | `App::execute` runs one-off tasks; see [Standalone Executions](/docs/core-concepts/standalone-executions) |
+| Serverless | partly | [Embedding](/docs/http-adapters/embedding) hosts the app inside another service |
+| Socket activation | supported | [Socket Activation](/docs/deployment/socket-activation) |
+
+## CLI and tooling
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| CLI overview and usages | supported | [CLI](/docs/cli) |
+| `nest new` | supported | [ulo new](/docs/cli/commands) |
+| `nest generate` | partly | [ulo generate](/docs/cli/commands) writes a module, provider, controller, gateway or resolver; absent: a CRUD `resource` |
+| Workspaces, libraries, scripts | different by design | cargo workspaces and crates |
+| Compiler options (SWC, Webpack) | different by design | cargo |
+| Devtools and module graph | partly | [Wiring Report](/docs/core-concepts/wiring-report); absent: a graph view |
+
+## Recipes and other topics
+
+| NestJS topic | Status | In Ulo |
+| --- | --- | --- |
+| OpenAPI (Swagger) | not yet | absent: no OpenAPI generation |
+| Sentry and error monitoring | recipe | [sentry](/docs/recipes/sentry) |
+| Observability, OpenTelemetry, distributed tracing | supported | [Logging and Tracing](/docs/techniques/logging): W3C trace context on every transport |
+| Metrics | not yet | absent: spans export to OpenTelemetry; no metrics |
+| CQRS | not yet | absent: no CQRS module |
+| MCP | not yet | absent: no MCP transport |
+| AI integrations | not yet | absent: use an LLM client crate such as `rig` as a provider; see [client-as-provider](/docs/recipes/client-as-provider) |
+| Clients for third-party SDKs | recipe | [client-as-provider](/docs/recipes/client-as-provider) |
+| Docker and deployment | supported | [Deployment](/docs/deployment) |
+| Production checklist | supported | [Production](/docs/deployment/production) |
+| Migrating from Express or Fastify | partly | [Embedding](/docs/http-adapters/embedding) runs an existing service next to Ulo; no migration guide |
+| Compodoc, Prisma client | different by design | `cargo doc`; Prisma has no maintained Rust client |

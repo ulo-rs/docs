@@ -19,7 +19,7 @@ A hook is a trait you implement on an injectable type. `#[injectable]` registers
 | `OnModuleDestroy` | `on_module_destroy(&self)` | After the drain, before the sockets close. |
 | `OnApplicationShutdown` | `on_application_shutdown(&self, signal: &Signal)` | Last step of shutdown. |
 
-All five are `async fn`. Init and bootstrap return a `Result`, and an `Err` fails `connect()`. The shutdown hooks return nothing, because shutdown cannot be aborted.
+The traits, `Signal`, `BoxError` and `Bound` are exported from `ulo`. All five are `async fn`. Init and bootstrap return a `Result`, and an `Err` fails `connect()`. The shutdown hooks return nothing, because shutdown cannot be aborted.
 
 ```rust
 impl OnModuleInit for Cache {

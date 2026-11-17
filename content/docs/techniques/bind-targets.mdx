@@ -6,13 +6,16 @@ description: Listen on an address, or serve on a socket a supervisor already ope
 A server is given where to listen when it is built. The text, a `SocketAddr` or an `Endpoint` all convert into the argument. The example is `examples/40-socket-activation`.
 
 ```rust
+use ulo_http_hyper::Server;
+use ulo_net::Endpoint;
+
 Server::new("127.0.0.1:3000")                    // an address the app binds itself
 Server::new("127.0.0.1:0")                       // port 0: the OS picks, `app.addresses()` reports it
 Server::new(Endpoint::inherited_index(0))        // the first socket a supervisor handed over
 Server::new(Endpoint::inherited("web"))          // the socket named `web` in LISTEN_FDNAMES
 ```
 
-`Endpoint` is from `ulo_net`. Text is parsed when the server prepares, so `main` writes no `?` on an endpoint and one startup reports every configuration failure together.
+`Server` is `ulo_http_hyper::Server`. Text is parsed when the server prepares, so `main` writes no `?` on an endpoint and one startup reports every configuration failure together.
 
 ## The bound address
 

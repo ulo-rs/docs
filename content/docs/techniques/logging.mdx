@@ -78,6 +78,12 @@ In `examples/38-tracing`, an HTTP edge calls an RPC service, which calls a gRPC 
 `ulo-otel` exports the spans the transports already open and adds none. `ulo-otel-otlp` sends them to a collector over HTTP. Install the exporter in `main`:
 
 ```rust
+use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::layer::SubscriberExt;
+use ulo_config::Env;
+use ulo_otel::{Otel, OtelOptions};
+use ulo_otel_otlp::OtlpExporter;
+
 let otel = Otel::new(OtelOptions::from_env(&Env::process())?, OtlpExporter::http())?;
 tracing::subscriber::set_global_default(tracing_subscriber::registry().with(LevelFilter::INFO).with(otel.layer()))?;
 ```
@@ -93,4 +99,4 @@ The exporter takes an `Exporter`, and the example's tests replace the OTLP one w
 
 ## Logs
 
-Write logs with `tracing` macros and install a subscriber in `main`. Panic messages, unclassified error text and secrets are redacted before they reach an error handler or a response, so a log line written from an error handler does not carry them.
+Write logs with `tracing` macros and install a subscriber in `main`. Panic messages, unclassified error text and secrets are redacted before they reach an error handler or a response, so a log line written from an error handler does not carry them. The default panic hook prints the raw panic message to stderr before that redaction; call `ulo::panic::install_redacting_hook()` at the start of `main` to print it redacted.

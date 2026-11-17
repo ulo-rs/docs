@@ -16,6 +16,11 @@ description: Liveness, readiness and startup probes over HTTP and gRPC, fed by c
 This is `examples/34-health`. The app imports the health module and one or both transports, and a module that owns a dependency contributes a check about it.
 
 ```rust title="examples/34-health/src/lib.rs"
+use ulo::{injectable, module};
+use ulo_health::{Check, HealthModule};
+use ulo_health_grpc::HealthGrpc;
+use ulo_health_http::HealthHttp;
+
 #[module(providers = [Cache, into dyn Check: [CacheCheck]], exports = [Cache])]
 pub struct CacheModule;
 
@@ -68,7 +73,7 @@ A module loaded lazily cannot contribute a check, because the collection is read
 | Readiness | The app is running and every readiness check is up. |
 | Startup | The app has finished `listen`. Always up when it can be asked. |
 
-Nothing answers a probe before `listen`. Readiness before it is read in process, through `Dep<Readiness>`:
+Nothing answers a probe before `listen`. `connect` and `listen` are the [application phases](/docs/core-concepts/application-phases). Readiness before it is read in process, through `Dep<Readiness>`:
 
 ```rust title="examples/34-health/tests/probes.rs"
 let readiness = connected.get::<Readiness>().await.unwrap();

@@ -3,7 +3,7 @@ title: Overview
 description: Contract-first gRPC services from a .proto file, served over HTTP/2 with the same dependency injection and enhancers as every other transport.
 ---
 
-`ulo-grpc` serves gRPC from a `.proto` file. A build step turns the proto into messages, a client and one marker type per method. Handlers on an ordinary injectable controller bind to those markers, and a dispatcher calls them by path. tonic's generated server trait is never implemented, so there is no `*Server::new(handler)` step.
+`ulo-grpc` serves gRPC from a `.proto` file. A build step turns the proto into messages, a client and one marker type per method. Handlers on an ordinary controller bind to those markers, and a dispatcher calls them by path. tonic's generated server trait is never implemented, so there is no `*Server::new(handler)` step.
 
 The `.proto` is the contract. A handler whose message types or call shape differ from its marker's fails to compile, with the type it declared beside the type the marker requires.
 

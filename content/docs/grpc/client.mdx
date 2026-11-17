@@ -8,9 +8,13 @@ There is no Ulo client type for gRPC. `ulo-build` generates a tonic client per s
 ## Registering a client
 
 ```rust title="src/lib.rs"
+use tonic::transport::Channel;
+use ulo::{Dep, Module, ModuleDef, ModuleIdentity, controller};
+use ulo_grpc::{GrpcClientModule, GrpcEndpoint};
+
 use pb::clock_client::ClockClient;
 
-#[injectable]
+#[controller]
 pub struct Front {
     clock: Dep<ClockClient<Channel>>,
 }
@@ -43,10 +47,11 @@ The injected client is then `Dep<KnownGrpc, Primary>`. This form is from `crates
 An `https` URI trusts the platform's root certificates. `GrpcEndpoint::tls(ClientTls)` chooses the roots:
 
 ```rust
+use ulo_grpc::{ClientTls, GrpcEndpoint};
+
 GrpcEndpoint::new("https://users:443").tls(ClientTls::system_roots())
 ```
 
-{/* unverified: from the module's doc comment in crates/ulo-grpc/src/client.rs */}
 
 `ClientTls::ca_pem(pem)` trusts the CA certificates in `pem`, for a service whose certificate a private CA signed.
 
@@ -55,6 +60,9 @@ GrpcEndpoint::new("https://users:443").tls(ClientTls::system_roots())
 Nothing forwards a deadline on its own: there is no ambient execution. `ulo_grpc::outgoing(&exec, request)` sets `grpc-timeout` from the execution's remaining time and writes its trace context as `traceparent` and `tracestate`.
 
 ```rust title="src/lib.rs"
+use tonic::{Request, Status};
+use ulo::ExecutionRef;
+
 pub async fn remaining(&self, exec: &ExecutionRef) -> Result<pb::Left, Status> {
     let request = ulo_grpc::outgoing(exec, Request::new(pb::Probe {}))?;
     let mut clock = (*self.clock).clone();
@@ -75,6 +83,8 @@ A request that sets `traceparent` itself on an execution that carries a trace co
 A generated client also works on its own, with any tonic channel:
 
 ```rust
+use tonic::transport::Endpoint;
+
 let channel = Endpoint::from_shared(format!("http://{}", served.addr))?.connect().await?;
 let mut client = CatalogClient::new(channel);
 ```

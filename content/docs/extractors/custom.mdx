@@ -3,9 +3,11 @@ title: Custom Extractors
 description: Implement FromCall to give handlers a parameter type of your own.
 ---
 
-An extractor is a type that implements `FromCall<T>` for a transport. Implement it and a handler can take the type. The example is `Caller` in `examples/15-http-requests/src/intake.rs`.
+An extractor is a type that implements `FromCall<T>` for a transport. Implement it for anything the built-in set does not read, such as a header with a scheme of your own, and a handler can take the type. The example is `Caller` in `examples/15-http-requests/src/intake.rs`.
 
 ```rust
+use ulo_http::{ExtractError, FromCall, Http, HttpCx};
+
 /// The caller named by `authorization: Bearer <name>`. `FromCall<Http>` is the whole contract: a
 /// missing header is `Missing`, which `Option<Caller>` turns into `None`, and any other scheme is
 /// `Malformed`, which it does not.
@@ -35,7 +37,7 @@ fn whoami_or_guest(&self, caller: Option<Caller>) -> String {
 }
 ```
 
-`tests/intake.rs` asserts the results:
+`NotBearer` is the example's private error type for the wrong scheme. `tests/intake.rs` asserts the results:
 
 | Request | Answer |
 |---------|--------|

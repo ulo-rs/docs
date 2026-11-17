@@ -10,6 +10,9 @@ A deadline is the instant by which a caller stops waiting. A call made `.within`
 A handler reads its execution through an `ExecutionRef` parameter. The gateway passes it to the outgoing call with `.within`:
 
 ```rust title="src/lib.rs"
+use ulo::{ExecutionRef, Timer, handlers};
+use ulo_rpc::{Payload, RpcError};
+
 impl Gateway {
     /// The call carries what is left of `exec`'s deadline to the callee, and does not leave while
     /// `exec` has none left.
@@ -18,7 +21,7 @@ impl Gateway {
     }
 }
 
-#[routes]
+#[handlers]
 impl Gateway {
     #[ulo_rpc::message("gateway.quote")]
     async fn relay(&self, sku: Payload<String>, exec: ExecutionRef) -> Result<Relayed, RpcError> {

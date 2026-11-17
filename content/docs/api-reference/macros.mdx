@@ -5,22 +5,23 @@ description: The core attributes of ulo-macros and the derives of ulo-transport-
 
 Every macro is sugar over the value API in [Core types](/docs/api-reference/core-types): an attribute lowers to calls on `ModuleDef`, `Construct` and `Mount`, and an integration crate calls those directly. The handler attributes of the four transports (`get`, `message`, `gateway`, `method` and the rest) are on [Handler attributes](/docs/api-reference/handler-attributes).
 
-`ulo` re-exports `injectable`, `construct`, `module`, `routes`, `guards`, `interceptors`, `error_handlers` and `meta`. The compile-time diagnostics each macro raises are collected, with the other refusals, on [Errors and diagnostics](/docs/api-reference/errors).
+`ulo` re-exports `injectable`, `controller`, `construct`, `module`, `handlers`, `guards`, `interceptors`, `error_handlers` and `meta`. The compile-time diagnostics each macro raises are collected, with the other refusals, on [Errors and diagnostics](/docs/api-reference/errors).
 
 | Macro | Kind | Goes on | Crate |
 | --- | --- | --- | --- |
 | `#[injectable]` | attribute | a struct, or an inherent impl holding the constructor | `ulo-macros` |
-| `#[construct]` | attribute | one fn inside an `#[injectable]` impl | `ulo-macros` |
+| `#[controller]` | attribute | a struct, or an inherent impl holding the constructor | `ulo-macros` |
+| `#[construct]` | attribute | one fn inside an `#[injectable]` or `#[controller]` impl | `ulo-macros` |
 | `#[module]` | attribute | a struct | `ulo-macros` |
-| `#[routes]` | attribute | a controller's inherent impl of handlers | `ulo-macros` |
-| `#[guards]`, `#[interceptors]`, `#[error_handlers]` | attribute | a `#[routes]` impl, or a method of one | `ulo-macros` |
-| `#[meta]` | attribute | a `#[routes]` impl, or a method of one | `ulo-macros` |
+| `#[handlers]` | attribute | a controller's inherent impl of handlers | `ulo-macros` |
+| `#[guards]`, `#[interceptors]`, `#[error_handlers]` | attribute | a `#[handlers]` impl, or a method of one | `ulo-macros` |
+| `#[meta]` | attribute | a `#[handlers]` impl, or a method of one | `ulo-macros` |
 | `#[derive(Classify)]` | derive | an error struct or enum | `ulo-transport-macros` |
 | `#[derive(Validate)]` | derive | a struct with named fields | `ulo-transport-macros` |
 
 ## `#[injectable]`
 
-A type the container builds. It writes `impl Construct for T`: the `dependencies` declaration, the `construct` body, the `Scope` and the `hooks` list.
+A type the container builds and injects into others. It writes `impl Construct for T`: the `dependencies` declaration, the `construct` body, the `Scope` and the `hooks` list.
 
 **On a struct**, every field is an injection point (a type that implements `FromContainer`: `Dep`, `Many`, `Ext`, `Option` of those, `ModuleRef`, `ExecutionRef`) except a field marked `#[injectable(default)]`, which is set from `Default::default()`.
 
@@ -35,9 +36,11 @@ Arguments, written in any order, each at most once:
 | `transient` | `Scope = Transient`. Built at every injection point. |
 | `timeout = <Duration expression>` | Writes `CONSTRUCT_TIMEOUT` as `Bound::After(..)`. Combines with a scope. |
 
-No scope word means `Auto`: a provider is a singleton, and a controller or enhancer is a singleton unless something below it needs an execution, in which case it is built per execution. See [Scopes](/docs/core-concepts/scopes).
+No scope word means `Auto`: a provider is a singleton, and an enhancer is a singleton unless something below it needs an execution, in which case it is built per execution. See [Scopes](/docs/core-concepts/scopes).
 
 `Construct::hooks` is filled by probing the five lifecycle traits at the concrete type, so implementing `OnModuleInit` (and the others) is all a type does to register a hook. The probes are named with a `__ulo_` prefix, which keeps a user trait with a method every type has from meeting them.
+
+A type whose handlers a transport calls is a controller and takes `#[controller]` instead. An `#[injectable]` type is not a `Controller`, so `#[handlers]` on it and `#[module]`'s `controllers` both refuse it.
 
 Struct form and impl form, from `examples/05-scopes`:
 
@@ -79,13 +82,52 @@ Refused:
 
 The macro emits one `quote_spanned!` assertion per field and parameter, so each E0277 diagnostic points at the offending field or parameter and not at the attribute.
 
-## `#[construct]`
+## `#[controller]`
 
-Marks the constructor inside an `#[injectable]` impl when it is not named `new`. It takes no arguments and is written once per fn.
+A controller: a type the container builds and its transports reach through the handlers of its `#[handlers]` impl. Only another controller injects one, and `wire()` refuses a read of a controller by any other binding.
+
+It writes what `#[injectable]` writes, from a struct or from an impl block's `new` or `#[construct]` fn, and takes the same arguments: a scope and `timeout = <Duration expression>`. With no scope it is `Auto`. On a struct, a field set from `Default` is marked `#[controller(default)]`, and every other field is an injection point.
+
+It also writes `impl Controller for T`, the mark that makes a type a controller. The impl holds where `T: Handlers` holds, so a concrete `#[controller]` type with no `#[handlers]` impl fails to compile at the attribute. A WebSocket gateway is a controller and takes `#[controller]` too.
+
+A controller takes no route prefix. The module mounts it under one with `m.controller::<T>().at(prefix)`.
+
+On an impl block, `#[controller]` and `#[handlers]` stack in either order, so the constructor and the handlers can share one impl.
+
+A controller whose handlers are mounted by hand implements `Handlers` itself. `Controller` is then the mark, with no methods, and `Handlers::mount` registers the handlers. See [Without macros](/docs/core-concepts/without-macros).
+
+From `examples/01-hello`:
+
+```rust
+#[controller]
+pub struct HelloController;
+
+#[handlers]
+impl HelloController {
+    #[ulo_http::get("/")]
+    fn hello(&self) -> &'static str {
+        "Hello, ulo!"
+    }
+}
+```
+
+Refused:
 
 | Input | Diagnostic |
 | --- | --- |
-| outside an `#[injectable]` impl | `#[construct] marks the constructor inside an #[injectable] impl block` |
+| a route prefix, `#[controller("/checkout")]` | ``#[controller] takes no route prefix: the module mounts the controller under one, `m.controller::<T>().at("/prefix")` `` |
+| `#[injectable(default)]` on a field of a `#[controller]` struct | ``this struct is #[controller]: a field set from `Default` is marked `#[controller(default)]` `` |
+| a controller with no `#[handlers]` impl | rustc E0277 ``` `Checkout` is not a controller with handlers ```, with the note that `#[handlers]` on the impl holding the handlers writes the `Handlers` impl |
+| a controller under `providers`, by type or by value | rustc E0277 ``` `Checkout` is a controller, listed under `providers` ```, labelled ``a controller goes under `controllers` `` |
+| the other argument forms, as for `#[injectable]` | the `#[injectable]` rows above, with `#[controller]` as the name |
+
+## `#[construct]`
+
+Marks the constructor inside an `#[injectable]` or `#[controller]` impl when it is not named `new`. It takes no arguments and is written once per fn.
+
+| Input | Diagnostic |
+| --- | --- |
+| outside an `#[injectable]` or `#[controller]` impl | `#[construct] marks the constructor inside an #[injectable] or #[controller] impl block` |
 | with arguments | `#[construct] takes no arguments` |
 | twice on one fn | `#[construct] is written once on a fn` |
 
@@ -102,7 +144,7 @@ Arguments, in any order, each at most once:
 | `global` | a bare flag | `m.global()` |
 | `imports = [..]` | expressions that evaluate to a `Module` | `m.import(expr)` |
 | `providers = [..]` | provider entries, below | `provide`, `value`, `with`, `contribute` and the rest |
-| `controllers = [..]` | types that implement `Controller` | `m.controller::<C>()` |
+| `controllers = [..]` | types that implement `Handlers`, and through it `Controller` | `m.controller::<C>()` |
 | `exports = [..]` | `Type`, `Type @ Q`, `reexport Type`, `reexport Type @ Q` | `export`, `export_qualified`, `reexport`, `reexport_qualified` |
 
 Provider entries:
@@ -197,13 +239,15 @@ Refused:
 
 The wiring errors a module can produce (`DuplicateBinding`, `Missing`, `Ambiguous` and the rest) are on [Errors and diagnostics](/docs/api-reference/errors).
 
-## `#[routes]`
+## `#[handlers]`
 
-Goes on a controller's inherent impl of handlers. It writes `impl Controller for T`, whose `mount` registers each handler, and leaves every other item as written. It runs before the transport attributes on the methods and hands them each handler's enhancers and metadata through a doc-hidden `__handler` attribute.
+Goes on a controller's inherent impl of handlers, on every transport. It writes `impl Handlers for T`, whose `mount` registers each handler, and leaves every other item as written. The type itself is declared with `#[controller]`, which writes `impl Controller for T` and no mount. `Handlers` requires `Controller`, so `#[handlers]` on a type that is not a controller, an `#[injectable]` one among them, is a compile error naming `Controller`. It runs before the transport attributes on the methods and hands them each handler's enhancers and metadata through a doc-hidden `__handler` attribute.
 
 Takes no arguments.
 
 A method is a handler when it carries an attribute outside the language's own (`doc`, `allow`, `warn`, `deny`, `expect`, `cfg`, `cfg_attr`, `inline`, `must_use`, `deprecated`, `track_caller`) and the enhancer and `#[meta]` attributes. A helper carrying `#[tracing::instrument]` is read as a handler and fails; helpers go in a separate `impl` block. Attributes are read through `cfg_attr` at any depth. A handler behind `#[cfg]` is mounted, and its transport key counted, only in a build that compiles it.
+
+The enhancer attributes and `#[meta]` are read as markers by name. A marker is written bare, `#[guards]`, or as `ulo::guards` or `::ulo::guards`. Any other qualifier is a compile error at the attribute: ``write the marker bare, or as `ulo::guards`; under a renamed dependency, alias it at the crate root, `extern crate <name> as ulo;` ``. The same holds for the `construct` marker and a field's `injectable(default)` and `controller(default)`. The attributes `#[injectable]`, `#[controller]` and `#[handlers]` are resolved by rustc, so any path that reaches one is accepted. The generated code names `::ulo`, so a crate that depends on `ulo` under another name aliases it at its root with `extern crate <name> as ulo;`.
 
 A handler takes `&self`, or `self: Arc<Self>` for a reply that outlives the call, and declares no type or const parameter. The controller itself may be generic.
 
@@ -213,8 +257,9 @@ Refused:
 
 | Input | Diagnostic |
 | --- | --- |
-| arguments | `#[routes] takes no arguments` |
-| a trait impl | `#[routes] goes on the controller's inherent impl block holding its handlers, not on a trait impl` |
+| arguments | `#[handlers] takes no arguments` |
+| a trait impl | `#[handlers] goes on the controller's inherent impl block holding its handlers, not on a trait impl` |
+| a type that is not a controller | rustc E0277 ``` `Checkout` is not a controller ```, labelled ``a controller is declared with `#[controller]` `` |
 | a controller-level transport key that no handler's transport carries, as in `#[guards(htpp = AuthGuard)]` | ``` `htpp` is not the key of any handler's transport in this impl (handlers: get, get_rpc) ```, a const-evaluation error (E0080) spanned on the key; a gated handler is listed apart, as ``behind `cfg`: get_rpc`` |
 | an entry for a transport the method does not belong to | ``` `get` is a `http` handler, so an entry for `rpc` applies to nothing; write it for every transport, or on the handler it belongs to ``` |
 | a method-level `#[guards]`, `#[interceptors]`, `#[error_handlers]` or `#[meta]` on a method with no transport attribute | ``#[guards] on `helper`, which carries no transport attribute and so is not a handler`` |
@@ -222,12 +267,12 @@ Refused:
 | a handler with `&mut self` or `self` | ``a handler takes `&self`, or `self: Arc<Self>` for a reply that outlives the call`` |
 | two parameters that consume the body | ``` `user` and `login` both consume the body; a handler reads the body once ``` |
 | a controller-level enhancer that lacks the role for one handler's transport | rustc E0277 per handler, ``` `HttpOnly` is not a guard for `Rpc` ```, with the note ``implement `Guard<Rpc>` for `HttpOnly` `` |
-| a transport attribute that finds no `__handler` | names the rule `#[routes]` applied: a method has one transport attribute, and when every attribute macro on it sits inside `cfg_attr` the first is taken |
-| a `__handler` no transport attribute consumed | `no transport attribute read this handler's enhancers: #[routes] took this method for a handler because of an attribute macro on it, ..; a helper goes in a separate impl block` |
+| a transport attribute that finds no `__handler` | names the rule `#[handlers]` applied: a method has one transport attribute, and when every attribute macro on it sits inside `cfg_attr` the first is taken |
+| a `__handler` no transport attribute consumed | `no transport attribute read this handler's enhancers: #[handlers] took this method for a handler because of an attribute macro on it, ..; a helper goes in a separate impl block` |
 
 ## `#[guards]`, `#[interceptors]`, `#[error_handlers]`
 
-Declare the enhancers of a controller or of one handler. Each is read by `#[routes]`: on the impl it goes below `#[routes]`, on a method it may sit inside `cfg_attr`, and anywhere else it is an error.
+Declare the enhancers of a controller or of one handler. Each is read by `#[handlers]`: on the impl it goes below `#[handlers]`, on a method it may sit inside `cfg_attr`, and anywhere else it is an error.
 
 Each takes a comma list of entries:
 
@@ -257,7 +302,7 @@ where
     }
 }
 
-#[routes]
+#[handlers]
 #[guards(Maintenance)]
 impl ShopHttp {
     #[ulo_http::get("/shop")]
@@ -270,7 +315,7 @@ impl ShopHttp {
 Transport-scoped entry, from `examples/29-grpc-service`:
 
 ```rust
-#[routes]
+#[handlers]
 #[guards(grpc = TokenGuard)]
 impl CatalogService {
 ```
@@ -281,7 +326,7 @@ Refused:
 
 | Input | Diagnostic |
 | --- | --- |
-| outside a `#[routes]` impl, or above `#[routes]` | `#[guards] is read by #[routes]: it goes on a #[routes] impl block, below #[routes], or on a method of one; no #[routes] read this one, so it is outside a #[routes] impl or above #[routes], which expands after it` |
+| outside a `#[handlers]` impl, or above `#[handlers]` | `#[guards] is read by #[handlers]: it goes on a #[handlers] impl block, below #[handlers], or on a method of one; no #[handlers] read this one, so it is outside a #[handlers] impl or above #[handlers], which expands after it` |
 | a scope word in a transport key's place, `execution = AuthGuard` | ``` `execution` is a scope, not a transport key; a type declares its scope on the type, `#[injectable(execution)]`, and a closure is written `with(execution) = ..` ``` |
 | a scope on a `value` | ``a `value` is built once and shared, so it takes no scope; write `value = ..`, or `<transport>(value = ..)` for one transport's handlers`` |
 | a scope other than the three | ``` `with(..)` takes a scope: `singleton`, `execution` or `transient` ``` |
@@ -292,13 +337,13 @@ Refused:
 
 ## `#[meta]`
 
-Declares metadata on a handler or on its `#[routes]` impl: plain `Send + Sync + 'static` values, built once when the handler mounts. Guards and interceptors read them through `exec.handler()`, as the `Maintenance` guard above does with `handler.meta::<Shut>()`. `Metadata::get` returns the most specific declaration of a type, the method's if it has one and otherwise the controller's; `get_all` returns every declaration, the method's first.
+Declares metadata on a handler or on its `#[handlers]` impl: plain `Send + Sync + 'static` values, built once when the handler mounts. Guards and interceptors read them through `exec.handler()`, as the `Maintenance` guard above does with `handler.meta::<Shut>()`. `Metadata::get` returns the most specific declaration of a type, the method's if it has one and otherwise the controller's; `get_all` returns every declaration, the method's first.
 
 A metadata type that implements `TransportMetadata` is valid on that transport only. `ulo_http::Timeout` on an RPC handler fails at the value, because every transport's handler attribute probes each `#[meta(..)]` value at the concrete site. A type that implements no `TransportMetadata` is valid on every transport.
 
 | Input | Diagnostic |
 | --- | --- |
-| outside a `#[routes]` impl | the text of the enhancer attributes, with `#[meta]` as the name |
+| outside a `#[handlers]` impl | the text of the enhancer attributes, with `#[meta]` as the name |
 | on a method with no transport attribute | ``#[meta] on `helper`, which carries no transport attribute and so is not a handler`` |
 | a value naming another transport | rustc E0308: ``expected `()`, found `MetaMismatch<Rpc, Http>` `` |
 

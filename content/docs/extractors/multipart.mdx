@@ -6,7 +6,7 @@ description: Read file uploads part by part, under a server body limit and a tig
 `Multipart` reads a `multipart/form-data` body one part at a time, so a handler never holds the whole upload. The example is `examples/19-http-uploads`.
 
 ```rust
-use ulo_http::{BodyLimit, Bytes, CallError, Created, ErrorKind, KB, Multipart, Path};
+use ulo_http::{Bytes, CallError, Created, ErrorKind, KB, MaxBody, Multipart, Path};
 
 impl UploadController {
     /// Stores every part that carries a file name and answers where the first one went.
@@ -25,7 +25,7 @@ impl UploadController {
     }
 }
 
-#[routes]
+#[handlers]
 impl UploadController {
     #[ulo_http::post("/files")]
     async fn upload(&self, parts: Multipart) -> Result<Created<&'static str>, BoxError> {
@@ -38,7 +38,7 @@ impl UploadController {
 
 ## Limits
 
-The server sets a body limit, and a route can override it with `#[meta(BodyLimit(..))]`:
+The server (`ulo_http_hyper::Server`) sets a body limit, and a route can override it with `#[meta(MaxBody(..))]`:
 
 ```rust
 /// What a body may weigh unless its route says otherwise.
@@ -47,17 +47,17 @@ pub const SERVER_LIMIT: u64 = KB;
 pub const AVATAR_LIMIT: u64 = 256;
 
 pub fn server(endpoint: &str) -> Server {
-    Server::new(endpoint).body_limit(SERVER_LIMIT)
+    Server::new(endpoint).max_body(SERVER_LIMIT)
 }
 
 #[ulo_http::post("/avatars")]
-#[meta(BodyLimit(AVATAR_LIMIT))]
+#[meta(MaxBody(AVATAR_LIMIT))]
 async fn avatar(&self, parts: Multipart) -> Result<Created<&'static str>, BoxError> {
     self.store(parts).await
 }
 ```
 
-`KB` and `MB` are byte constants for the builder, as in `.body_limit(2 * MB)`. The server's limit is 2 MiB unless set. The route's limit replaces the server's for that route.
+`KB` and `MB` are byte constants for the builder, as in `.max_body(2 * MB)`. The server's limit is 2 MiB unless set. The route's limit replaces the server's for that route.
 
 `tests/uploads.rs` asserts the answers:
 
@@ -75,4 +75,4 @@ A declared `Content-Length` over the limit is refused as 413 before any part is 
 
 ## Where the limit is read
 
-`BodyLimit` is HTTP metadata and fails to compile on a handler of another transport. The same limit applies to `Json`, `Form`, `Bytes` and `BodyStream`. See [Limits and timeouts](/docs/techniques/limits) for the other server settings.
+`MaxBody` is HTTP metadata and fails to compile on a handler of another transport. The same limit applies to `Json`, `Form`, `Bytes` and `BodyStream`. See [Limits and timeouts](/docs/techniques/limits) for the other server settings.

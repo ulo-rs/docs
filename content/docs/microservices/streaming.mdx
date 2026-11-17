@@ -15,7 +15,7 @@ The handler's signature picks the call shape. An `Inbound<T>` parameter is a str
 ## Handlers
 
 ```rust title="src/lib.rs"
-#[routes]
+#[handlers]
 impl Streams {
     #[ulo_rpc::message("stream.up")]
     async fn up(&self, n: Payload<u32>) -> impl Stream<Item = Result<u32, BadItem>> {
@@ -84,8 +84,8 @@ let total = client.send_stream::<_, i64>("stream.sum", items).timeout(Duration::
 
 Dropping a reply stream before it ends sends a `cancel` for the call, which cancels the handler's execution with the reason `ClientCancelled`. On the server a handler reading an `Inbound` sees the caller's `cancel` or a lost link the same way.
 
-Queues are bounded by count: the server holds up to `max_queued_items` unread items of one streamed request (1,024 by default), and the client holds the same number of unread reply items per stream. The item past the limit ends that call with `unavailable` and the reason `overflow`. See [Server](/docs/microservices/server) and [Client](/docs/microservices/client).
+Queues are bounded by count and by bytes: the server holds up to `max_queued_items` unread items of one streamed request (1,024 by default) and `max_queued_bytes` of their encoded payloads (4 MiB), and the client holds the same bounds on unread reply items per stream. The item past either limit ends that call with `unavailable` and the reason `overflow`. An item over the byte bound on its own ends the call with `bad_request` and the reason `payload_too_large`, since a retry sends the same item again. See [Server](/docs/microservices/server) and [Client](/docs/microservices/client).
 
 ## Links
 
-Every link except UDP carries all four shapes. A UDP server refuses a handler with a streamed shape at startup; see [UDP](/docs/microservices/udp).
+Every link except UDP carries all four shapes. A UDP server refuses a handler with a streamed shape at startup; a UDP client refuses `stream`, `send_stream` and `duplex` before any I/O with `Unimplemented` and the reason `shape_unsupported`. See [UDP](/docs/microservices/udp).

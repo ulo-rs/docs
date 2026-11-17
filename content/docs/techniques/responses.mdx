@@ -19,6 +19,8 @@ A handler returns `()`, a value, a stream, or any of those inside a `Result`. Th
 | `Response` | the response as built, from `Response::builder()` for any status, headers and body |
 
 ```rust
+use ulo_http::{Created, Json, Query, Valid, WithHeaders};
+
 #[ulo_http::post("/notes")]
 fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> {
     let note = self.notes.add(new.title);
@@ -33,7 +35,7 @@ fn list(&self, Query(page): Query<Page>) -> WithHeaders<Json<Vec<Note>>> {
 }
 ```
 
-`POST /notes` answers 201 with `Location: /notes/1`. `GET /notes?limit=2` carries `x-total-count` beside the two notes. A `Location` or header value that does not parse as a header fails the reply as an `IntoReplyError`, which is classified `Internal`.
+`NewNote`, `Page` and `Note` are the example's own types. `POST /notes` answers 201 with `Location: /notes/1`. `GET /notes?limit=2` carries `x-total-count` beside the two notes. A `Location` or header value that does not parse as a header fails the reply as an `IntoReplyError`, which is classified `Internal`.
 
 ## Fallible handlers
 

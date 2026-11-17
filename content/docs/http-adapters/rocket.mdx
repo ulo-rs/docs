@@ -8,6 +8,8 @@ description: Running an Ulo application inside a rocket server with ulo-http-roc
 ## Mounting
 
 ```rust
+use ulo::App;
+
 let server = ulo_http_rocket::Embedded::new().nested_at("/api");
 let embedded = server.handle();
 let app = App::builder(AppModule).runtime(ulo_runtime_tokio::Tokio::current()).wire()?.connect().await?.bind(server).listen().await?;
@@ -24,8 +26,9 @@ ulo_http_rocket::run(app, &embedded, rocket, ulo_runtime_tokio::shutdown_signal(
 
 - **The app strips the prefix.** `mount` leaves the URI whole.
 - **Miss forwarding.** `Embedded::on_miss(Miss::Forward)` hands a request the app has no route for back to rocket with its unread `Data`. This is the only host that supports it.
-- **Request bodies are buffered.** rocket's `Data` must be read inside the handler, so the body is buffered under the embedding's `body_limit` (2 MiB unset) once the app first reads it. A larger one is answered with the same 413 as elsewhere. A body the app never reads stays unread, which is what lets a forwarded miss go back to rocket intact.
+- **Request bodies are buffered.** rocket's `Data` must be read inside the handler, so the body is buffered under the embedding's `max_body` (2 MiB unset) once the app first reads it. A larger one is answered with the same 413 as elsewhere. A body the app never reads stays unread, which is what lets a forwarded miss go back to rocket intact.
 - No host extensions (use `forward` over `rocket::Request`) and no TLS information.
+- **No close signal for a call in progress.** rocket runs each request's handler in a task a closed connection or reset stream does not end, and a handler gets no signal of it beyond a request body still arriving ending with an error. The adapter declares `without_pending_close` and `without_pending_reset`.
 - A dropped response body is observed at the next failed write.
 - `Routing` lives in the request's local cache as an `Option<Routing>`, where a fairing's `on_response` reads it with `req.local_cache(|| None::<Routing>)`. `None` means the app did not answer.
 - `OriginalPath` is a built-in forward, read from `req.uri().path()`.

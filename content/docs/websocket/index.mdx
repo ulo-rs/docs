@@ -3,7 +3,7 @@ title: WebSocket
 description: Gateways, connection hooks, message handlers, rooms and cross-process broadcast on ulo-ws.
 ---
 
-`ulo-ws` is the WebSocket transport. A gateway is a struct with message handlers, written with the same `#[routes]`, `Dep<T>` and guard vocabulary as an HTTP controller. The crate knows the protocol and owns no socket: a server over a runtime's listener accepts the connections.
+`ulo-ws` is the WebSocket transport. A gateway is a struct with message handlers, written with the same `#[handlers]`, `Dep<T>` and guard vocabulary as an HTTP controller. The crate knows the protocol and owns no socket: a server over a runtime's listener accepts the connections.
 
 ## What a gateway has
 
@@ -36,6 +36,9 @@ Both run the same handshake and the same connection driver, so a gateway behaves
 An application imports `WsModule` once, next to its gateways. `examples/24-ws-rooms` binds the HTTP server beside it:
 
 ```rust
+use ulo::module;
+use ulo_ws::WsModule;
+
 #[module(imports = [WsModule::for_root()], providers = [Journal], controllers = [Chat])]
 pub struct AppModule;
 ```

@@ -46,7 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`listen` prepares every server first and reports all configuration failures together, before any port is bound. A bad address, an unreadable certificate or a zero limit is a `StartupError::Configure`, never a port conflict.
+`wire`, `connect`, `bind` and `listen` are the [application phases](/docs/core-concepts/application-phases), and `ex_01_hello` is the example crate whose `builder()` returns the configured `AppBuilder`. `listen` prepares every server first and reports all configuration failures together, before any port is bound. A bad address, an unreadable certificate or a zero limit is a `StartupError::Configure`, never a port conflict.
 
 ## Pages
 

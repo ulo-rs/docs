@@ -6,7 +6,11 @@ description: The HTTP extractors, what each reads, and the status each answers w
 The code on this page is from `examples/15-http-requests`.
 
 ```rust
-#[routes]
+use ulo::{controller, handlers};
+use ulo_http::headers::UserAgent;
+use ulo_http::{Created, Header, Json, Path, Query, Valid, WithHeaders};
+
+#[handlers]
 impl NotesController {
     #[ulo_http::post("/notes")]
     fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> { /* .. */ }
@@ -22,7 +26,7 @@ impl NotesController {
 }
 ```
 
-A handler is a method. One without `&self` (or `self: Arc<Self>`) is refused at compile time.
+`NotesController` is a `#[controller]` struct; `NewNote`, `Page`, `Note` and `Found` (`Result<Json<Note>, NoteNotFound>`) are the example's own types. A handler is a method. One without `&self` (or `self: Arc<Self>`) is refused at compile time.
 
 ## The extractors
 
@@ -59,7 +63,7 @@ async fn count(&self, mut body: BodyStream) -> Result<String, BoxError> {
 }
 ```
 
-`next` comes from `futures_util::StreamExt`. A stream that passes the body limit fails with a 413-class `ExtractError::TooLarge`.
+`next` comes from `futures_util::StreamExt`. A stream that passes the body limit fails with a 413-class `ExtractError::TooLarge` ([When extraction fails](#when-extraction-fails)).
 
 ### Forms
 
@@ -86,11 +90,12 @@ Every extractor fails with the same `ExtractError`, flat, each variant carrying 
 | `Malformed` | could not be decoded: wrong syntax, or cut off | 400 |
 | `Mismatched` | decoded, and does not fit the type | 422 |
 | `UnsupportedMediaType` | wrong `Content-Type` | 415, with `Accept` naming the media type expected |
-| `TooLarge` | over the body limit | 413 |
+| `TooLarge` | over the body limit (`max_body`) | 413 |
 | `Invalid` | validation rules failed; see [Validation](/docs/extractors/validation) | 422 |
 | `BodyTaken` | a guard or interceptor took the body first | 500, message withheld |
 | `HostMissing` | no value for `Host<T>`; a deployment fault | 500, message withheld |
 | `Overflowed` | a streamed body's unread items passed the transport's bound | 503 |
+| `OverflowedBytes` | a streamed body's unread items passed the transport's byte bound | 503 |
 
 What `examples/15-http-requests/tests/requests.rs` asserts:
 
@@ -104,7 +109,7 @@ An error handler reaches the original failure with `err.downcast_ref::<CallError
 
 ### `Option<T>`
 
-`Option<E>` of an extractor is `None` only for a missing value. A value that is present and wrong still fails:
+`Option<E>` of an extractor is `None` only for a missing value. A value that is present and wrong still fails. `Caller` here is the extractor written on [Custom Extractors](/docs/extractors/custom):
 
 ```rust
 #[ulo_http::get("/whoami-or-guest")]

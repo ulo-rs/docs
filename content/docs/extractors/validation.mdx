@@ -6,6 +6,9 @@ description: Declarative rules on a request type, checked by Valid before the ha
 Validation is opt-in through the parameter type. `Valid<P>` extracts `P`, runs `P`'s rules, and fails the call with a 422 that names each failing field. The example is `examples/15-http-requests`.
 
 ```rust
+use serde::Deserialize;
+use ulo_http::{Created, Json, Valid, Validate};
+
 /// The body of `POST /notes`; a title outside 1 to 20 characters is refused before the handler runs.
 #[derive(Deserialize, Validate)]
 pub struct NewNote {
@@ -42,7 +45,6 @@ HTTP/1.1 422
 content-type: application/problem+json
 ```
 
-{/* unverified: composed from the 422 test's asserted fields and FieldViolation's definition */}
 
 ```json
 {

@@ -33,7 +33,8 @@ Test and conformance flags, which an application leaves off:
 
 | Crate | Feature | Effect |
 | --- | --- | --- |
-| `ulo-ws`, `ulo-rpc`, `ulo-ws-hyper`, `ulo-rpc-nats`, `ulo-rpc-rabbitmq`, `ulo-rpc-mqtt`, `ulo-rpc-kafka` | `conformance-probe` | Exposes the counters the conformance suites read. Enabled by the suites. |
+| `ulo-ws`, `ulo-rpc`, `ulo-ws-hyper`, `ulo-rpc-nats`, `ulo-rpc-redis`, `ulo-rpc-rabbitmq`, `ulo-rpc-mqtt`, `ulo-rpc-kafka` | `conformance-probe` | Exposes the counters the conformance suites read. Its items are `#[doc(hidden)]` and outside the crates' semver promise. Enabled by the suites. |
+| `ulo-conformance-support`, `ulo-rpc-conformance` | `tokio`, `smol` | The runtime half of a suite run on tokio (`OnTokio`) or on smol (`OnSmol`). The suite names no runtime until one is chosen. |
 | `ulo-http-actix` | `conformance-http2` | Turns on `actix-web/http2` for the conformance suite. |
 | `ulo-rpc-*` brokers, `ulo-ws-redis`, `ulo-db-*` | `integration` | Compiles the tests that need a running broker or database. A plain `cargo test` on those crates reports `0 passed`, because the test target compiles to nothing. |
 
@@ -61,4 +62,4 @@ A variable set to the empty string is read as unset by `OtelOptions::from_env`. 
 
 The core installs no signal handler and reads no variable. `ulo_runtime_tokio::shutdown_signal()` is a future that resolves to a `Signal` on SIGTERM or Ctrl-C, handed to `App::serve`. The `PORT` variable some example binaries read is the example's own.
 
-Test-only variables, read by the conformance crates: `ULO_CONFORMANCE_PARALLEL` (whether the suite's scenarios run in parallel), `ULO_CONFORMANCE_FAILURES` (a directory where a failed startup writes its message for CI to upload) and `ULO_CONF_REPORT_STALL` (a switch for a database stall report).
+Test-only variables, read by the conformance crates, of which `ulo-conformance-support` and `ulo-rpc-conformance` are published: `ULO_CONFORMANCE_PARALLEL` (a positive integer bounding how many scenarios hold an environment at once; the smaller of it and the suite's own bound applies), `ULO_CONFORMANCE_FAILURES` (a directory where a failed startup writes its message for CI to upload; unset, the directory is `conformance-failures` in the target directory the running test binary was built into) and `ULO_CONF_REPORT_STALL` (a switch for a database stall report).

@@ -3,19 +3,22 @@ title: Gateways
 description: Declaring a gateway, the message envelope, guards, sessions and the connect and disconnect hooks.
 ---
 
-`examples/23-ws-gateway` is the complete program for this page.
+`examples/23-ws-gateway` is the complete program for this page. `Visitor`, `Speaker`, `Badge`, `Journal` and `Stamp` in the snippets are types that example defines, and an execution is the unit of work one call runs in ([Scopes](/docs/core-concepts/scopes)).
 
 ## Declaring a gateway
 
-A gateway is an injectable with a `#[routes]` impl. `#[ulo_ws::gateway(..)]` on the impl names the path and settings, and each `#[ulo_ws::message("event")]` method handles one event.
+A gateway is a `#[controller]` with a `#[handlers]` impl. `#[ulo_ws::gateway(..)]` on the impl names the path and settings, and each `#[ulo_ws::message("event")]` method handles one event.
 
 ```rust
-#[injectable]
+use ulo::{Dep, Ext, controller, handlers};
+use ulo_ws::{Payload, Session};
+
+#[controller]
 pub struct Chat {
     journal: Dep<Journal>,
 }
 
-#[routes]
+#[handlers]
 #[ulo_ws::gateway(
     path = "/chat",
     port = own,
@@ -50,12 +53,12 @@ The attribute accepts these keys, all optional except `path`:
 | `event = ".."` | The envelope's event field, `"event"` unset. `"type"` for graphql-ws. |
 | `codec = msgpack` | Binary MessagePack frames instead of JSON text. |
 | `subprotocols = [..]` | What the handshake may echo, in preference order: the first one the client offered. |
-| `refuse = handshake` | Refuse a connect with 401 or 403 before the 101, instead of a close code after it. |
+| `refuse = handshake` | Refuse a connect with the HTTP status of its error before the 101, instead of a close code after it. |
 | `overflow = drop_oldest` | A full outbound queue drops its oldest message instead of closing the connection. |
 | `port = http \| own` | Which server serves the gateway. [Separate port](/docs/websocket/separate-port). |
 | `session = T` / `session_with = ..` | The connection's session. See below. |
 | `connect_guards(..)` | Guards that run on the upgrade. |
-| `message_limit`, `max_connections`, `max_inflight`, `max_outbound`, `ping_interval`, `pong_timeout` | [Limits](/docs/websocket/limits-and-shutdown). |
+| `max_message`, `max_connections`, `max_inflight`, `max_outbound`, `ping_interval`, `pong_timeout` | [Limits](/docs/websocket/limits-and-shutdown). |
 
 ## The message envelope
 
@@ -68,19 +71,21 @@ Text frames carry JSON. With `codec = msgpack`, binary frames carry MessagePack 
 
 - `id` is any JSON scalar. It is echoed back byte for byte and matched by equality.
 - A message without an `id` is fire-and-forget: success sends no reply, and a failure answers the error envelope without an `id`.
-- A streamed answer sends one frame per item under the `id` and ends with `{"id":7,"complete":true}`. A handler returning nothing is answered with that same `complete` frame when the message carried an `id`.
-- A failure of any kind, an extraction error, a guard, a handler error, a panic or an event nothing handles, answers `{"id":7,"error":{"kind":"..","message":".."}}`. A frame naming no event answers `bad_request`, an unknown event `unimplemented`.
+- A streamed answer sends one frame per item under the `id` and ends with `{"id":7,"complete":true}`. An error item ends the stream with the error frame instead. A handler returning nothing is answered with that same `complete` frame when the message carried an `id`.
+- A failure of any kind, an extraction error, a guard, a handler error, a panic or an event nothing handles, answers `{"id":7,"error":{"kind":"..","message":"..","details":[]}}`. A frame naming no event answers `bad_request`, an unknown event `unimplemented`.
 - `{"event":"cancel","id":7}` cancels the message with that id. `cancel` is reserved: `#[ulo_ws::message("cancel")]` is a compile error.
 - Ping, pong and close frames are answered by the protocol layer and never reach a handler.
 
 A request without a `data` key fails a `Payload<T>` extractor.
 
-{/* unverified: the envelope shapes with id 7 and the error body come from transports/DESIGN.md 4.2, not from an example test */}
 ## Guards on messages
 
 `#[guards(..)]` on the impl or on one method adds guards that run before each message. Each message is its own execution, so a guard writes into the message's extensions and the handler reads that value with `Ext<T>`:
 
 ```rust
+use ulo::{BoxError, Guard};
+use ulo_ws::{Ws, WsCx};
+
 /// Runs before every message and names who sent it.
 struct Stamp;
 
@@ -100,6 +105,9 @@ A guard that returns `Ok(false)` or an error answers the error envelope; the con
 The connect phase is one execution per connection. `connect_guards(..)` entries are `Guard<WsConnect>` implementations, and they run before `OnConnect`.
 
 ```rust
+use ulo::{BoxError, Guard};
+use ulo_ws::{ConnectCx, WsConnect};
+
 pub struct Admit;
 
 impl Guard<WsConnect> for Admit {
@@ -114,6 +122,8 @@ impl Guard<WsConnect> for Admit {
 `OnConnect` runs after the connect guards admit and may refuse. It is implemented on the gateway type:
 
 ```rust
+use ulo_ws::{ConnectCx, ConnectRefused, OnConnect};
+
 impl OnConnect for Chat {
     async fn on_connect(&self, cx: &ConnectCx) -> Result<(), ConnectRefused> {
         let name = cx.conn().session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());
@@ -136,13 +146,15 @@ Two rules this example demonstrates:
 
 ### Refusing a connection
 
-`ConnectRefused` carries a close code and a reason. `ConnectRefused::kind(kind, reason)` maps an `ErrorKind` to a code: `Unauthorized`, `Forbidden`, `BadRequest`, `NotFound`, `Conflict` and `Unprocessable` to 1008, `TooManyRequests` and `Unavailable` to 1013, and every other kind to 1011. `ConnectRefused::code(code, reason)` sets one explicitly, as graphql-transport-ws does with 4401. It returns a `Result`: a reason over 123 bytes, the codes 1005, 1006, 1015 and 1004, and a code outside 1000 to 4999 are refused with `CloseCodeError`.
+`ConnectRefused` carries a close code and a reason. `ConnectRefused::kind(kind, reason)` maps an `ErrorKind` to a code through `CloseCode::of_kind`: `Unauthorized` to 3000, `Forbidden` to 3003, `Timeout` to 3008, `BadRequest`, `NotFound`, `Conflict` and `Unprocessable` to 1008, `TooManyRequests` and `Unavailable` to 1013, and every other kind to 1011. The [close-code table](/docs/websocket/limits-and-shutdown#close-codes) lists the reasons. `ConnectRefused::code(code, reason)` takes a `CloseCode` and sets it explicitly, as graphql-transport-ws does with 4401. It returns a `Result` and refuses a reason over 123 bytes with `CloseCodeError`. `CloseCode::new(u16)` refuses, with the same error, 1004, 1005, 1006 and 1015, the unassigned 1016 to 2999 and anything outside 1000 to 4999.
 
-A failing connect guard refuses the same way. By default the refusal is a close frame after the 101, the one a browser can read. `refuse = handshake` answers 401 with `WWW-Authenticate: Bearer`, or 403, before the upgrade, for non-browser clients and proxy logs.
+A failing connect guard refuses the same way. By default the refusal is a close frame after the 101, the one a browser can read. `refuse = handshake` answers before the upgrade with the status and headers HTTP gives the error, for non-browser clients and proxy logs: `Unauthorized` is 401 with the `WWW-Authenticate` of the error or, when it names none, the `challenge` of the HTTP server or embedding serving the port (`Bearer` unset), or `Bearer` on a gateway's own port, `Forbidden` 403, `TooManyRequests` 429 and `Unavailable` 503, each with `Retry-After` when the error carries a `RetryAfter` detail, and `WithHttpStatus` overrides the status. A connection over `max_connections` and a connect during the drain are 503 with `Retry-After`: the HTTP server's `shed_retry_after` on its port, one second on a gateway's own port. A refusal written with `ConnectRefused::code` has no kind and answers 403.
 
 ## `OnDisconnect` and `AfterInit`
 
 ```rust
+use ulo_ws::{Connection, DisconnectReason, OnDisconnect};
+
 impl OnDisconnect for Chat {
     async fn on_disconnect(&self, conn: &Connection, why: DisconnectReason) {
         let name = conn.session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());

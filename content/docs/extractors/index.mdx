@@ -3,11 +3,11 @@ title: Extractors
 description: Handler parameters that read the call, checked when the application is built.
 ---
 
-An extractor is a handler parameter whose type says what to read from the call. `Path<u32>` parses a route segment, `Json<T>` deserialises a body, `Multipart` streams an upload. The generated handler extracts every parameter in order, then builds the controller, then runs the method. A failed extraction builds no per-execution controller and answers an error before the handler body runs, so the body never validates its own inputs.
+An extractor is a handler parameter whose type says what to read from the call. `Path<u32>` parses a route segment, `Json<T>` deserialises a body, `Multipart` streams an upload. The generated handler extracts every parameter in order, then builds the controller, then runs the method. A failed extraction builds no per-execution controller (a controller built once per call, see [Scopes](/docs/core-concepts/scopes)) and answers an error before the handler body runs, so the body never validates its own inputs.
 
 A parameter comes from one of two places:
 
-- **From the call**: types that implement `FromCall<T>` for a transport `T`. The HTTP ones are in this chapter.
+- **From the call**: types that implement `FromCall<T>` for a transport `T`. The HTTP ones are in this chapter and are imported from `ulo_http`.
 - **From the container**: `Dep<T>`, `Ext<T>`, `ExecutionRef` and the other injection-point types. They are accepted on every transport; see [Core Concepts](/docs/core-concepts).
 
 One rule governs the body: a request has one, and only one extractor may read it. Each type declares whether it consumes the body, and the macro checks every pair of parameters at compile time, naming both in the error. An alias such as `type Body<T> = Json<T>` is checked as the type it names.

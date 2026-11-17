@@ -1,0 +1,37 @@
+---
+title: Recipes
+description: "Compile-checked patterns for what an application needs beyond the framework: HTTP layers, clients, tests, authorization and migration from another framework."
+---
+
+Each recipe is a complete, working piece of code with the crate versions it was built against. Where a page says it ran, the behaviour quoted was observed; where it says it was only compiled or read, the page says which.
+
+## HTTP
+
+- [Serve static files](/docs/recipes/static-files)
+- [Compress responses](/docs/recipes/compression)
+- [Security headers and CSRF](/docs/recipes/security-headers)
+- [Sessions with tower-sessions](/docs/recipes/sessions)
+- [Cookies with tower-cookies](/docs/recipes/cookies)
+- [Request IDs](/docs/recipes/request-id)
+- [Access log](/docs/recipes/access-log)
+- [Error reporting with Sentry](/docs/recipes/sentry)
+- [Localised responses with Fluent](/docs/recipes/i18n)
+
+## Clients and data
+
+- [A client as a provider](/docs/recipes/client-as-provider)
+- [A MongoDB ODM over the injected client](/docs/recipes/mongodb-odm)
+- [Explicit transactions with SQLx](/docs/recipes/explicit-transactions)
+- [A mailer over lettre](/docs/recipes/mailer)
+- [Object storage over the AWS SDK](/docs/recipes/object-storage)
+
+## Application
+
+- [A CLI command with clap](/docs/recipes/cli-commands)
+- [Mocks with mockall](/docs/recipes/mocking-with-mockall)
+- [Feature flags with OpenFeature](/docs/recipes/feature-flags)
+- [Authorization with Cedar](/docs/recipes/authorization)
+
+## Migration
+
+- [Moving from axum or actix-web](/docs/recipes/moving-from-axum-or-actix)

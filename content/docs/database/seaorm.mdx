@@ -7,15 +7,16 @@ description: SeaORM's DatabaseConnection as a store, with the SQLite pool and mi
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo-db-seaorm = { version = "0.1.0-alpha.2", features = ["postgres"] }
+ulo-db-seaorm = { version = "=0.1.0-alpha.3", features = ["postgres"] }
 sea-orm = "2.0"
 ```
 
 The features are `postgres`, `mysql`, `sqlite` and `tls`, the last on by default and shared with `ulo-db-sqlx`. With no engine feature the crate accepts no URL. The application depends on `sea-orm` itself for entities and queries, with the SQLx the build already holds.
 
-{/* unverified: the crate's own doc example, marked `ignore` because it names the application's Migrator; no example uses SeaORM */}
 
 ```rust title="crates/ulo-db-seaorm/src/lib.rs"
+use ulo_db_seaorm::{SeaOrmMigrations, SeaOrmModule};
+
 m.import(SeaOrmModule::from_config(&config, "database").migrate(SeaOrmMigrations::<Migrator>::new()));
 ```
 
@@ -39,7 +40,7 @@ Three consequences follow:
 
 ## Migrations
 
-`SeaOrmMigrations::<Migrator>::new()` wraps a `sea-orm-migration` `Migrator`, and its `up` runs under `ulo-db`'s [lock](/docs/database/migrations). `sea-orm-migration` takes no lock of its own, so without it two replicas apply a migration body at once.
+`SeaOrmMigrations::<Migrator>::new()`, where `Migrator` is your own `sea-orm-migration` migrator type, wraps a `sea-orm-migration` `Migrator`, and its `up` runs under `ulo-db`'s [lock](/docs/database/migrations). `sea-orm-migration` takes no lock of its own, so without it two replicas apply a migration body at once.
 
 ## TLS and moved connections
 

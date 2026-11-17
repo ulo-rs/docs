@@ -14,7 +14,7 @@ Put `#[injectable]` on a struct and every field is injected. A field marked `#[i
 Put `#[injectable]` on an `impl` block and the constructor is the function named `new`, or the one marked `#[construct]`. Its parameters are injected. It may be `async` and it may return `Self` or `Result<Self, E>`.
 
 ```rust
-use ulo::{App, AppBuilder, Dep, injectable, module, routes};
+use ulo::{App, AppBuilder, Dep, controller, handlers, injectable, module};
 
 /// A value the module binds; `Greeter::new` reads it like any provider.
 pub struct Settings {
@@ -45,7 +45,22 @@ impl Greeter {
 }
 ```
 
-A controller is declared the same way and listed under `controllers`. Providers go under `providers`:
+A controller is declared with `#[controller]`, which takes the same field rules with a defaulted field marked `#[controller(default)]`, and its handlers go in a `#[handlers]` impl. It is listed under `controllers`; providers go under `providers`:
+
+```rust
+#[controller]
+pub struct HelloController {
+    greeter: Dep<Greeter>,
+}
+
+#[handlers]
+impl HelloController {
+    #[ulo_http::get("/")]
+    fn hello(&self) -> String {
+        self.greeter.greet()
+    }
+}
+```
 
 ```rust
 #[module(
@@ -104,9 +119,9 @@ assert_eq!(module.to_string(), "EmptySalutationModule");
 assert_eq!(reason.to_string(), "the salutation is empty");
 ```
 
-`error.to_string()` reads ``failed to construct `Greeter` in EmptySalutationModule: the salutation is empty``. The error that comes from your constructor passes through the container's redaction first: a registered `Secret<_>` in its text is replaced, and so is the userinfo of anything shaped like a URL.
+`StartupError` and `ConnectError` are exported from `ulo`. `error.to_string()` reads ``failed to construct `Greeter` in EmptySalutationModule: the salutation is empty``. The error that comes from your constructor passes through the container's redaction first: a registered `ulo::Secret<_>` (a wrapper for a credential; see [Secrets](/docs/configuration/secrets)) in its text is replaced, and so is the userinfo of anything shaped like a URL.
 
-A constructor's wait is bounded. The default is `construct_timeout`, 30 seconds, and `#[injectable(timeout = Duration::from_secs(5))]` sets one for a type. Bounds need a clock; see [Application phases](/docs/core-concepts/application-phases).
+A constructor's wait is bounded. The default is `construct_timeout`, 30 seconds, set on the builder with `App::builder(..).construct_timeout(..)`, and `#[injectable(timeout = Duration::from_secs(5))]` sets one for a type. Bounds need a clock; see [Application phases](/docs/core-concepts/application-phases).
 
 ## Running the example
 

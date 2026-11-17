@@ -79,15 +79,16 @@ Each failure is also data. The example matches `WiringError::DuplicateBinding { 
 
 | Variant | Headline | Cause and remedy |
 | --- | --- | --- |
-| `ImportCycle { path }` | `import cycle: A → B → A` | modules import each other; move what they share into a module each imports |
+| `ImportCycle { path }` | `M imports itself` | a module lists an equal identity of itself under `imports`; remove the import, since a module sees its own bindings |
 | `ReexportNotVisible { module, key, at }` | ``re-export of `K` from M, which M cannot see`` | `reexport` of a key no import provides |
 | `ReexportAmbiguous { module, key, sources, at }` | ``ambiguous re-export of `K` in M`` | import the key from one module only |
 | `KeyedInput { module, key, at }` | ``execution input `K` declared in the keyed module M`` | inputs are app-wide and belong to transports |
 | `NestedKeyed { module, outer, inner }` | ``M is keyed twice, by `inner` and then by `outer` `` | key a module once, with the qualifier its importers read |
+| `DuplicateSetting { setting, module, first, second }` | ``the setting `s` is written twice in the settings of M`` | write each setting name once; a module appending its settings to an adapter's or an exporter's cannot reuse one of theirs |
 | `DifferingSettings { module, first, second, settings }` | ``two registrations of M differ in `name` `` | an equal identity is one module; write the same settings at both imports, or key one |
 | `ExportNotBound { module, key, imported, near, at }` | ``export of `K` from M, which M does not bind`` | bind it there, or `reexport` it when an import provides it |
 
-`DifferingSettings` names both sites as `ModuleSite`s (`Root`, `Import { importer, at }`, `Load { at }`) and each differing setting with both values after redaction. A module that closes an import cycle is reported as the `ImportCycle` alone.
+`DifferingSettings` names both sites as `ModuleSite`s (`Root`, `Import { importer, at }`, `Load { at }`) and each differing setting with both values after redaction. Modules that import one another, directly or through other modules, wire, because an import decides what a module sees and orders nothing; a cycle that blocks construction is a `Cycle` in pass 4. A module importing an identity equal to its own is reported as the `ImportCycle` alone, whatever settings that import carries.
 
 ### Pass 2: bindings
 
@@ -96,6 +97,7 @@ Each failure is also data. The example matches `WiringError::DuplicateBinding { 
 | `DuplicateBinding { key, module, first, second }` | ``duplicate binding for `K` in M`` | remove one, or give one a qualifier with `.qualified::<Q>()` |
 | `KindMix { key, module, single, collection }` | ``` `K` is bound both as a single binding and as a collection in M ``` | contribute every entry and read `Many<T>`, or bind it once |
 | `DanglingAlias { alias, target, module, at }` | ``alias `A` in M points at `T`, which M cannot see`` | bind the target or import a module that exports it |
+| `ControllerProvided { key, controller, module, at, controller_at }` | ``the controller `C` in M is registered as a provider``, or ``is contributed to `K` `` for a collection | a controller registered as a provider (by `provide`, a factory, a value or a contribution), where its handlers never mount. `at` is the provider registration and `controller_at` the `controllers` registration of the same type, when the graph has one; the report names both. Remove the provider registration, or register the type with `m.controller::<C>()` |
 | `ValueFailed { module, key, error, at }` | ``the value for `K` in M failed to build: error`` | the `Err` a `try_value` recorded; `error` is redacted |
 | `QualifiedRoleContribution { key, module, at }` | ``a qualified contribution to the role key `R` in M is read by no transport`` | contribute it unqualified |
 | `SingleRoleBinding { key, module, at }` | ``a single binding under the role key `R` in M is read by no transport`` | contribute it: `into R: [..]` or `m.contribute::<R>()` |
@@ -139,7 +141,7 @@ Test-only variants, from `TestApp`:
 
 | Variant | Headline | Cause and remedy |
 | --- | --- | --- |
-| `ScopeViolation { binding, declared, by_closure, module, path }` | ``scope violation: singleton `S` in M depends on per-execution data`` | declare the type `#[injectable(execution)]`, or inject a factory. An `Auto` provider reads ``scope violation: `S` in M is a provider, so a singleton, and depends on per-execution data``. The hint names `#[injectable(execution)]` for a type and `with(execution)` or `.execution(..)` for a closure. |
+| `ScopeViolation { binding, declared, by_closure, controller, module, path }` | ``scope violation: singleton `S` in M depends on per-execution data`` | declare the type `#[injectable(execution)]`, or inject a factory. For a controller (`controller` is `true`) the help leads with removing `singleton`, since an `Auto` controller is built per call when it needs to be, and adds that `#[controller(execution)]` builds it per call whatever it reads. An `Auto` provider reads ``scope violation: `S` in M is a provider, so a singleton, and depends on per-execution data``. The hint names `#[injectable(execution)]` for a type, `#[controller(execution)]` for a controller and `with(execution)` or `.execution(..)` for a closure. |
 | `HooksOnPerExecution { binding, module }` | ``lifecycle hooks on `S` in M, which the scope pass inferred per-execution`` | hooks run on singletons only; a closure hook or `.ready(..)` counts as a hook |
 | `ClosureScopeViolation { closure, transport, role, path, at }` | `scope violation: <closure> (Http), declared by closure as a singleton, depends on per-execution data` | an enhancer a handler declares as an explicit singleton closure; drop the scope or write `with(execution)` |
 | `ClosureNeedsExecution { closure, path, at }` | `<closure> reads per-execution data` | a hook, readiness, module-hook or metadata closure runs where no execution exists; read singletons there, or take `ModuleRef` and open an execution with `execute` |
@@ -255,7 +257,7 @@ pub struct PreparePanicked { pub message: Redacted }
 pub struct PrepareError { /* .. */ }
 ```
 
-`listen()` calls `prepare` on every queued server and collects every failure into one `ConfigureErrors` before any server binds, so a configuration error is always reported before a port conflict. A server whose failure names types answers a `PrepareError`, whose text the report writes with full paths where two names collide. A `prepare` that panics is caught and becomes that server's entry, its `source` a `PreparePanicked` (`` `prepare` panicked: message ``); the other servers still prepare and nothing binds.
+`listen()` calls `prepare` on every queued server and collects every failure into one `ConfigureErrors` before any server binds, so a configuration error is always reported before a port conflict. A server whose failure names types answers a `PrepareError`, whose text the report writes with full paths where two names collide. A `PrepareError` lists `PrepareEntry` values, each naming the types involved, the line that declared the item and the route scopes concerned. A refusal of something that would never run carries an `Unreached` reason, read with `PrepareEntry::reason`: `NoRoute`, `HealthOnly { service }`, `EmptyScope`, `RawGateway` or `BackslashSegment`. A `prepare` that panics is caught and becomes that server's entry, its `source` a `PreparePanicked` (`` `prepare` panicked: message ``); the other servers still prepare and nothing binds.
 
 `RuntimeMissing` prints ``transport `T` is bound on an app with no `Runtime`; set one with `.runtime(..)`, which sets the app's timer too``. A `.timer(..)` alone does not satisfy it.
 
@@ -369,10 +371,11 @@ pub enum ExtractError {
     HostMissing { param: &'static str, type_name: &'static str },
     BodyTaken { param: &'static str, extractor: &'static str },
     Overflowed { param: &'static str, limit: u64 },
+    OverflowedBytes { param: &'static str, limit: u64 },
 }
 ```
 
-`ErrorKind::as_str` gives the WebSocket and RPC envelope's `kind`: `bad_request`, `not_found` and so on. An `ExtractError` implements `Classify`: `BadRequest` for most, `Unprocessable` for `Invalid` and `Mismatched`, `Unavailable` for `Overflowed`, and `Internal` with the message withheld for `HostMissing` and `BodyTaken`, which are deployment faults. `Dependency` carries the `LookupError` of a container-read parameter that failed. `PreDispatch` is a panic in a transport's pre-dispatch stage, a middleware or a tower layer. An error handler reshapes one with `err.downcast_ref::<CallError>()?.source_as::<ExtractError>()`. HTTP adds the statuses 413 and 415 from `TooLarge` and `UnsupportedMediaType`.
+`ErrorKind::as_str` gives the WebSocket and RPC envelope's `kind`: `bad_request`, `not_found` and so on. An `ExtractError` implements `Classify`: `BadRequest` for most, `Unprocessable` for `Invalid` and `Mismatched`, `Unavailable` for `Overflowed` and `OverflowedBytes`, and `Internal` with the message withheld for `HostMissing` and `BodyTaken`, which are deployment faults. `TooLarge` is a bound on one body or item: an HTTP body, a gRPC message, or an RPC streamed request's item over the link's `max_queued_bytes` on its own, which classifies as `BadRequest`. `Overflowed` and `OverflowedBytes` are a streamed request's items arriving faster than the handler reads them, past the count bound or the byte bound, and end the stream. `Dependency` carries the `LookupError` of a container-read parameter that failed. `PreDispatch` is a panic in a transport's pre-dispatch stage, a middleware or a tower layer. An error handler reshapes one with `err.downcast_ref::<CallError>()?.source_as::<ExtractError>()`. HTTP adds the statuses 413 and 415 from `TooLarge` and `UnsupportedMediaType`.
 
 ## Compile-time diagnostics
 
@@ -390,6 +393,9 @@ The macros raise `syn::Error`s spanned on the offending token and emit one asser
 | a closure hook or `.ready(..)` on an execution-scoped or transient handle | typed binding handle | E0599: the method `on_init` or `ready` exists for struct `Handle<..>`, but its trait bounds were not satisfied |
 | a second bound on one binding-handle item | typed binding handle | E0599: the method `timeout` or `unbounded` exists for struct `Handle<..>`, but its trait bounds were not satisfied |
 | a key written as a string | `Key` is built from types | E0061: this method takes 0 arguments but 1 argument was supplied |
+| `#[handlers]` on a type that is not a `#[controller]` | `Controller` bound on `Handlers` | ``` `X` is not a controller ```; write `#[controller]` on `X` |
+| a `#[controller]` type with no `#[handlers]` impl, or an `#[injectable]` type under `controllers` | `Handlers` bound | ``` `X` is not a controller with handlers ```; a controller is declared with `#[controller]`, and its handlers with `#[handlers]` |
+| a controller listed under `providers` | `ControllerNotAProvider` bound | ``` `X` is a controller, listed under `providers` ```; a controller goes under `controllers` |
 | `Dep<T>` with `T` not `Send + Sync` | auto-trait bounds | rustc's own message, with no Ulo note |
 | a constructor that is not `Send` | generated impl | `future cannot be sent between threads safely` |
 | `into` over a `Meta` type | contribution-key bound | ``` `PreDispatch` is module metadata, not a contribution key ``` |
@@ -403,12 +409,14 @@ The snapshot of each diagnostic is `crates/ulo-codegen-tests/tests/ui/*.stderr`,
 
 | Refusal | When |
 | --- | --- |
-| an unsatisfiable injection point, an unsatisfied role bound, a hook on a non-singleton, a bad attribute argument, a handler that reads the body twice | compile |
+| an unsatisfiable injection point, an unsatisfied role bound, a controller declared without `#[controller]` or `#[handlers]`, a hook on a non-singleton, a bad attribute argument, a handler that reads the body twice | compile |
 | a missing, ambiguous or duplicate binding, a cycle, an export of an unbound key | `wire()` |
 | a singleton reading execution data, a hook on a type inferred per-execution, a hook or readiness closure reading `Ext` | `wire()` |
 | an input read on a path from a transport that does not seed it | `wire()` |
 | a written wait with no `Timer`, a zero bound, a zero default | `wire()` |
-| a keyed module keyed again, a second import with other settings | `wire()`, or `load()` |
+| a keyed module keyed again, a second import with other settings, a setting name written twice | `wire()`, or `load()` |
+| a module importing itself | `wire()` |
+| a controller registered as a provider | `wire()` |
 | a stale override, an ambiguous override, a stale module replacement | `wire()`, in a test |
 | a controller `.at(prefix)` that no handler reads | `wire()` |
 | a hand-written `Construct` reading what it did not declare | first construction |

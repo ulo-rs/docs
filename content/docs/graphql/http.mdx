@@ -6,6 +6,8 @@ description: How the endpoint answers a request, which status each failure gets,
 `GraphqlModule` mounts one controller at the configured path. Because it is an ordinary HTTP route, HTTP guards, interceptors and global pre-dispatch entries apply to it as to any other route.
 
 ```rust title="examples/31-graphql/src/lib.rs"
+use ulo_graphql_http::{GraphqlConfig, GraphqlModule};
+
 GraphqlModule::for_root(GraphqlConfig::at("/graphql").playground(false).engine_from(ApiModule))
 ```
 
@@ -15,7 +17,7 @@ GraphqlModule::for_root(GraphqlConfig::at("/graphql").playground(false).engine_f
 | `engine_from(module)` | The module that binds and exports `dyn Engine`. `GraphqlModule` imports it. |
 | `playground(bool)` | Whether the engine's playground page is served. Defaults to `cfg!(debug_assertions)`. |
 | `subscriptions(path)` | Mounts the WebSocket gateway. See [Subscriptions](/docs/graphql/subscriptions). |
-| `connection_init_timeout(Bound)` | How long a subscription connection may wait before `connection_init`. |
+| `connection_init_timeout(Bound)` | How long a subscription connection may wait before `connection_init`: 3 seconds at `Bound::Default`. `Bound::After(Duration::ZERO)` is refused when the application wires. |
 | `engine::<Q>()` | Serves the engine bound as `dyn Engine @ Q`. |
 
 The configuration is the module's identity: the same configuration imported twice is one module, and two paths are two modules.
@@ -65,10 +67,8 @@ A GET with `Accept: text/html` and no `query` parameter is answered with the eng
 
 One `GraphqlModule` serves one engine. A second schema is bound under a qualifier and served by a second module at another path:
 
-{/* unverified: assembled from GraphqlConfig::engine's rustdoc and transports DESIGN section 7; no example or test builds two endpoints */}
-
 ```rust
-GraphqlConfig::at("/admin/graphql").engine::<Admin>().engine_from(AdminSchemaModule)
+GraphqlModule::for_root(GraphqlConfig::at("/admin/graphql").engine::<Admin>().engine_from(AdminSchemaModule))
 ```
 
 `AdminSchemaModule` binds the second engine as `dyn Engine @ Admin` and exports it.

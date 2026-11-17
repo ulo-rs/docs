@@ -8,6 +8,10 @@ description: Serve GraphQL subscriptions over graphql-transport-ws beside the HT
 The application imports `WsModule` once, because the gateway is reachable through it. `GraphqlModule` does not import it, since a second import would make a second `WsModule` identity beside the application's.
 
 ```rust title="examples/32-graphql-subscriptions/src/lib.rs"
+use ulo::module;
+use ulo_graphql_http::{GraphqlConfig, GraphqlModule};
+use ulo_ws::WsModule;
+
 #[module(imports = [
     WsModule::for_root(),
     ApiModule,
@@ -19,6 +23,10 @@ pub struct AppModule;
 The subscription reads from a provider, so anything that can reach the provider feeds every open subscription. Here `Ticker` wraps a `tokio::sync::broadcast` channel:
 
 ```rust title="examples/32-graphql-subscriptions/src/lib.rs"
+use async_graphql::{Context, Subscription};
+use futures_util::{Stream, stream};
+use ulo_graphql_async_graphql::dep;
+
 pub struct Subscriptions;
 
 #[Subscription]
@@ -54,7 +62,7 @@ The gateway closes the connection on a protocol violation:
 | 4409 | A second `subscribe` with an `id` already in use. |
 | 4429 | A second `connection_init`. |
 
-`ping` is answered with `pong`. The init timeout is 3 seconds at `Bound::Default`, `Bound::Unbounded` waits indefinitely, and `Bound::After(Duration::ZERO)` is refused when the application wires. The `connection_init` payload is kept in the connection's session.
+`ping` is answered with `pong`. The init timeout is 3 seconds at `Bound::Default`, `Bound::Unbounded` waits indefinitely, and `Bound::After(Duration::ZERO)` is refused when the application wires. A module that mounts `GraphqlWs` itself binds the timeout with `m.try_value(InitTimeout::new(..))`: `InitTimeout::new` returns `Err` for a zero bound, and `try_value` reports it when the application wires. The `connection_init` payload is kept in the connection's session.
 
 ## Shutdown
 

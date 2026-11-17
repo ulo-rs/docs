@@ -26,12 +26,12 @@ App::builder(AppModule) -> .runtime(..) -> .wire()? -> .connect().await? -> .bin
 | Phase | What happens | What can fail |
 | --- | --- | --- |
 | `wire` | Checks the whole module graph: visibility, scopes, cycles, duplicates. No instance is built and no I/O happens. | Every wiring problem, reported together |
-| `connect` | Builds the singletons, runs readiness checks and the init and bootstrap hooks | A provider that fails to build, a hook that errors |
+| `connect` | Builds the singletons (one instance per application; see [Scopes](/docs/core-concepts/scopes)), runs readiness checks and the init and bootstrap hooks | A provider that fails to build, a hook that errors |
 | `bind` | Registers a server for the application to serve on | |
 | `listen` | Prepares every server, then acquires the sockets | Every server's configuration problem together, then port conflicts |
 | `serve` | Runs until the signal future resolves or `close` is called, then drains | |
 
-A job or a command stops after `connect`, runs work with `execute`, and calls `close`. Example `12-standalone` shows this; see [Core Concepts](/docs/core-concepts).
+A job or a command stops after `connect`, runs work with `execute`, and calls `close`. Example `12-standalone` shows this; see [Standalone executions](/docs/core-concepts/standalone-executions).
 
 ## Where to read next
 

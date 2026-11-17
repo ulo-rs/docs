@@ -9,7 +9,7 @@ This page follows `examples/14-without-macros`, which writes example 06's provid
 
 ## A provider by hand
 
-`#[injectable]` writes an `impl Construct`. A `Construct` type declares its scope, the injection points it reads, and how to build itself.
+`#[injectable]` writes an `impl Construct`, and `#[controller]` writes one for a controller. A `Construct` type declares its scope, the injection points it reads, and how to build itself.
 
 ```rust
 pub struct UserService {
@@ -76,11 +76,29 @@ Identity comes from `ModuleIdentity::of_type::<Self>()` for a unit module, `Modu
 
 ## A controller by hand
 
-`#[routes]` writes an `impl Controller` whose `mount` registers each handler. The transport's own crate provides the handler value:
+The imports for these listings are at the top of `examples/14-without-macros/src/lib.rs`: the core types come from `ulo`, `ulo::scope::Auto` is the scope marker, and `Http`, `HttpCx`, `HttpHandler`, `Method` and `Response` come from `ulo_http`.
+
+A controller is three impls. `Construct` builds it, and its `dependencies` calls `d.mark::<Self>()` so that `wire()` knows the type is a controller. `impl Controller for X {}` is the mark and writes nothing else. `impl Handlers for X` declares the handlers in `mount`, which is where `#[handlers]` writes each handler. The transport's own crate provides the handler value:
 
 ```rust
+impl Construct for InvoiceController {
+    type Scope = Auto;
+
+    fn dependencies(d: &mut Dependencies) {
+        d.mark::<Self>();
+        d.field::<Dep<InvoiceService>>("invoices");
+    }
+
+    async fn construct(r: &Resolver<'_>) -> Result<Self, ConstructError> {
+        Ok(InvoiceController { invoices: r.dep::<InvoiceService>().await? })
+    }
+}
+
+/// What `#[controller]` writes beside the `Construct` impl: the mark of a controller.
+impl Controller for InvoiceController {}
+
 /// What `#[ulo_http::get("/")]` on `open` writes: one GET handler at `/`, named after the method.
-impl Controller for InvoiceController {
+impl Handlers for InvoiceController {
     fn mount(m: &mut Mount<'_>) {
         m.handler(HandlerSpec::<Http, _>::new("open", HttpHandler::new(Method::GET, open)).route("/"));
     }
@@ -91,6 +109,8 @@ async fn open(cx: HttpCx) -> Result<Response, BoxError> {
     Ok(controller.open().into_reply(&cx)?)
 }
 ```
+
+A controller registered with `m.provide::<X>()` instead of `m.controller::<X>()` is a `ControllerProvided` wiring error, since its handlers would never mount; `d.mark::<Self>()` is what lets `wire()` see that.
 
 ## What the macros lower to
 

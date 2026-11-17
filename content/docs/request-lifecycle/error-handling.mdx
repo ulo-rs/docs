@@ -3,13 +3,17 @@ title: Error Handling
 description: Classified domain errors, the problem-details body, and the error handlers that can claim, pass on or reshape an error.
 ---
 
-One error model serves every transport. A domain error says what kind of failure it is, the transport renders that kind its own way, and error handlers can intercept the error before it is rendered. The examples are `examples/15-http-requests` (classification and rendering) and `examples/16-http-enhancers` (error handlers).
+One error model serves every transport. A domain error, an error type of your own such as `NoteNotFound` below, says what kind of failure it is, the transport renders that kind its own way, and error handlers can intercept the error before it is rendered. The examples are `examples/15-http-requests` (classification and rendering) and `examples/16-http-enhancers` (error handlers).
 
 ## Classifying a domain error
 
 An error becomes part of the model by implementing `Classify`, usually with the derive. `#[classify(not_found)]` is the whole mapping:
 
 ```rust
+use std::fmt;
+
+use ulo_http::{Classify, Json, Path};
+
 #[derive(Debug, Classify)]
 #[classify(not_found)]
 pub struct NoteNotFound(pub u32);
@@ -29,7 +33,7 @@ fn find(&self, Path(id): Path<u32>) -> Found {
 }
 ```
 
-A handler returns `Result<V, E>` for any `E` that is `Classify` or converts into a `CallError`, and the error reaches the error handlers. The spelling of the return type decides nothing, so an alias such as `type Found = Result<Json<Note>, NoteNotFound>` works the same.
+A handler returns `Result<V, E>` for any `E` that is `Classify` or converts into a `CallError`, and the error reaches the error handlers. The spelling of the return type decides nothing, so an alias works the same: the `Found` above is `type Found = Result<Json<Note>, NoteNotFound>`.
 
 On an enum the attribute goes on each variant, or on the enum as the default for variants without one. A variant with no kind is a compile error.
 
@@ -52,6 +56,14 @@ The eleven kinds and what each renders as:
 WebSocket and RPC render a kind as an envelope `{ "kind", "message", "details" }`. `CallError::new(kind, message)` builds an error with no domain type behind it, and `CallError::unauthorized(challenge)` builds a 401 that carries its own `WWW-Authenticate` challenge. Without one the response carries the server's default, `Bearer` unless `Server::challenge(..)` set another.
 
 An error nothing classified, a plain `std::io::Error` for example, renders as `Internal` with its text withheld.
+
+### Overriding the status, close code or gRPC code
+
+The kind decides the rendering on every transport. Three extension traits on `CallError` replace the wire value on one transport and leave the kind, and so every other transport's rendering, unchanged:
+
+- `ulo_http::WithHttpStatus::with_http_status(StatusCode)` sets the HTTP status. `CallError::new(ErrorKind::Conflict, "the version changed").with_http_status(StatusCode::PRECONDITION_FAILED)` answers 412 and is still a `Conflict` elsewhere. Headers follow the status: a 401 carries `WWW-Authenticate`, and a 429 or 503 carries `Retry-After` from a `RetryAfter` detail. A status outside 400 to 599 is ignored and logged at `warn`.
+- `ulo_ws::WithCloseCode::with_close_code(CloseCode)` sets the close code of a refused WebSocket connect. A message handler's error still answers the envelope, whose `kind` the kind decides.
+- `ulo_grpc::WithGrpcCode::with_grpc_code(Code)` sets the gRPC status code.
 
 ### Message and details
 
@@ -90,7 +102,6 @@ An HTTP failure is an RFC 9457 document served as `application/problem+json`:
 
 `title` is the status's reason phrase, `status` the code, and `detail` the `public_message`. `details`, when the error carries any, is an extension member holding the typed entries. A validation failure names the field:
 
-{/* unverified: composed from the 422 test's asserted fields and FieldViolation's definition */}
 
 ```json
 {
@@ -119,6 +130,9 @@ pub trait ErrorHandler<T: Transport>: Send + Sync + 'static {
 This one answers a guard's refusal in its own words and hands every other error on:
 
 ```rust
+use ulo::{BoxError, Dep, ErrorHandler, GuardRejected, injectable};
+use ulo_http::{Http, HttpBody, HttpCx, Response, StatusCode};
+
 #[injectable]
 pub struct Refusals {
     trace: Dep<Trace>,
@@ -189,7 +203,7 @@ An error no handler claims is rendered by the transport:
 
 ## Panics
 
-A panic in a guard, an interceptor, the handler or an error handler is caught at its own stage and offered to the error handlers as `PanicRecovered`. The next request is served normally. The panic message is redacted before it reaches a handler, and an unclaimed panic renders a 500 that withholds it. `crates/ulo-http/tests/errors.rs` asserts that a handler's panic text never appears in the response and that the app keeps serving.
+A panic in a guard, an interceptor, the handler or an error handler is caught at its own stage and offered to the error handlers as `PanicRecovered`. The next request is served normally. The panic message is redacted before it reaches a handler, and an unclaimed panic renders a 500 that withholds it. The default panic hook prints the raw message to stderr before any of this runs; `ulo::panic::install_redacting_hook()` in `main` replaces it with one that prints the message redacted. `crates/ulo-http/tests/errors.rs` asserts that a handler's panic text never appears in the response and that the app keeps serving.
 
 A panic while the container builds an enhancer or the controller arrives as a lookup error rather than `PanicRecovered`; `is_panic` recognises both.
 

@@ -18,6 +18,12 @@ GraphQL in Ulo is an engine bound under one key and a module that serves it. The
 This is `examples/31-graphql`. The module binds the schema, the context type and the engine, and exports the engine so `GraphqlModule` can read it.
 
 ```rust title="examples/31-graphql/src/lib.rs"
+use async_graphql::{EmptySubscription, Schema};
+use ulo::module;
+use ulo_graphql::Engine;
+use ulo_graphql_async_graphql::AsyncGraphql;
+use ulo_graphql_http::{GraphqlConfig, GraphqlModule};
+
 pub type Api = Schema<Query, Mutation, EmptySubscription>;
 
 #[module(
@@ -50,6 +56,8 @@ The response is `{"data":{"greeting":"hello ulo"}}`.
 The second type parameter of `AsyncGraphql<Api, Gql>` is the schema's context. It is an ordinary injectable with execution scope, built once for each request:
 
 ```rust title="examples/31-graphql/src/lib.rs"
+use ulo::{Dep, injectable};
+
 /// Built once per GraphQL execution, so every field of one request reads the same `id`.
 pub struct Gql {
     pub id: u64,
@@ -66,6 +74,9 @@ impl Gql {
 Two fields of one request read the same instance, and the next request gets a new one. A resolver reads the context with `ctx.data::<Dep<Gql>>()`, and any other provider with `ulo_graphql_async_graphql::dep::<T>(ctx)`:
 
 ```rust title="examples/31-graphql/src/lib.rs"
+use async_graphql::Context;
+use ulo_graphql_async_graphql::dep;
+
 async fn notes(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<String>> {
     Ok(dep::<Notes>(ctx).await?.texts.lock().expect("the notes lock").clone())
 }

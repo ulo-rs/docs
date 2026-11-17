@@ -7,7 +7,7 @@ description: diesel-async pools for Postgres, MySQL and SQLite, and how a synchr
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo-db-diesel = { version = "0.1.0-alpha.2", features = ["sqlite"] }
+ulo-db-diesel = { version = "=0.1.0-alpha.3", features = ["sqlite"] }
 diesel = { version = "2", features = ["sqlite"] }
 diesel-async = { version = "0.9", features = ["sqlite"] }
 ```
@@ -15,6 +15,8 @@ diesel-async = { version = "0.9", features = ["sqlite"] }
 There is one feature per engine, `postgres`, `mysql` and `sqlite`, and none is on by default. The clients are `PgPool`, `MySqlPool` and `SqlitePool`, exported by the crate:
 
 ```rust title="examples/37-db-diesel/src/lib.rs"
+use ulo_db_diesel::{DieselModule, Sqlite, SqlitePool};
+
 m.import(DieselModule::<Sqlite>::from_config(&self.config, "database"));
 m.provide::<Counter>();
 ```
@@ -22,6 +24,11 @@ m.provide::<Counter>();
 A provider takes the pool and checks a connection out for diesel-async's `RunQueryDsl`:
 
 ```rust title="examples/37-db-diesel/src/lib.rs"
+use diesel::dsl::sql;
+use diesel::sql_types::BigInt;
+use diesel_async::RunQueryDsl;
+use ulo::{BoxError, Dep, injectable};
+
 #[injectable]
 pub struct Counter {
     pool: Dep<SqlitePool>,
@@ -64,13 +71,16 @@ The example reads `APP_DATABASE__URL` for a file and defaults to `:memory:` thro
 
 ## Migrations
 
-`DieselMigrations::new(embed_migrations!())` runs `diesel_migrations`, which takes no lock, under `ulo-db`'s [lock](/docs/database/migrations): `pg_advisory_lock` and `GET_LOCK` on a session of their own, and for a SQLite file an OS lock on `<file>.ulo-migrate.lock` beside it, which is left in place.
+`DieselMigrations::new(MIGRATIONS)`, with `MIGRATIONS` a `const` holding `embed_migrations!()`, runs `diesel_migrations`, which takes no lock, under `ulo-db`'s [lock](/docs/database/migrations): `pg_advisory_lock` and `GET_LOCK` on a session of their own, and for a SQLite file an OS lock on `<file>.ulo-migrate.lock` beside it, which is left in place.
 
-{/* unverified: the crate's own doc example, marked `ignore` because it needs diesel_migrations' embed_migrations!; no example runs Diesel migrations */}
+```rust
+use diesel_migrations::EmbeddedMigrations;
+use ulo_db_diesel::{DieselMigrations, DieselModule, Postgres};
 
-```rust title="crates/ulo-db-diesel/src/lib.rs"
+const MIGRATIONS: EmbeddedMigrations = diesel_migrations::embed_migrations!();
+
 m.import(DieselModule::<Postgres>::from_config(&config, "database")
-    .migrate(DieselMigrations::new(diesel_migrations::embed_migrations!())));
+    .migrate(DieselMigrations::new(MIGRATIONS)));
 ```
 
 ## Errors

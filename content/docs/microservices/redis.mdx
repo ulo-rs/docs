@@ -18,14 +18,13 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_redis::Redis::url("redis://cache:6379")));
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
 
 ```toml
-ulo-rpc-redis = { version = "0.1.0-alpha.2", features = ["tls"] }
+ulo-rpc-redis = { version = "=0.1.0-alpha.3", features = ["tls"] }
 ```
 
-{/* unverified: the dependency line is written from the crate's feature table */}
 
 ## One server instance for requests
 
-Pub/Sub has no competing mode. Every server instance subscribed to a pattern runs the handler for a request published to it, and the client keeps the first reply and drops the rest. The link declares that it does not deliver requests once, and a server mounting request handlers on it logs a warning. Run one server instance per request pattern. Events are by nature fan-out and reach every subscribed instance.
+Pub/Sub has no competing mode. Every server instance subscribed to a pattern runs the handler for a request published to it, and the client keeps the first reply and drops the rest. The link declares that it does not deliver once, and a server mounting request handlers or events left at the default on it logs a warning. Run one server instance per such pattern. An event declared `#[ulo_rpc::event("pattern", every_instance)]` reaches every subscribed instance, as Pub/Sub does.
 
 ## Behaviour
 

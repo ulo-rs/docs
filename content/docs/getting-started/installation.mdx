@@ -5,10 +5,10 @@ description: Dependency lines for a tokio or smol application, Rust versions per
 
 ## Where the crates come from
 
-`0.1.0-alpha.2` is the current release, on crates.io. Every `ulo-*` crate in one application names the same version, since the crates pin each other to an exact version.
+`0.1.0-alpha.3` is the current release, on crates.io. Every `ulo-*` crate in one application names the same version, since the crates pin each other to an exact version.
 
 ```toml
-ulo = "0.1.0-alpha.2"
+ulo = "=0.1.0-alpha.3"
 ```
 
 ## Rust versions
@@ -29,10 +29,10 @@ This is the dependency set of `examples/01-hello`, with the release version in p
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "0.1.0-alpha.2"
-ulo-http = "0.1.0-alpha.2"
-ulo-http-hyper = "0.1.0-alpha.2"
-ulo-runtime-tokio = "0.1.0-alpha.2"
+ulo = "=0.1.0-alpha.3"
+ulo-http = "=0.1.0-alpha.3"
+ulo-http-hyper = "=0.1.0-alpha.3"
+ulo-runtime-tokio = "=0.1.0-alpha.3"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -54,11 +54,11 @@ The smol application of `examples/22-http-on-smol` turns the `tokio` feature off
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "0.1.0-alpha.2"
-ulo-http = "0.1.0-alpha.2"
-ulo-http-hyper = { version = "0.1.0-alpha.2", default-features = false }
-ulo-listener-smol = "0.1.0-alpha.2"
-ulo-runtime-smol = "0.1.0-alpha.2"
+ulo = "=0.1.0-alpha.3"
+ulo-http = "=0.1.0-alpha.3"
+ulo-http-hyper = { version = "=0.1.0-alpha.3", default-features = false }
+ulo-listener-smol = "=0.1.0-alpha.3"
+ulo-runtime-smol = "=0.1.0-alpha.3"
 async-signal = "0.2"
 futures-util = "0.3"
 ```
