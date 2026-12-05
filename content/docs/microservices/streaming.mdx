@@ -3,7 +3,7 @@ title: Streaming
 description: Streamed requests, streamed replies and duplex calls, picked by the handler's signature, with the client calls and timeouts that go with them.
 ---
 
-The handler's signature picks the call shape. An `Inbound<T>` parameter is a streamed request. A stream return is a streamed reply. Both together are a duplex call. The shape is read from the types, so an alias or an `impl Stream` return counts. This page follows `examples/26-rpc-streams`.
+The handler's signature picks the call shape. An `Inbound<T>` parameter is a streamed request. A stream return is a streamed reply. Both together are a duplex call. The shape is read from the types, so an alias or an `impl Stream` return counts, and so does `Option<Inbound<T>>`. This page follows `examples/26-rpc-streams`.
 
 | Handler | Shape | Client call |
 | --- | --- | --- |
@@ -39,6 +39,15 @@ impl Streams {
 ```
 
 `Inbound<T>` is a stream of `Result<T, _>`: an item that does not decode, or a request that ends abnormally, arrives as an `Err`. A reply stream yields `Result<U, E>` items. An item that is an `Err` ends the stream with that error's kind. A stream of bare items is not an answer.
+
+A request that ends before `in_end` yields the items that had arrived and then one `Err`. The first two causes reach a handler that reads the request on a task of its own, since the call's end drops a handler that reads it itself:
+
+| Cause | Error |
+| --- | --- |
+| the caller left: its `cancel` arrived or its link lost it | `Cancelled` |
+| the server ended the call: the handler answered, the deadline passed, the drain ended it, or a reply frame failed to send for a fault on the server's side | `CallEnded` |
+| an item over `max_queued_bytes` on its own, or one the link refused for its size (the TCP link's `max_frame`) | `TooLarge`, answered `bad_request` with the reason `payload_too_large` |
+| more items or bytes unread than `max_queued_items` or `max_queued_bytes` | `Overflowed` or `OverflowedBytes`, answered `unavailable` with the reason `overflow` |
 
 A streamed reply ends cleanly with an `end` frame and ends with an error when an item is an `Err`, the call is cut off or the link is lost.
 
@@ -82,10 +91,10 @@ let total = client.send_stream::<_, i64>("stream.sum", items).timeout(Duration::
 
 ## Cancellation and backpressure
 
-Dropping a reply stream before it ends sends a `cancel` for the call, which cancels the handler's execution with the reason `ClientCancelled`. On the server a handler reading an `Inbound` sees the caller's `cancel` or a lost link the same way.
+Dropping a reply stream before it ends sends a `cancel` for the call, which cancels the handler's execution with the reason `ClientCancelled`. A link that loses the caller's connection cancels it with `Disconnected`, and a server whose own reply publish fails cancels it with `ReplyFailed`, which no answer follows. On the server a handler reading an `Inbound` sees the caller's `cancel` or a lost link as `Cancelled`.
 
 Queues are bounded by count and by bytes: the server holds up to `max_queued_items` unread items of one streamed request (1,024 by default) and `max_queued_bytes` of their encoded payloads (4 MiB). The client holds the same bounds on unread reply items per stream. The item past either limit ends that call with `unavailable` and the reason `overflow`. An item over the byte bound on its own ends the call with `bad_request` and the reason `payload_too_large`, since a retry sends the same item again. See [Server](/docs/microservices/server) and [Client](/docs/microservices/client).
 
 ## Links
 
-Every link except UDP carries all four shapes. A UDP server refuses a handler with a streamed shape at startup. A UDP client refuses `stream`, `send_stream` and `duplex` before any I/O with `Unimplemented` and the reason `shape_unsupported`. See [UDP](/docs/microservices/udp).
+Every link except UDP carries all four shapes. A JSON link refuses a handler taking `Inbound<Bytes>` or answering a stream of `Bytes` when the server prepares, and a client's `stream`, `send_stream` or `duplex` over `Bytes` items fails before any I/O with the reason `binary_unsupported` (see [Client](/docs/microservices/client)). A CBOR link carries them. A UDP server refuses a handler with a streamed shape at startup. A UDP client refuses `stream`, `send_stream` and `duplex` before any I/O with `Unimplemented` and the reason `shape_unsupported`. See [UDP](/docs/microservices/udp).

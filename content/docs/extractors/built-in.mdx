@@ -42,10 +42,12 @@ impl NotesController {
 | `Header<H>` | one typed header from the `headers` crate, such as `ulo_http::headers::UserAgent` | no |
 | `HeaderMap` | all the request headers | no |
 | `LastEventId` | the `Last-Event-ID` header an SSE client sends on reconnect; see [Streaming](/docs/techniques/sse) | no |
-| `HttpCx` | the call's context: head, method, URI, route, client address | no |
+| `HttpCx` | the call's context: head, method, URI, route, client address, and `client_ip()`, the client's address behind a trusted proxy | no |
 | `Host<T>` | a value a [middleware](/docs/request-lifecycle/middleware#handing-a-value-to-a-handler) put in the request | no |
 
-`Path<T>` is checked against its route at startup. A field the route does not name, a tuple of the wrong length, or a scalar on a route with other than one parameter is a startup error, not the first request's. A map, a `#[serde(flatten)]` struct and a hand-written `Deserialize` that calls `deserialize_any` ask for no names and are not checked.
+`Path<T>` is checked against its route at startup. A field the route does not name, a tuple of the wrong length, or a scalar on a route with other than one parameter is a startup error, not the first request's. `Option<Path<T>>` and `Valid<Path<T>>` are checked the same way. A map, a `#[serde(flatten)]` struct and a hand-written `Deserialize` that calls `deserialize_any` ask for no names and are not checked.
+
+A name written more than once in a query string or a form fills a `Vec` field with every value in the order written: `?tag=a&tag=b` reads as `tag: vec!["a", "b"]`. Into a field that is not a sequence a repeated name fails, `Malformed` for `Query` and `Mismatched` for `Form`, naming the field. `Query<Vec<(String, String)>>` takes every pair as written.
 
 ### Reading the body as it arrives
 
@@ -63,7 +65,7 @@ async fn count(&self, mut body: BodyStream) -> Result<String, BoxError> {
 }
 ```
 
-`next` comes from `futures_util::StreamExt`. A stream that passes the body limit fails with a 413-class `ExtractError::TooLarge` ([When extraction fails](#when-extraction-fails)).
+`next` comes from `futures_util::StreamExt`. Each item is `Result<Bytes, BoxError>`, the error a boxed `ExtractError` ([When extraction fails](#when-extraction-fails)). A stream that passes the body limit yields `TooLarge` and then ends. A read that fails yields `Cancelled` when the caller went away mid-body and `Malformed` otherwise.
 
 ### Forms
 
@@ -92,10 +94,17 @@ Every extractor fails with the same `ExtractError`, flat, each variant carrying 
 | `UnsupportedMediaType` | wrong `Content-Type` | 415, with `Accept` naming the media type expected |
 | `TooLarge` | over the body limit (`max_body`) | 413 |
 | `Invalid` | validation rules failed; see [Validation](/docs/extractors/validation) | 422 |
+| `Dependency` | a parameter read from the container failed; the kind is that of the lookup error it holds | 401, 403, 404 or another status, by that kind |
 | `BodyTaken` | a guard or interceptor took the body first | 500, message withheld |
 | `HostMissing` | no value for `Host<T>`; a deployment fault | 500, message withheld |
 | `Overflowed` | a streamed body's unread items passed the transport's bound | 503 |
 | `OverflowedBytes` | a streamed body's unread items passed the transport's byte bound | 503 |
+| `CallEnded` | a streamed body still being read when the server ended its call | 503 |
+| `Cancelled` | the caller went away while the parameter was read: it reset the stream or closed the connection before the last byte | 499, the status nginx logs; the caller reads no reply |
+
+A `Mismatched` message names the parameter, then the path of the value that failed, the kind of value found and what the type expected, as in ``"`body` does not fit the expected type: `age`: invalid type: string, expected u32"``. A `Malformed` message says where the syntax broke. Neither carries the input. The decoder's own error, whose text may quote the input, is held apart and reached only through `CallError::find` or `Redacted::downcast_ref`.
+
+`Dependency` is the route to a 401, 403 or 404 from a parameter: the parameter reads a container type whose constructor returns a `CallError` of that kind, and the failure takes its kind, message and challenge. No other variant classifies as `Unauthorized`, `Forbidden` or `NotFound`.
 
 What `examples/15-http-requests/tests/requests.rs` asserts:
 
@@ -105,7 +114,7 @@ What `examples/15-http-requests/tests/requests.rs` asserts:
 
 A `Query<T>` or `Path<T>` value that does not parse is 400 where a body that does not fit is 422: the query and the path are the request's target rather than its content.
 
-An error handler reaches the original failure with `err.downcast_ref::<CallError>()?.source_as::<ExtractError>()`.
+An error handler reaches the original failure with `err.downcast_ref::<CallError>()?.source_as::<ExtractError>()`, or with `CallError::find::<ExtractError>(&err)`, which also finds one the error holds further down its source chain. A `Cancelled` reaches the error handlers as a kind of its own, so a counter of bad requests can leave it out.
 
 ### `Option<T>`
 

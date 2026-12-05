@@ -14,15 +14,15 @@ ulo-grpc = "=0.1.0-alpha.3"
 ulo-runtime-tokio = "=0.1.0-alpha.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 futures-util = "0.3"
-# What the generated code names.
-prost = "0.14"
-tonic = { version = "0.14", default-features = false, features = ["channel", "codegen"] }
-tonic-prost = "0.14"
 
 [build-dependencies]
 ulo-build = "=0.1.0-alpha.3"
 ```
 
+
+The manifest names none of `prost`, `tonic` or `tonic-prost`: the generated code reaches them through `ulo_grpc`'s re-exports (`ulo_grpc::prost`, `ulo_grpc::tonic`), and code that calls a generated client names tonic's types from there, `ulo_grpc::tonic::transport::Channel`.
+
+`ulo-grpc` and `ulo-build` declare the caret range `0.14` for `tonic`, `tonic-prost`, `tonic-prost-build` and `prost`, never an exact pin, because an exact pin would conflict with a `tonic` dependency of your own. A new project resolves the newest 0.14.x on its first build and keeps its own lockfile after that. A tonic 0.15 is outside the range. The repository's CI builds against its lockfile with `--locked` on every pull request, and a scheduled job generates a gRPC client project against a fresh lockfile every Monday.
 
 ## 2. The contract
 
@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`ulo-build` runs tonic's code generator with a vendored `protoc`, so none needs installing. A `PROTOC` environment variable wins when set. It writes the messages, a client per service and, beside them, a marker type per method under a module named after the service: `pb::catalog::GetItem` and `pb::catalog::ListItems` here, next to `pb::catalog_client`. No server trait is generated.
+`ulo-build` runs tonic's code generator with a vendored `protoc`, so none needs installing. A `PROTOC` environment variable wins when set. It writes the messages, a client per service and, beside them, a marker type per method under a module named after the service: `pb::catalog::GetItem` and `pb::catalog::ListItems` here, next to `pb::catalog_client`. No server trait is generated. A service named after a Rust keyword gets its marker module as a raw identifier, `r#match`, and one named `Self`, `Super` or `Crate` gets a trailing `_`.
 
 `configure()` also takes `out_dir(..)`, `build_client(false)` and `file_descriptor_set_path(..)`, which [Operations](/docs/grpc/operations) uses for reflection.
 

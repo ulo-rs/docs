@@ -71,7 +71,7 @@ async fn avatar(&self, parts: Multipart) -> Result<Created<&'static str>, BoxErr
 | a form with no file | 400, with the handler's message |
 | a body that is not `multipart/form-data` | 415 |
 
-A declared `Content-Length` over the limit is refused as 413 before any part is read. A body that turns out longer than the limit while parts are read fails the `next_field` or `bytes` call with a `multer::Error`, and a handler that returns it with `?` answers 413 as well. Any other `multer::Error` returned that way, such as a broken boundary, answers 400.
+A declared `Content-Length` over the limit is refused as 413 before any part is read. A body that turns out longer than the limit while parts are read fails the `next_field` or `bytes` call with a `multer::Error`, and a handler that returns it with `?` answers 413 as well. A caller that went away mid-body, by resetting the stream or closing the connection, ends the read as `ExtractError::Cancelled`, which reaches the error handlers as kind `Cancelled`, status 499. Any other `multer::Error` returned that way, such as a broken boundary, answers 400.
 
 ## Where the limit is read
 

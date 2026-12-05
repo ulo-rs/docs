@@ -8,8 +8,8 @@ A failure is raised at the earliest point that can see it. A type-local mistake 
 Three rules hold across the error types:
 
 - `wire()` collects. It runs every pass and returns every failure in one `WiringErrors`. A missing binding does not hide an unrelated cycle. A step that depends on a missing piece skips only the affected edges.
-- Every public error type is `#[non_exhaustive]`. A variant added to an enum breaks no caller that matches on it, and a field added to a struct breaks no caller that destructures it.
-- An error the core did not create itself, from user code, an integration or a transport, passes through one redaction function before a core error type stores it, and is stored as a `Redacted`. `Display` and `Debug` write the redacted text and `source()` is `None`. The original is reached through `Redacted::downcast_ref` and `into_inner`. The function replaces every `Secret` registered with the graph and, as a backstop, strips the userinfo from anything shaped like a URL.
+- Every public error enum, and every public error struct with no private field, is `#[non_exhaustive]`, and so is each struct variant of an error enum and of every enum an error holds. A variant added to an enum breaks no caller that matches on it, and a field added to a struct or variant breaks no caller that destructures it, so a pattern on a variant ends in `..`. Outside the crate the types are built through constructors, such as `ExtractError::missing(param)`. The exceptions are `Cut`, `TaskEnd`, `TrySendError` and `EndStream`, closed by design and listed in `ci/closed-errors.txt`; of the four, `TaskEnd` alone does not implement `Error`.
+- An error the core did not create itself, from user code, an integration or a transport, passes through one redaction function before a core error type stores it, and is stored as a `Redacted`. `Display` and `Debug` write the redacted text and `source()` is `None`. The original is reached by reference through `Redacted::downcast_ref` and `Redacted::original`, and its `Display`, `Debug` and `source()` chain print what the redaction replaced. The function replaces every `Secret` registered with the graph and, as a backstop, strips the userinfo from anything shaped like a URL. A transport sends an error's message and every string of its details through the same function before they reach the caller; on gRPC this covers a bare `tonic::Status`, and its metadata is not redacted.
 
 The core and the macros do not panic or exit. A panic in user code is caught at a poll boundary and reported as a value, unless the binary is built with `panic = "abort"`.
 
@@ -19,7 +19,7 @@ The core and the macros do not panic or exit. A panic in user code is caught at 
 | --- | --- | --- | --- |
 | compile | the macros, rustc | diagnostics, below and on [Macros](/docs/api-reference/macros) | |
 | `wire()` | `AppBuilder::wire`, `TestApp::wire` | `StartupError::Wiring(WiringErrors)` | every failure at once |
-| `connect()` | `App<Wired>::connect` | `StartupError::Connect(ConnectError)` | the first failure stops the walk |
+| `connect()` | `App<Wired>::connect` | `StartupError::Connect { error, teardown }` | the first failure stops the walk, and the destroy hooks run for what had initialized |
 | `listen()` | `App<Connected>::listen` | `StartupError::Configure(ConfigureErrors)`, then `StartupError::Bind` | `prepare` on every server before any bind |
 | a call | `get`, `execute`, `Resolver`, `ModuleRef` | `LookupError`, `Closed` | |
 | a call's pipeline | a transport's `dispatch` | `GuardRejected`, `PanicRecovered`, then the error handlers | |
@@ -31,19 +31,19 @@ The core and the macros do not panic or exit. A panic in user code is caught at 
 ```rust
 pub enum StartupError {
     Wiring(WiringErrors),
-    Connect(ConnectError),
+    Connect { error: Box<ConnectError>, teardown: Vec<ShutdownFailure> },
     Configure(ConfigureErrors),
     Bind { transport: TypeName, source: Redacted },
 }
 ```
 
-Returned by `wire`, `connect` and `listen`. `Bind` is a transport's own error, or the core's `RuntimeMissing`. `source.downcast_ref::<RuntimeMissing>()` tells a misconfigured app from a port already taken. A bind that fails closes the transports already bound before it returns, so a refused app has no open sockets.
+Returned by `wire`, `connect` and `listen`. `Bind` is a transport's own error, or the core's `RuntimeMissing`. `source.downcast_ref::<RuntimeMissing>()` tells a misconfigured app from a port already taken. `Connect` holds the walk's failure boxed in `error`, and `teardown` holds the failures the destroy hooks recorded while running for what had initialized, empty when they recorded none. A pattern binds `error` and matches `*error`, since stable Rust has no pattern through a `Box`. A bind that fails closes the transports already bound before it returns, so a refused app has no open sockets.
 
 ```rust
 pub fn is_permanent(error: &StartupError) -> bool;
 ```
 
-Whether retrying this start, with this configuration on this runtime, cannot succeed. `Wiring` is always permanent. `Connect`, `Configure` and `Bind` are permanent when a `Permanent` marker is found under them, and `Bind` carrying `RuntimeMissing` is permanent too. An integration marks a failure with `Err(Permanent::new(e).into())`. A readiness attempt whose error is permanent ends the check at once, with no further attempt and no backoff. A timeout, a refused connection and a port already taken are retryable. `main` uses `is_permanent` to tell a start worth retrying from one that is not.
+Whether retrying this start, with this configuration on this runtime, cannot succeed. `Wiring` is always permanent. `Connect` (read through `error` alone), `Configure` and `Bind` are permanent when a `Permanent` marker is found under them, and `Bind` carrying `RuntimeMissing` is permanent too. An integration marks a failure with `Err(Permanent::new(e).into())`. A readiness attempt whose error is permanent ends the check at once, with no further attempt and no backoff. A timeout, a refused connection and a port already taken are retryable. `main` uses `is_permanent` to tell a start worth retrying from one that is not.
 
 ## Wiring errors
 
@@ -86,9 +86,10 @@ Each failure is also data. The example matches `WiringError::DuplicateBinding { 
 | `NestedKeyed { module, outer, inner }` | ``M is keyed twice, by `inner` and then by `outer` `` | key a module once, with the qualifier its importers read |
 | `DuplicateSetting { setting, module, first, second }` | ``the setting `s` is written twice in the settings of M`` | write each setting name once; a module appending its settings to an adapter's or an exporter's cannot reuse one of theirs |
 | `DifferingSettings { module, first, second, settings }` | ``two registrations of M differ in `name` `` | an equal identity is one module; write the same settings at both imports, or key one |
+| `RegisteredTwice { module, first, second }` | ``M is registered twice, and its fields are not its identity`` | a module declared `#[module(identity = type)]` that has fields is registered once, since two registrations of its type would be one module with the second's fields unused; give it an identity (`Eq + Hash + Clone` fields, or `settings()`) to share it |
 | `ExportNotBound { module, key, imported, near, at }` | ``export of `K` from M, which M does not bind`` | bind it there, or `reexport` it when an import provides it |
 
-`DifferingSettings` names both sites as `ModuleSite`s (`Root`, `Import { importer, at }`, `Load { at }`) and each differing setting with both values after redaction. Modules that import one another, directly or through other modules, wire, because an import decides what a module sees and orders nothing. A cycle that blocks construction is a `Cycle` in pass 4. A module importing an identity equal to its own is reported as the `ImportCycle` alone, whatever settings that import carries.
+`DifferingSettings` and `RegisteredTwice` name both sites as `ModuleSite`s (`Root`, `Import { importer, at }`, `Load { at }`) and each differing setting with both values after redaction. Modules that import one another, directly or through other modules, wire, because an import decides what a module sees and orders nothing. A cycle that blocks construction is a `Cycle` in pass 4. A module importing an identity equal to its own is reported as the `ImportCycle` alone, whatever settings that import carries.
 
 ### Pass 2: bindings
 
@@ -127,15 +128,18 @@ Test-only variants, from `TestApp`:
 | --- | --- | --- |
 | `Missing { key, consumer, module, near }` | ``missing dependency `K` `` with `needed by C (field `f`) in M` | import a module that exports it, or provide it in the module |
 | `Ambiguous { key, consumer, module, sources }` | ``ambiguous dependency `K` in M`` | one `exported by X (file:line)` line per source |
+| `NotImported { key, consumer, module, import }` | ``C needs `I` imported`` | the key is one a module the application imports binds, such as `ulo_ws::WsModule::for_root()` for a WebSocket gateway on the HTTP server's port; add `I` to the `imports` of a module of the application |
 | `ControllerRead { controller, consumer, module, controller_module }` | ``the controller `C` in M is read by X in N`` | a controller is the edge of the application, reached by its transport alone; move the shared logic into a provider both can read |
 
-`Missing` carries `near` when the key differs from a bound key only by a trailing `+ Send + Sync`: `dyn Repo` and `dyn Repo + Send + Sync` are distinct `TypeId`s, and this is the one place the mismatch is visible. The help line then reads `M exports `dyn Repo + Send + Sync`; the injection point reads `dyn Repo``. `ControllerRead` covers a construction, an optional read, a hook, a readiness check, an alias, a module hook and an enhancer closure. A controller reading a controller, a handler parameter and a runtime `app.get::<Ctl>()` are not checked.
+`Missing` carries `near` when a bound key is spelled like the missing one: equal up to a trailing `+ Send + Sync`, equal in its last path segment (`a::Config` beside `b::Config`), or equal in its full name, one type from two versions of its crate. `dyn Repo` and `dyn Repo + Send + Sync` are distinct `TypeId`s, and this is the one place the mismatch is visible. The help line then reads ``M exports `dyn Repo + Send + Sync`; the injection point reads `dyn Repo` ``. For two versions of one crate it says so and points at `cargo tree -d`. `ControllerRead` covers a construction, an optional read, a hook, a readiness check, an alias, a module hook and an enhancer closure. A controller reading a controller, a handler parameter and a runtime `app.get::<Ctl>()` are not checked.
 
 ### Pass 4: cycles
 
 | Variant | Headline |
 | --- | --- |
-| `Cycle { path }` | `dependency cycle: A → B → A`, followed by one ``` `K` in M ``` line per step |
+| `Cycle { path }` | `dependency cycle: A → B → A`, followed by one ``` `K` in M ``` line per step and a help line |
+
+The help line suggests removing one of the reads, or reading one of them through `ModuleRef` when it is used rather than at construction: `get` for one binding, `execute` and `exec.resolver().many()` for a collection. A collection and a factory closure are edges like any other read, so neither breaks a cycle.
 
 ### Pass 5: scopes
 
@@ -143,9 +147,9 @@ Test-only variants, from `TestApp`:
 | --- | --- | --- |
 | `ScopeViolation { binding, declared, by_closure, controller, module, path }` | ``scope violation: singleton `S` in M depends on per-execution data`` | declare the type `#[injectable(execution)]`, or inject a factory. For a controller (`controller` is `true`) the help leads with removing `singleton`, since an `Auto` controller is built per call when it needs to be, and adds that `#[controller(execution)]` builds it per call whatever it reads. An `Auto` provider reads ``scope violation: `S` in M is a provider, so a singleton, and depends on per-execution data``. The hint names `#[injectable(execution)]` for a type, `#[controller(execution)]` for a controller and `with(execution)` or `.execution(..)` for a closure. |
 | `HooksOnPerExecution { binding, module }` | ``lifecycle hooks on `S` in M, which the scope pass inferred per-execution`` | hooks run on singletons only; a closure hook or `.ready(..)` counts as a hook |
-| `ClosureScopeViolation { closure, transport, role, path, at }` | `scope violation: <closure> (Http), declared by closure as a singleton, depends on per-execution data` | an enhancer a handler declares as an explicit singleton closure; drop the scope or write `with(execution)` |
+| `ClosureScopeViolation { closure, module, transport, role, path, at }` | `scope violation: <closure> in M (Http), declared by closure as a singleton, depends on per-execution data` | an enhancer a handler declares as an explicit singleton closure; drop the scope or write `with(execution)` |
 | `ClosureNeedsExecution { closure, path, at }` | `<closure> reads per-execution data` | a hook, readiness, module-hook or metadata closure runs where no execution exists; read singletons there, or take `ModuleRef` and open an execution with `execute` |
-| `InputNotSeeded { handler, transport, input, seeder, steps }` | ``input `K` is seeded by Http, read on a path from the Rpc handler C::h`` | read it as `Option<Dep<K>>` where the path is shared across transports |
+| `InputNotSeeded { handler, module, transport, input, seeder, steps }` | ``input `K` is seeded by Http, read on a path from the Rpc handler C::h in M`` | read it as `Option<Dep<K>>` where the path is shared across transports |
 
 `ScopeViolation` prints the dependency path that introduces the execution dependency, each step as it reads, for instance `Directory → Session (execution)`.
 
@@ -157,7 +161,7 @@ Test-only variants, from `TestApp`:
 | `BackoffWithoutTimer { binding, at }` | ``readiness `.backoff` of `B` waits between attempts on a `Timer`, and the app has none`` | set a timer, or remove `.backoff(..)` |
 | `KnobWithoutTimer { knob }` | ``` `knob` is set on an app with no `Timer` ``` | every timing knob is timed by the `Timer` |
 | `ZeroBound { item, binding, module, at }` | `a zero bound on the <item> of <owner> would end it before it starts` | write `.unbounded()` or give it a duration above zero |
-| `ZeroDefault { knob, at }` | ``` `construct_timeout` is zero, which would end every item left at its default before it starts ``` | write `.unbounded()` on the items, or give the knob a duration above zero |
+| `ZeroDefault { knob, at }` | ``` `construct_timeout` is zero, which would end every item left at its default before it starts ``` (or `hook_timeout`, whichever `knob` names) | write `.unbounded()` on the items, or give the knob a duration above zero |
 
 `ZeroBound`'s item is a `BoundItem`: `Construction`, `ReadinessWhole`, `ReadinessAttempt` or `Hook(HookKind)`. Each report points at the call that wrote the wait; a trait const's `After(..)` names the registration that brought the type in.
 
@@ -165,8 +169,11 @@ Test-only variants, from `TestApp`:
 
 ```rust
 pub enum ConnectError {
+    #[non_exhaustive]
     Construct { key: KeyName, module: ModuleName, reason: FailureReason },
+    #[non_exhaustive]
     Readiness { key: KeyName, module: ModuleName, attempts: u32, reason: FailureReason },
+    #[non_exhaustive]
     Hook { hook: HookKind, key: KeyName, reason: FailureReason },
 }
 
@@ -196,7 +203,7 @@ One `FailureReason` serves every place a hook, a construction, a readiness check
 
 `Display` texts: `failed to construct `K` in M: reason`; `readiness check of `K` in M failed after N attempts: reason`; `` `OnModuleInit` hook of `K` failed: reason ``. A reason prints as `panicked: message`, `timed out after 10s (its own bound)`, or `skipped: `shutdown_timeout` had expired`.
 
-A bound the `Timer` refuses (a runtime that has shut down) is `Errored` holding a `Permanent` `RuntimeShutDown`, at every site. The first failure during `connect` stops the walk and drops the app: singletons already built run no destroy hook, and their resources release as the instances drop. What an init hook did outside the process, such as a registration with service discovery, is not undone.
+A bound the `Timer` refuses (a runtime that has shut down) is `Errored` holding a `Permanent` `RuntimeShutDown`, at every site. The first failure during `connect` stops the walk. The `OnModuleDestroy` hooks of every binding and module that had initialized then run in the reverse of their startup order, each under its own bound and the whole under a `shutdown_timeout` cap, and the app is dropped. A binding with an init hook has initialized once the hook completes, one with none once it is built and checked, and a module with none once every singleton it registers has initialized. No `BeforeApplicationShutdown` or `OnApplicationShutdown` hook runs, since the app never served. A destroy hook that panics, times out or is skipped, or a closure hook whose read fails, is recorded in `StartupError::Connect { teardown }` beside the walk's own failure in `error`, and `Display` writes the failure followed by a line counting the teardown's failures and one line per failure. `is_permanent` and `is_panic` read `error` alone. What an init hook did outside the process, such as a registration with service discovery, is not undone.
 
 A readiness check that does not pass reports the last attempt's reason, or the whole-check `TimedOut { limit: Item }`. A check that ran out of retries on errors reports `Errored` holding the last attempt's error.
 
@@ -204,7 +211,7 @@ A readiness check that does not pass reports the last attempt's reason, or the w
 pub enum LoadError {
     Closed(Closed),
     Wiring(WiringErrors),
-    Connect(ConnectError),
+    Connect { error: Box<ConnectError>, teardown: Vec<ShutdownFailure> },
     Refused(LoadRefusal),
 }
 
@@ -217,7 +224,7 @@ pub enum LoadRefusal {
 }
 ```
 
-`AppHandle::load` wires a module against the frozen graph, so its wiring errors are the ones above, and connects it through its own readiness checks and hooks. `LoadRefusal` names what the frozen graph cannot take: controllers (`cannot load M: it declares controllers, and routes are already bound`), module metadata such as middleware, contributions to a collection the module does not introduce, global exports, and execution inputs. Loading the same identity twice returns the existing handle when the settings are equal, and `LoadError::Wiring` holding `DifferingSettings` when they differ. A failed `load` restores the base graph and removes the singletons it built.
+`AppHandle::load` wires a module against the frozen graph, so its wiring errors are the ones above, and connects it through its own readiness checks and hooks. `LoadRefusal` names what the frozen graph cannot take: controllers (`cannot load M: it declares controllers, and routes are already bound`), module metadata such as middleware, contributions to a collection the module does not introduce, global exports, and execution inputs. Loading the same identity twice returns the existing handle when the settings are equal, `LoadError::Wiring` holding `DifferingSettings` when they differ, and `LoadError::Wiring` holding `RegisteredTwice` for a `#[module(identity = type)]` module that has fields. A failed `load` runs the destroy hooks of what it initialized, records their failures in `teardown` as `StartupError::Connect` does, restores the base graph and removes the singletons it built.
 
 ```rust
 pub struct Shutdown {
@@ -232,7 +239,7 @@ pub struct ShutdownError {
 }
 
 pub enum ShutdownFailure {
-    Hook { hook: HookKind, key: KeyName, reason: FailureReason },
+    Hook { hook: HookKind, key: KeyName, reason: Box<FailureReason> },
     Close { transport: TypeName, reason: FailureReason },
     Dropped,
     Serve { transport: TypeName, end: ServeEnd },
@@ -245,7 +252,7 @@ pub enum ServeEnd {
 }
 ```
 
-`serve` and `close` return `Result<Shutdown, ShutdownError>`. `abandoned` counts executions still alive at the drain's end; `terminal_skipped` counts the terminal executions, a connection's cleanup, refused or abandoned. `ShutdownError` is `Clone` with its contents behind an `Arc` because one outcome has several receivers: `serve` and every `close` caller. A transport whose `serve` ends while the app runs starts the shutdown, and its failure is listed first as `ShutdownFailure::Serve` under the signal ``transport `name` failed: reason`` or ``transport `name` stopped serving``. `Dropped` is what a `close` on a kept handle answers once a drop has released the servers before the close step ended; it runs no step.
+`serve` and `close` return `Result<Shutdown, ShutdownError>`. `abandoned` counts executions still alive at the drain's end, an execution with no committed answer included; `terminal_skipped` counts the terminal executions, a connection's cleanup, refused or abandoned. `ShutdownError` is `Clone` with its contents behind an `Arc` because one outcome has several receivers: `serve` and every `close` caller. A transport whose `serve` ends while the app runs starts the shutdown, and its failure is listed first as `ShutdownFailure::Serve` under the signal ``transport `name` failed: reason`` or ``transport `name` stopped serving``. `Dropped` is what a `close` on a kept handle answers once a drop has released the servers before the close step ended; it runs no step.
 
 ## Startup configuration
 
@@ -257,9 +264,9 @@ pub struct PreparePanicked { pub message: Redacted }
 pub struct PrepareError { /* .. */ }
 ```
 
-`listen()` calls `prepare` on every queued server and collects every failure into one `ConfigureErrors` before any server binds, so a configuration error is always reported before a port conflict. A server whose failure names types answers a `PrepareError`, whose text the report writes with full paths where two names collide. A `PrepareError` lists `PrepareEntry` values, each naming the types involved, the line that declared the item and the route scopes concerned. A refusal of something that would never run carries an `Unreached` reason, read with `PrepareEntry::reason`: `NoRoute`, `HealthOnly { service }`, `EmptyScope`, `RawGateway` or `BackslashSegment`. A `prepare` that panics is caught and becomes that server's entry, with a `PreparePanicked` as its `source` (`` `prepare` panicked: message ``). The other servers still prepare and nothing binds.
+`listen()` calls `prepare` on every queued server and collects every failure into one `ConfigureErrors` before any server binds, so a configuration error is always reported before a port conflict. A controller or gateway whose transport has no bound server is refused as one more entry: ``the controller `C` of module M, registered at file:line, has `Http` handlers, and the app binds no `Http` server``. `AppBuilder::unserved::<T>()` passes the controllers of transport `T` for a binary that serves none, as when two binaries share one module set; `unserved::<Ws>()` passes gateways on the HTTP server's port and on their own port alike. An app that never calls `listen()` needs neither. A server whose failure names types answers a `PrepareError`, whose text the report writes with full paths where two names collide. A `PrepareError` lists `PrepareEntry` values, each naming the types involved, the line that declared the item and the route scopes concerned. A refusal of something that would never run carries an `Unreached` reason, read with `PrepareEntry::reason`: `NoRoute`, `HealthOnly { service }`, `EmptyScope`, `RawGateway` or `BackslashSegment`. A `prepare` that panics is caught and becomes that server's entry, with a `PreparePanicked` as its `source` (`` `prepare` panicked: message ``). The other servers still prepare and nothing binds.
 
-`RuntimeMissing` prints ``transport `T` is bound on an app with no `Runtime`; set one with `.runtime(..)`, which sets the app's timer too``. A `.timer(..)` alone does not satisfy it.
+`RuntimeMissing` prints ``transport `T` is bound on an app with no `Runtime`; set one with `.runtime(..)`, which supplies the app's clock when none was given``. A `.timer(..)` alone does not satisfy it.
 
 ## Lookup, execution and construction
 
@@ -273,8 +280,9 @@ pub enum LookupError {
     ExecutionEnded { key: KeyName },
     Ambiguous { key: KeyName, sources: Vec<ModuleName> },
     AmbiguousModule { module: &'static str, candidates: Vec<ModuleName> },
-    Construct { key: KeyName, reason: FailureReason },
+    Construct { key: KeyName, reason: Box<FailureReason> },
     Closed { key: KeyName },
+    Reentrant { key: KeyName, reader: Box<KeyName> },
 }
 
 pub enum LookupKind {
@@ -297,6 +305,7 @@ pub enum LookupKind {
 | `AmbiguousModule` | ``` `M` is ambiguous between .. ``` | `module::<M>()` over several configurations of `M`; name one with `module_keyed` or `module_of` |
 | `Construct` | ``building `K` inside the call failed: reason`` | an execution-scoped or transient build that failed, panicked or timed out |
 | `Closed` | ``` `K` is a singleton, and the application has begun destroying its singletons ``` | a singleton lookup from the first destroy hook on |
+| `Reentrant` | ``` `R` read `K` while `K` was being built: a `ModuleRef` or `ExecutionRef` read during `K`'s construction led back to it ``` | a `ModuleRef` or `ExecutionRef` read during the construction of an execution-scoped or transient `K` that leads back to `K`, which `wire()` cannot follow; `reader` is the construction that read it |
 
 ```rust
 pub enum ConstructError {
@@ -358,6 +367,7 @@ pub enum ErrorKind {
     Unavailable,
     Unimplemented,
     Internal,
+    Cancelled,
 }
 
 pub enum ExtractError {
@@ -372,10 +382,12 @@ pub enum ExtractError {
     BodyTaken { param: &'static str, extractor: &'static str },
     Overflowed { param: &'static str, limit: u64 },
     OverflowedBytes { param: &'static str, limit: u64 },
+    CallEnded { param: &'static str },
+    Cancelled { param: &'static str, source: Redacted },
 }
 ```
 
-`ErrorKind::as_str` gives the WebSocket and RPC envelope's `kind`: `bad_request`, `not_found` and so on. An `ExtractError` implements `Classify`: `BadRequest` for most, `Unprocessable` for `Invalid` and `Mismatched`, `Unavailable` for `Overflowed` and `OverflowedBytes`, and `Internal` with the message withheld for `HostMissing` and `BodyTaken`, which are deployment faults. `TooLarge` is a bound on one body or item: an HTTP body, a gRPC message, or an RPC streamed request's item over the link's `max_queued_bytes` on its own, which classifies as `BadRequest`. `Overflowed` and `OverflowedBytes` are a streamed request's items arriving faster than the handler reads them, past the count bound or the byte bound, and end the stream. `Dependency` carries the `LookupError` of a container-read parameter that failed. `PreDispatch` is a panic in a transport's pre-dispatch stage, a middleware or a tower layer. An error handler reshapes one with `err.downcast_ref::<CallError>()?.source_as::<ExtractError>()`. HTTP adds the statuses 413 and 415 from `TooLarge` and `UnsupportedMediaType`.
+`ErrorKind::as_str` gives the WebSocket and RPC envelope's `kind`: `bad_request`, `not_found` and so on. `Cancelled` is a caller that went away before the call completed: gRPC `CANCELLED` and HTTP 499. A departed caller reads no reply, so the kind serves the error handlers, the logs and the counters. An `ExtractError` implements `Classify`: `BadRequest` for most, `Unprocessable` for `Invalid` and `Mismatched`, `Unavailable` for `Overflowed`, `OverflowedBytes` and `CallEnded`, `Cancelled` for `Cancelled`, and `Internal` with the message withheld for `HostMissing` and `BodyTaken`, which are deployment faults. `TooLarge` is a bound on one body or item: an HTTP body, a gRPC message, or an RPC streamed request's item over the link's `max_queued_bytes` on its own, which classifies as `BadRequest`. `Overflowed` and `OverflowedBytes` are a streamed request's items arriving faster than the handler reads them, past the count bound or the byte bound, and end the stream. `CallEnded` is a streamed request still being read when the server ended its call, before the caller's last item: a handler that answered and left the body to a task of its own, the call's deadline or the drain. The stream yields the items that had arrived and then this as its last item. `Cancelled` is the caller going away while the parameter was read, and its `source` is the transport's read error, or on RPC how the caller left. `Dependency` carries the `LookupError` of a container-read parameter that failed and classifies as the error it holds. `DispatchStage::PreDispatch` is a panic in a transport's pre-dispatch stage, a middleware or a tower layer. An error handler reshapes an `ExtractError` with `CallError::find::<ExtractError>(err)`, which looks for the type through a `CallError`'s source, through a bare error, and inside the `Redacted` held by `Malformed`, `Mismatched` and `Cancelled`, to 32 levels; `err.downcast_ref::<CallError>()?.source_as::<ExtractError>()` reaches the direct source only. `CallError::with_message(text)` rewords what the client reads and keeps the kind, details, challenge, per-transport status overrides and source. HTTP adds the statuses 413 and 415 from `TooLarge` and `UnsupportedMediaType`, and 499 for `Cancelled`. `ulo_http::status_for(kind)` returns the status of a kind, for a handler that rebuilds an error by hand. The variants are built with constructors: `ExtractError::missing(param)`, `malformed(param, source)`, `too_large(param, limit)` and one per variant.
 
 ## Compile-time diagnostics
 
@@ -394,8 +406,9 @@ The macros raise `syn::Error`s spanned on the offending token and emit one asser
 | a second bound on one binding-handle item | typed binding handle | E0599: the method `timeout` or `unbounded` exists for struct `Handle<..>`, but its trait bounds were not satisfied |
 | a key written as a string | `Key` is built from types | E0061: this method takes 0 arguments but 1 argument was supplied |
 | `#[handlers]` on a type that is not a `#[controller]` | `Controller` bound on `Handlers` | ``` `X` is not a controller ```; write `#[controller]` on `X` |
-| a `#[controller]` type with no `#[handlers]` impl, or an `#[injectable]` type under `controllers` | `Handlers` bound | ``` `X` is not a controller with handlers ```; a controller is declared with `#[controller]`, and its handlers with `#[handlers]` |
+| a `#[controller]` type with no `#[handlers]` impl, or an `#[injectable]` type under `controllers` | `Handlers` bound, at the module that lists it or the `m.controller::<X>()` call; the attribute itself compiles, and `m.controller_with::<X>(\|mount\| ..)` needs no `Handlers` impl | ``` `X` is not a controller with handlers ```; a controller is declared with `#[controller]`, and its handlers with `#[handlers]` |
 | a controller listed under `providers` | `ControllerNotAProvider` bound | ``` `X` is a controller, listed under `providers` ```; a controller goes under `controllers` |
+| `#[derive(Classify)]` on a type without `Error` | `ErrorBounds` bound | ``` `#[derive(Classify)]` needs `X` to implement `std::error::Error` and be `Send + Sync + 'static` ```; derive `Display` and `Error` with thiserror |
 | `Dep<T>` with `T` not `Send + Sync` | auto-trait bounds | rustc's own message, with no Ulo note |
 | a constructor that is not `Send` | generated impl | `future cannot be sent between threads safely` |
 | `into` over a `Meta` type | contribution-key bound | ``` `PreDispatch` is module metadata, not a contribution key ``` |

@@ -15,19 +15,27 @@ Each frame is a 4-byte big-endian length followed by the frame. Calls are multip
 
 | Method | Effect |
 | --- | --- |
-| `Tcp::new(endpoint)` | text, a `SocketAddr` or an `Endpoint`. A server may listen on an inherited socket |
+| `Tcp::new(endpoint)` | text (`10.0.0.5:7000`, `[::1]:7000` or a host name and port such as `billing:7000`), a `SocketAddr` or an `Endpoint`. A server may listen on an inherited socket |
 | `tls(Tls)` | TLS on the server's endpoint, loaded when the server prepares, with no ALPN. `Tls` is `ulo_net::Tls` |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
-| `max_frame(bytes)` | the largest frame read or written. 1 MiB unset. A server holds the request frame of each call it admits, so its memory for frames is bounded by this times `max_inflight`, 1 GiB at the defaults. A payload larger than the limit needs `max_frame` raised on the server's link and the client's. Zero is refused |
+| `max_frame(bytes)` | the largest frame read or written. 1 MiB unset. A server holds the request frame of each call it admits, so its memory for frames is bounded by this times `max_inflight`, 1 GiB at the defaults. A payload larger than the limit needs `max_frame` raised on the server's link and the client's. Zero is refused, and so is a value below the size of the `payload_too_large` answer the server must be able to write (246 bytes in JSON, 198 in CBOR at a three-digit limit) |
+| `idle_timeout(Bound)` | how long a server connection stays open idle. 60 seconds at `Bound::Default`, no limit at `Bound::Unbounded`. A connection is idle while it holds no call in flight and no frame is read whole from it or written whole to it, and a TLS handshake is bounded the same way. `Bound::After(Duration::ZERO)` is refused. A client's connections have no idle timeout |
+| `max_connections(Count)` | the most connections a server holds open at once. No limit at `Count::Default` and `Count::Unlimited`. At the bound the server accepts no connection until one stops being read, and later arrivals wait in the listener's backlog. `Count::Max(0)` is refused |
 | `with_handle(Handle)` | the tokio runtime for the link's sockets and tasks, when it is built outside one |
 
 ## A frame over the limit
 
-Of a larger frame the server reads the length prefix and the first 4 KiB, and the connection then ends. When the frame's leading bytes name a request, a streamed request's `open` or an item of a streamed request in flight, the server first answers that call `BadRequest` with the reason `payload_too_large`. A frame whose leading bytes name no call closes the connection with no answer.
+The server reads a larger frame to its declared end and drops it, scanning the first 4 KiB for the call it names, and then reads the next frame, so the connection stays open. When the leading bytes name a request, a streamed request's `open` or an item of a streamed request in flight, that call is answered `BadRequest` with the reason `payload_too_large`. A frame whose leading bytes name no call is dropped with no answer.
+
+## Flow control and idle connections
+
+A server reads a connection's next frame only while that connection's writer has room, so a peer that reads none of its replies stalls its own requests and grows no server memory. A connection is also idle when its writer has held a frame for the `idle_timeout` without writing it whole. Its calls are then cancelled `Disconnected`.
+
+At the idle expiry the server sends `goaway`, shuts its half once what was queued is written, and reads and discards what the peer still sends for two seconds. `RpcClient` reads the `goaway` and connects again for its next call. A request written before the client read the `goaway` fails `unavailable` with nothing run for it.
 
 ## Client limits
 
-A client connects to an IP address and port such as `10.0.0.5:7000`. The link resolves no host name, and a client given a host name is refused where it takes the link (`RpcClient::new` or `connect`). The client speaks plain TCP: a client built over a link with `tls` set is refused. TLS protects the server's side, for example for a client written for another stack.
+A client connects to an IP address and port, or to a host name and port. The link resolves a host name through the system resolver, so `/etc/hosts`, nsswitch and the search list apply, on the runtime's blocking pool. A client resolves at every connect and tries each address in the resolver's order until one connects, so a reconnect follows the name to new addresses. A name resolving to no address fails that connect, and the call fails `Unavailable` with the name and the resolver's error. A server resolves its host name once, when it prepares, binds the first address that binds and logs the address bound at `info`. A host name with an empty label (`a..b` or a leading dot) is refused where a client takes the link and by a server's `listen`; one trailing dot is accepted. The client speaks plain TCP: a client built over a link with `tls` set is refused. TLS protects the server's side, for example for a client written for another stack.
 
 ## Unhandled patterns
 
@@ -44,7 +52,7 @@ At the drain the listener closes and every connection, including one registered 
 
 ## `ulo-rpc-tcp-smol`
 
-`ulo_rpc_tcp_smol::Tcp` is the same wire over `async-net` sockets, with `futures-rustls` for TLS, for apps on `ulo_runtime_smol::Smol`. No tokio is involved. A client of either link talks to a server of the other. `with_runtime(runtime)` puts the link's tasks on another runtime. The smol link has `new`, `tls`, `codec` and `max_frame`.
+`ulo_rpc_tcp_smol::Tcp` is the same wire over `async-net` sockets, with `futures-rustls` for TLS, for apps on `ulo_runtime_smol::Smol`. No tokio is involved. A client of either link talks to a server of the other. `with_runtime(runtime)` puts the link's tasks on another runtime. The smol link has `new`, `tls`, `codec`, `max_frame`, `idle_timeout` and `max_connections`.
 
 ```rust
 app.bind(ulo_rpc::Server::new(ulo_rpc_tcp_smol::Tcp::new("0.0.0.0:7000")));

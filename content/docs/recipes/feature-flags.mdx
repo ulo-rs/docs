@@ -177,7 +177,7 @@ pub fn builder() -> AppBuilder {
 
 ## Test
 
-The test uses the example support crate in the repository (`ex_support::start` and `call`); any HTTP client does the same.
+The test uses the example support crate in the repository (`ex_support::start` and `call`); any HTTP client does the same. From published crates, `ulo_runtime_tokio::testing::start(TestApp::of(AppModule), ulo_http_hyper::Server::new("127.0.0.1:0"))` serves a `TestApp` on port 0 and returns a `ulo::testing::TestServer` with `addr()` and `close()`.
 
 ```rust
 use ex_support::http::{Call, call};

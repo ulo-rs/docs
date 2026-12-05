@@ -20,7 +20,7 @@ pub struct NewNote {
 fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> { /* .. */ }
 ```
 
-`Valid` wraps any extractor whose value implements `Validate`. `Json`, `Form`, `Query` and `Path` implement it by delegating to what they wrap, so `Valid<Query<Page>>` works the same way. A custom extractor under `Valid` writes its own impl. `Valid` forwards the wrapped extractor's body consumption, so `Valid<Json<T>>` counts as the one body reader.
+`Valid` wraps any extractor whose value implements `Validate`. `Json`, `Form`, `Query` and `Path` implement it by delegating to what they wrap, so `Valid<Query<Page>>` works the same way. A custom extractor under `Valid` writes its own impl. `Valid` forwards the wrapped extractor's body consumption and its startup checks, so `Valid<Json<T>>` counts as the one body reader and `Valid<Path<T>>` is checked against its route.
 
 ## Rules
 
@@ -58,6 +58,6 @@ content-type: application/problem+json
 
 The `violations` entries also carry a `description`. `detail` names the outermost extractor, `Json` for `Valid<Json<NewNote>>`. The refusal happens before the handler and before any per-execution controller is built, so a refused note is never created. `tests/requests.rs` lists the notes afterwards and finds none.
 
-An error handler sees the failure as `ExtractError::Invalid { param, violations }` through `CallError::source_as`, and can reshape it. See [Error Handling](/docs/request-lifecycle/error-handling).
+An error handler sees the failure as `ExtractError::Invalid { param, violations, .. }` through `CallError::source_as`, and can reshape it. See [Error Handling](/docs/request-lifecycle/error-handling).
 
 `Valid<P>` is defined for any transport whose extractor `P` implements `Validate`. It is not specific to HTTP.

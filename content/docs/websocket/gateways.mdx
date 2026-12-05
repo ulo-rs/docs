@@ -144,11 +144,40 @@ Two rules this example demonstrates:
 
 `session = T` builds a session from `T::default()`. `session_with = |head: Dep<UpgradeHead>| ..` builds it from the upgrade request, as above. A session is a typed store (`session().get::<T>()`), is dropped with the connection and is empty on a reconnect.
 
+`UpgradeHead::query::<T>()` reads the handshake's query string as `T` by the rules of HTTP's `Query<T>`: percent-decoded, a name written more than once filling a `Vec` field and refused into any other type. A required field the query lacks is `ExtractError::Missing` naming it. The head's `Debug` output leaves out header values and the query.
+
 ### Refusing a connection
 
-`ConnectRefused` carries a close code and a reason. `ConnectRefused::kind(kind, reason)` maps an `ErrorKind` to a code through `CloseCode::of_kind`: `Unauthorized` to 3000, `Forbidden` to 3003, `Timeout` to 3008, `BadRequest`, `NotFound`, `Conflict` and `Unprocessable` to 1008, `TooManyRequests` and `Unavailable` to 1013, and every other kind to 1011. The [close-code table](/docs/websocket/limits-and-shutdown#close-codes) lists the reasons. `ConnectRefused::code(code, reason)` takes a `CloseCode` and sets it explicitly, as graphql-transport-ws does with 4401. It returns a `Result` and refuses a reason over 123 bytes with `CloseCodeError`. `CloseCode::new(u16)` refuses, with the same error, 1004, 1005, 1006 and 1015, the unassigned 1016 to 2999 and anything outside 1000 to 4999.
+`ConnectRefused` carries a close code and a reason. `ConnectRefused::kind(kind, reason)` maps an `ErrorKind` to a code through `CloseCode::of_kind`: `Unauthorized` to 3000, `Forbidden` to 3003, `Timeout` to 3008, `BadRequest`, `NotFound`, `Conflict` and `Unprocessable` to 1008, `TooManyRequests` and `Unavailable` to 1013, `Cancelled` to 1001, and every other kind to 1011. The [close-code table](/docs/websocket/limits-and-shutdown#close-codes) lists the reasons. `ConnectRefused::code(code, reason)` takes a `CloseCode` and sets it explicitly, as graphql-transport-ws does with 4401. It returns a `Result` and refuses a reason over 123 bytes with `CloseCodeError`. `CloseCode::new(u16)` refuses, with the same error, 1004, 1005, 1006 and 1015, the unassigned 1016 to 2999 and anything outside 1000 to 4999. The reason goes through the app's redaction before it is cut to 123 bytes, in a close frame and in a refused handshake's body alike.
 
-A failing connect guard refuses the same way. By default the refusal is a close frame after the 101, the one a browser can read. `refuse = handshake` answers before the upgrade with the status and headers HTTP gives the error, for non-browser clients and proxy logs. `Unauthorized` is 401 with the `WWW-Authenticate` of the error or, when it names none, the `challenge` of the HTTP server or embedding serving the port (`Bearer` unset), or `Bearer` on a gateway's own port, `Forbidden` 403, `TooManyRequests` 429 and `Unavailable` 503, each with `Retry-After` when the error carries a `RetryAfter` detail. `WithHttpStatus` overrides the status. A connection over `max_connections` and a connect during the drain are 503 with `Retry-After`: the HTTP server's `shed_retry_after` on its port, one second on a gateway's own port. A refusal written with `ConnectRefused::code` has no kind and answers 403.
+A message handler that returns a `ConnectRefused` as its error answers the error envelope with the refusal's kind. An error handler that rebuilds an error it holds as a `BoxError` calls `ulo_ws::call_error(err)`, which keeps a boxed refusal's kind, close code, HTTP status, `Retry-After` and challenge, where `CallError::from_boxed` alone answers it `Internal`.
+
+A failing connect guard refuses the same way. By default the refusal is a close frame after the 101, the one a browser can read. `refuse = handshake` answers before the upgrade with the status and headers HTTP gives the error, for non-browser clients and proxy logs. `Unauthorized` is 401 with the `WWW-Authenticate` of the error or, when it names none, the `challenge` of the HTTP server or embedding serving the port, or on a gateway's own port the `challenge` of `ulo_ws_hyper::Server` (`Bearer` unset in both), `Forbidden` 403, `TooManyRequests` 429 and `Unavailable` 503, each with `Retry-After` when the error carries a `RetryAfter` detail. `WithHttpStatus` overrides the status. A connection over `max_connections` and a connect during the drain are 503 with `Retry-After`: the HTTP server's `shed_retry_after` on its port, and on a gateway's own port the `shed_retry_after` of `ulo_ws_hyper::Server`, one second unset. A panic in `OnConnect` is an `Internal` refusal: 1011 after the upgrade, 500 under `refuse = handshake`. A refusal written with `ConnectRefused::code` has no kind and answers 403.
+
+### Refusing a handshake
+
+Some handshakes are refused before the 101 whatever the gateway's `refuse` setting. The checks run in this order. A refusal is plain text, except one the HTTP server answers and the first row on `ulo_ws_hyper::Server`, which are problem documents:
+
+| Status | Cause |
+| --- | --- |
+| 400, `Connection: close` | An HTTP/1.1 handshake with no `Host` field, an HTTP/1.x handshake with two `Host` lines, or an HTTP/1.x handshake carrying `Transfer-Encoding`. The connection is not read again. An empty `Host` passes. |
+| 404 | No gateway at the path. |
+| 405, with `Allow: GET` | A method other than GET. |
+| 400 | HTTP/1.0, or a missing `Connection: Upgrade` or `Upgrade: websocket`. |
+| 426, with `Sec-WebSocket-Version: 13` | A version other than 13. |
+| 400 | A missing or malformed `Sec-WebSocket-Key`. |
+| 403 | An `Origin` the `origins` setting refuses. |
+| 503, with `Retry-After` | The drain has begun. |
+
+#### Origin
+
+A browser sends `Origin` on every WebSocket handshake and no preflight before it, so the server decides which pages may open a socket. A handshake with no `Origin` is admitted under every setting, since a client outside a browser usually sends none. The `origins` setting is on `WsModule` for gateways on the HTTP port and on `ulo_ws_hyper::Server` for gateways on its own port, and has no key on the gateway attribute:
+
+- Unset, the same origin: the `Origin`'s host and port equal the request's `Host`. The scheme is not compared, since behind a TLS-terminating proxy the server cannot tell which one the browser used. Hosts compare ignoring ASCII case, and a port missing on either side is the default of the `Origin`'s scheme.
+- `.origins(["https://app.example"])` admits the listed origins only, each an `http` or `https` origin with a host and an optional port. A same-origin page is admitted only when listed. `prepare` refuses an entry that is not such an origin (`null` included), an empty list, and an entry whose host is not ASCII, naming the punycode form a browser sends.
+- `.origins(Origins::Any)` admits every page.
+
+On the HTTP server's port, a server set with `behind_proxy(..)` compares the host its trusted proxy reports (`X-Forwarded-Host`, or the `host=` of the rightmost `Forwarded` element) in place of `Host`. Without that setting a forwarded host is never read. A CORS configuration's allowed origins do not reach a handshake. See [Separate port](/docs/websocket/separate-port) for the standalone server's settings.
 
 ## `OnDisconnect` and `AfterInit`
 

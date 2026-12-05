@@ -173,6 +173,8 @@ Against a real MongoDB 5.0.6, with the app bound on port 0:
 
 **Importing `doc`.** `use mongodb::bson::doc;` next to `#[derive(..)]` and `#[ulo_http::get(..)]` makes `doc` ambiguous with Rust's built-in `doc` attribute, and the build fails with `E0659` on every derive and route attribute in the file. The code above writes `mongodb::bson::doc!` in full.
 
+**The store is tokio-bound.** The driver supports tokio alone in 3.x, so the app runs on `ulo-runtime-tokio`.
+
 **A `mongodb+srv://` URI cannot start lazily.** See [MongoDB](/docs/database/mongodb#the-scheme-decides-the-start).
 
 ## Reference

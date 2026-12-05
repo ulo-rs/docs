@@ -3,7 +3,7 @@ title: Logging and Tracing
 description: The tracing spans every transport opens, W3C trace context across transports, and exporting both with OpenTelemetry.
 ---
 
-Ulo emits `tracing` events and spans and installs no subscriber. The subscriber is the application's: `tracing_subscriber::fmt` for logs on stderr, an OpenTelemetry layer for traces, or both on one registry. The example is `examples/38-tracing`.
+Ulo emits `tracing` events and spans and installs no subscriber. The subscriber is the application's: `tracing_subscriber::fmt` for logs on stdout, an OpenTelemetry layer for traces, or both on one registry. The example is `examples/38-tracing`.
 
 ## One span per call
 
@@ -17,6 +17,8 @@ Each transport wraps `dispatch` in a span named and attributed by the OpenTeleme
 | WebSocket | the event, such as `chat.send`; `ws.connect` for the connect phase | `ws.event`, `url.path` on connect |
 
 Every span also carries `ulo.transport` (the transport's key) and `ulo.handler`. Under a mount prefix, the HTTP span name and `http.route` carry the full route.
+
+Every call span also records `trace_id`, the field name the OpenTelemetry log data model and JSON log pipelines join on, so a log line written inside a call carries what correlates it with the call's other lines, with an exporter installed or without one. The value is 32 lowercase hex digits, a W3C trace ID that is never all zeros. It is the execution's trace context's ID when it has one: the bound `TraceSource`'s answer, or the caller's `traceparent` in pass-through. Otherwise one is generated for the call. A generated ID is written on the span alone. It is not the execution's context, so a client called with `.within(&exec)` carries no `traceparent` for it and a downstream service does not share it. Correlation across services needs a caller's context or a bound `TraceSource`. A span no subscriber records takes no ID.
 
 ## Trace context across transports
 
@@ -100,3 +102,5 @@ The exporter takes an `Exporter`, and the example's tests replace the OTLP one w
 ## Logs
 
 Write logs with `tracing` macros and install a subscriber in `main`. Panic messages, unclassified error text and secrets are redacted before they reach an error handler or a response, so a log line written from an error handler does not carry them. The default panic hook prints the raw panic message to stderr before that redaction. Call `ulo::panic::install_redacting_hook()` at the start of `main` to print it redacted.
+
+Under `Debug` (`{:?}` and `{:#?}`), the framework's own request types print no value the caller supplied. A request head, a header, a gRPC metadata map, an RPC header set, a query string, a GraphQL variable and a connection-init payload print their names or keys. What names the call prints: the method and path, an RPC pattern, a WebSocket event, a GraphQL document and its operation name. `PathParams` prints its names and `LastEventId` whether one was sent. A token placed in a path segment prints wherever the path does, so tokens belong in headers or bodies. A response header the server wrote may print. A `Secret` prints `Secret([redacted])` wherever it appears. The guarantee stops at the framework's own types: `Json<T>`, `Query<T>`, a WebSocket `Payload<T>` and a gRPC message print the application's data. A GraphQL query prints as written, so a literal inside it is printed and a secret belongs in a variable. The message of an error is not covered; see [Errors](/docs/request-lifecycle/error-handling).

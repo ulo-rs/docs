@@ -18,7 +18,7 @@ Because the payload is the message body and headers are NATS headers, a request 
 | `Nats::url(url)` | `nats://` or `tls://` |
 | `group(name)` | the queue group. Defaults to the application's root module's full type path, so instances of one application share it |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
-| `connect_within(Duration)` | how long a server's `listen` and a client's connect wait for the server's `INFO`. 30 seconds unset. A wait that runs out fails with `ConnectTimedOut` |
+| `connect_within(Duration)` | how long a server's `listen` and a client's connect wait for the server's `INFO`. 30 seconds unset. A wait that runs out fails with `ConnectTimedOut`, re-exported as `ulo_rpc_nats::ConnectTimedOut` |
 | `roots_timeout(Bound)` | how long to wait for the platform's root certificates to load. 30 seconds unset |
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
 

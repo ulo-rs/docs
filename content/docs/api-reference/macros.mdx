@@ -23,7 +23,7 @@ Every macro is sugar over the value API in [Core types](/docs/api-reference/core
 
 A type the container builds and injects into others. It writes `impl Construct for T`: the `dependencies` declaration, the `construct` body, the `Scope` and the `hooks` list.
 
-**On a struct**, every field is an injection point (a type that implements `FromContainer`: `Dep`, `Many`, `Ext`, `Option` of those, `ModuleRef`, `ExecutionRef`) except a field marked `#[injectable(default)]`, which is set from `Default::default()`.
+**On a struct**, every field is an injection point (a type that implements `FromContainer`: `Dep`, `Many`, `Ext`, `Option` of those, `ModuleRef`, `ExecutionRef`) except a field marked `#[construct(default)]`, which is set from `Default::default()`.
 
 **On an impl block**, the constructor is the fn named `new`, or the one marked `#[construct]`. Its parameters are injection points. It may be `async`, and it may return `Self` or `Result<Self, E>`. An `Err(e)` is mapped through `ConstructError::failed`, so the error is redacted and reported as `FailureReason::Errored`.
 
@@ -47,7 +47,7 @@ Struct form and impl form, from `examples/05-scopes`:
 ```rust
 #[injectable]
 pub struct Ids {
-    #[injectable(default)]
+    #[construct(default)]
     next: AtomicU64,
 }
 
@@ -68,13 +68,14 @@ Refused:
 | an unknown argument | ``expected `singleton`, `execution`, `transient` or `timeout = <Duration>` `` |
 | two scopes | `a scope is written once` |
 | `timeout` twice | `` `timeout` is written once `` |
-| a field attribute other than `#[injectable(default)]` | ``a field takes `#[injectable(default)]` alone, which sets it from `Default`; every other field is injected`` |
-| `#[injectable(default)]` twice on a field | `` `#[injectable(default)]` is written once `` |
+| a field attribute other than `#[construct(default)]` | ``a field takes `#[construct(default)]` alone, which sets it from `Default`; every other field is injected`` |
+| `#[construct(default)]` twice on a field | `` `#[construct(default)]` is written once `` |
+| `#[injectable(..)]` or `#[controller(..)]` on a field | ``a field set from `Default` is marked `#[construct(default)]`, not `#[injectable(default)]` ``, naming the attribute as written |
 | an impl with no `new` and no `#[construct]` | ``no constructor: name it `new`, or mark the fn that builds the type #[construct]`` |
 | two `#[construct]` fns | `a second #[construct] fn; a type has one constructor, so mark one fn only` |
 | a constructor with a `self` receiver | ``a constructor takes no `self`: it builds the instance from its parameters, each an injection point`` |
 | a constructor parameter that is not a plain identifier | `a constructor parameter is named by a plain identifier, which diagnostics print as the parameter's name` |
-| a field or parameter that is not an injection point | rustc E0277 ``` `String` cannot be obtained from the container ```, with the notes ``write `Dep<String>` to share the container's instance`` and `or set it inside the #[construct] fn / mark the field #[injectable(default)]` |
+| a field or parameter that is not an injection point | rustc E0277 ``` `String` cannot be obtained from the container ```, with the notes ``write `Dep<String>` to share the container's instance`` and `or set it inside the #[construct] fn / mark the field #[construct(default)]` |
 | `Ext<T>` or `ExecutionRef` in a type declared `singleton` | rustc E0277 ``` a `ulo::scope::Singleton` type cannot read `Ext<CurrentUser>` ```, with the note `declare the type #[injectable(execution)] or #[injectable(transient)]` |
 | a lifecycle hook on a type declared `execution` or `transient` | rustc E0277 `lifecycle hooks are only allowed on singletons`, with the note `remove the scope argument from #[injectable], or move the hook to a singleton` |
 | `Dep<T>` where `T` is not `Send + Sync` | rustc's own `cannot be sent between threads safely` or `cannot be shared between threads safely`, with no Ulo note |
@@ -86,9 +87,9 @@ The macro emits one `quote_spanned!` assertion per field and parameter, so each 
 
 A controller: a type the container builds and its transports reach through the handlers of its `#[handlers]` impl. Only another controller injects one, and `wire()` refuses a read of a controller by any other binding.
 
-It writes what `#[injectable]` writes, from a struct or from an impl block's `new` or `#[construct]` fn, and takes the same arguments: a scope and `timeout = <Duration expression>`. With no scope it is `Auto`. On a struct, a field set from `Default` is marked `#[controller(default)]`, and every other field is an injection point.
+It writes what `#[injectable]` writes, from a struct or from an impl block's `new` or `#[construct]` fn, and takes the same arguments: a scope and `timeout = <Duration expression>`. With no scope it is `Auto`. On a struct, a field set from `Default` is marked `#[construct(default)]`, and every other field is an injection point.
 
-It also writes `impl Controller for T`, the mark that makes a type a controller. The impl carries the bound `T: Handlers`, so a concrete `#[controller]` type with no `#[handlers]` impl fails to compile at the attribute. A WebSocket gateway is a controller and takes `#[controller]` too.
+It also writes `impl Controller for T`, the mark that makes a type a controller. The attribute compiles for a type with no `#[handlers]` impl. `#[module]`'s `controllers` and `ModuleDef::controller` accept only a type that implements `Handlers`, so such a type is refused where it is registered. `m.controller_with::<T>(|mount| ..)` registers a controller whose handlers a closure mounts, with no `Handlers` impl. A WebSocket gateway is a controller and takes `#[controller]` too.
 
 A controller takes no route prefix. The module mounts it under one with `m.controller::<T>().at(prefix)`.
 
@@ -116,18 +117,17 @@ Refused:
 | Input | Diagnostic |
 | --- | --- |
 | a route prefix, `#[controller("/checkout")]` | ``#[controller] takes no route prefix: the module mounts the controller under one, `m.controller::<T>().at("/prefix")` `` |
-| `#[injectable(default)]` on a field of a `#[controller]` struct | ``this struct is #[controller]: a field set from `Default` is marked `#[controller(default)]` `` |
-| a controller with no `#[handlers]` impl | rustc E0277 ``` `Checkout` is not a controller with handlers ```, with the note that `#[handlers]` on the impl holding the handlers writes the `Handlers` impl |
+| a controller with no `#[handlers]` impl, listed under `controllers` or passed to `m.controller::<T>()` | rustc E0277 ``` `Checkout` is not a controller with handlers ```, with the note that `#[handlers]` on the impl holding the handlers writes the `Handlers` impl, or that a module mounts them with `m.controller_with::<Checkout>(\|mount\| ..)` |
 | a controller under `providers`, by type or by value | rustc E0277 ``` `Checkout` is a controller, listed under `providers` ```, labelled ``a controller goes under `controllers` `` |
 | the other argument forms, as for `#[injectable]` | the `#[injectable]` rows above, with `#[controller]` as the name |
 
 ## `#[construct]`
 
-Marks the constructor inside an `#[injectable]` or `#[controller]` impl when it is not named `new`. It takes no arguments and is written once per fn.
+Marks the constructor inside an `#[injectable]` or `#[controller]` impl when it is not named `new`. On a field of an `#[injectable]` or `#[controller]` struct it is written `#[construct(default)]` and sets the field from `Default`. On a fn it takes no arguments and is written once. A `#[cfg]` on a constructor parameter or a struct field is honoured: the parameter or field is an injection point only in a build that compiles it.
 
 | Input | Diagnostic |
 | --- | --- |
-| outside an `#[injectable]` or `#[controller]` impl | `#[construct] marks the constructor inside an #[injectable] or #[controller] impl block` |
+| outside an `#[injectable]` or `#[controller]` impl or struct | `#[construct] marks the constructor inside an #[injectable] or #[controller] impl block, and #[construct(default)] a field of an #[injectable] or #[controller] struct` |
 | with arguments | `#[construct] takes no arguments` |
 | twice on one fn | `#[construct] is written once on a fn` |
 
@@ -135,7 +135,7 @@ Marks the constructor inside an `#[injectable]` or `#[controller]` impl when it 
 
 A module, written on a struct. It lowers to `impl Module` whose `register` calls the `ModuleDef` API in a fixed order: `global`, the secrets, the imports, the providers, the controllers, the exports. Imports and providers keep the order written, which is part of collection order.
 
-A unit struct is identified by type (`ModuleIdentity::of_type::<Self>()`). A struct with fields is a configured module, identified by value (`ModuleIdentity::of_value(self)`), so it must be `Clone + Eq + Hash`. Every field whose type is named `Secret` is registered with `m.secret(..)` for redaction.
+A unit struct is identified by type (`ModuleIdentity::of_type::<Self>()`). A struct with fields is a configured module, identified by value (`ModuleIdentity::of_value(self)`), so it must be `Clone + Eq + Hash`. Every field whose type is a `Secret<_>`, through an alias or a path as well, or an `Option`, `Vec`, `BTreeMap` or `HashMap` of one (the values of a map), is registered with `m.secret(..)` for redaction, decided by the field's type. A `Secret` inside another type that a field holds is not reached: register it with `m.secret(..)` in a module written with `ModuleDef`, or read it through configuration. A `#[cfg]` on a field is honoured.
 
 Arguments, in any order, each at most once:
 
@@ -146,6 +146,7 @@ Arguments, in any order, each at most once:
 | `providers = [..]` | provider entries, below | `provide`, `value`, `with`, `contribute` and the rest |
 | `controllers = [..]` | types that implement `Handlers`, and through it `Controller` | `m.controller::<C>()` |
 | `exports = [..]` | `Type`, `Type @ Q`, `reexport Type`, `reexport Type @ Q` | `export`, `export_qualified`, `reexport`, `reexport_qualified` |
+| `identity = type` | the word `type` | identifies a struct with fields by its type, for a module whose fields are `Clone` but not `Eq + Hash`, such as one holding a `ulo_config::Config`. The module is registered once: a second `import` or `load` of its type is refused as `RegisteredTwice`. Any other value is a compile error. |
 
 Provider entries:
 
@@ -162,6 +163,8 @@ Provider entries:
 | `dyn Trait: with = closure` | the same binding, also bound under the trait key with `also_as` |
 | `into dyn Trait: [..]` | one `m.contribute::<dyn Trait>()` call per item |
 | `Type`, `Type as dyn Trait`, `expr` or `expr?`, then `@ Q` | the same call followed by `.qualified::<Q>()` |
+
+An `into K: [..]` item naming a type the same `providers` list binds unqualified, `Type` or `Type as dyn K`, contributes that binding's instance in that binding's scope, and its hooks run once. Any other type is contributed as a binding of its own, and its hooks run on it. The two are matched as spelled, so `Alpha` and `crate::Alpha` are two types here.
 
 An `into K: [..]` list takes a type, `value = expr`, `value = expr?`, `with = closure` and `with(scope) = closure`. A global enhancer is a contribution under a role key: `into AnyGuard<Http>: [AuthGuard]`. A `K` that implements `Meta`, such as `ulo_http::PreDispatch`, is module metadata and not a contribution key.
 
@@ -222,8 +225,9 @@ Refused:
 
 | Input | Diagnostic |
 | --- | --- |
-| an unknown argument | ``expected `global`, `imports`, `providers`, `controllers` or `exports` `` |
+| an unknown argument | ``expected `global`, `identity`, `imports`, `providers`, `controllers` or `exports` `` |
 | an argument twice | `` `providers` is written once `` (the name varies) |
+| `identity` with a value other than `type` | ``` `identity` takes `type`: `identity = type` identifies the module by its type alone ``` |
 | a second `@` on an entry | ``an entry takes one `@` qualifier`` |
 | `@` after a closure binding | ``a closure binding takes no `@` qualifier; write the binding in a `ModuleDef` with `.qualified::<Q>()`, or bind a value, `Db(..) @ Primary` `` |
 | `@` after an `into` item | ``an `into` item takes no `@` qualifier; a qualified collection is written in a `ModuleDef`, `m.contribute::<K>().qualified::<Q>()` `` |
@@ -241,7 +245,7 @@ The wiring errors a module can produce (`DuplicateBinding`, `Missing`, `Ambiguou
 
 ## `#[handlers]`
 
-Goes on a controller's inherent impl of handlers, on every transport. It writes `impl Handlers for T`, whose `mount` registers each handler, and leaves every other item as written. The type itself is declared with `#[controller]`, which writes `impl Controller for T` and no mount. `Handlers` requires `Controller`, so `#[handlers]` on a type that is not a controller, an `#[injectable]` one among them, is a compile error naming `Controller`. It runs before the transport attributes on the methods and hands them each handler's enhancers and metadata through a doc-hidden `__handler` attribute.
+Goes on a controller's inherent impl of handlers, on every transport. It writes `impl Handlers for T`, whose `mount` registers each handler, and leaves every other item as written. The type itself is declared with `#[controller]`, which writes `impl Controller for T` and no mount. `Handlers` requires `Controller`, so `#[handlers]` on a type that is not a controller, an `#[injectable]` one among them, is a compile error naming `Controller`. A `#[cfg]` on a handler parameter is honoured: the parameter is extracted only in a build that compiles it. It runs before the transport attributes on the methods and hands them each handler's enhancers and metadata through a doc-hidden `__handler` attribute.
 
 Takes no arguments.
 
@@ -351,7 +355,7 @@ A metadata type that implements `TransportMetadata` is valid on that transport o
 
 From `ulo-transport-macros`, re-exported by `ulo-transport` and by each transport crate. Writes `impl Classify` from `#[classify(<kind>)]`. The kind is a snake-case `ErrorKind` variant:
 
-`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `unprocessable`, `too_many_requests`, `timeout`, `unavailable`, `unimplemented`, `internal`.
+`bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `unprocessable`, `too_many_requests`, `timeout`, `unavailable`, `unimplemented`, `internal`, `cancelled`.
 
 On a struct, one `#[classify(..)]` on the type. On an enum, one on each variant, or one on the enum as the default for variants that carry none. The generated impl names the first of `ulo-transport`, `ulo-rpc`, `ulo-http`, `ulo-ws` and `ulo-grpc` that the deriving crate depends on, so a crate needs no dependency beyond the transport it already uses.
 
@@ -370,8 +374,8 @@ pub enum CalcError {
 | a struct with no kind | ``` `Classify` needs a kind: add `#[classify(<kind>)]` to the struct, e.g. `#[classify(not_found)]` ``` |
 | an enum variant with no kind and no default | ``variant `X` has no kind: add `#[classify(<kind>)]` to it, or one to the enum as the default`` |
 | a second `#[classify(..)]` | ``a second `#[classify(..)]`: an item takes one kind`` |
-| a malformed attribute | ``` `#[classify(..)]` takes one kind word: ``` followed by the eleven kinds |
-| an unknown kind | ``unknown kind `x`; expected one of`` followed by the eleven kinds |
+| a malformed attribute | ``` `#[classify(..)]` takes one kind word: ``` followed by the twelve kinds |
+| an unknown kind | ``unknown kind `x`; expected one of`` followed by the twelve kinds |
 | a union | ``` `Classify` derives on a struct or an enum, not a union ``` |
 
 ## `#[derive(Validate)]`

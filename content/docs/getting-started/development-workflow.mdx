@@ -13,7 +13,7 @@ From the project root:
 ulo dev
 ```
 
-`ulo dev` builds with `cargo build`, starts the binary, and rebuilds on every change to a `.rs` or `.toml` file. Paths in `.gitignore`, `target/` and `.git/` are not watched, and changes are throttled at 250 ms.
+`ulo dev` builds with `cargo build`, starts the binary, and rebuilds on every change to a `.rs`, `.toml` or `.proto` file. Paths in `.gitignore`, `target/` and `.git/` are not watched, and changes are throttled at 250 ms.
 
 The running application keeps serving while a rebuild runs. Only a build that succeeds stops it: the process gets SIGTERM, then SIGKILL after 2 seconds, and the new binary starts. A build that fails prints cargo's errors and leaves the running application in place. The 2-second window can be shorter than the application's own drain (10 seconds unless set), so a restart under `ulo dev` can cut an in-flight request that a production shutdown would have finished (see [Graceful shutdown](/docs/deployment/production#graceful-shutdown)).
 
@@ -43,7 +43,7 @@ adopts the held socket in place of binding its own, so `ulo dev --listen 127.0.0
 
 ```bash
 cargo install watchexec-cli
-watchexec -r -e rs,toml -- cargo run
+watchexec -r -e rs,toml,proto -- cargo run
 ```
 
 [bacon](https://dystroy.org/bacon/) is a terminal UI built around compile feedback. `bacon run` rebuilds and restarts the application on save, and plain `bacon` runs `cargo check` on save.

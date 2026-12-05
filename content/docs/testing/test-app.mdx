@@ -44,39 +44,42 @@ fn test_app() -> TestApp {
 }
 ```
 
-`TestApp` has the phases `AppBuilder` has: `.wire()` and `.connect().await`. It takes `.runtime(..)` and `.timer(..)` too, since the clock is app configuration. `connect` returns an `App<Connected>`. To serve it, bind a server on port 0 and serve with no signal, as `examples/support` does:
+`TestApp` has the phases `AppBuilder` has: `.wire()` and `.connect().await`. It takes `.runtime(..)` and `.timer(..)` too, since the clock is app configuration. `connect` returns an `App<Connected>`.
+
+To serve it over a socket, `ulo_runtime_tokio::testing::start(app, servers)` sets the runtime to `Tokio::current()`, wires and connects the app, binds `servers` and serves them in a task. It returns an `ulo::testing::TestServer`: `addr()` is the first address bound, `addresses()` every one, `url(path)` is `http://<addr><path>`, `handle()` the `AppHandle`, and `close().await` ends the app under the signal `test` and returns the `Shutdown`. A test passes `Server::new("127.0.0.1:0")` so the operating system chooses the port, and ends with `close`: a `TestServer` dropped without it aborts the serving task without running the shutdown.
 
 ```rust
-pub async fn listen(app: App<Connected>) -> Served {
-    serve(app.bind(Server::new("127.0.0.1:0")).listen().await.expect("the app listens"))
-}
+use ulo_runtime_tokio::testing::start;
 
-pub fn serve(app: App<Bound>) -> Served {
-    let addr = app.addresses().first().expect("the app bound an address").addr;
-    let handle = app.handle();
-    let task = tokio::spawn(app.serve(std::future::pending()));
-    Served { addr, handle, task }
-}
+let served = start(test_app(), Server::new("127.0.0.1:0")).await.unwrap();
+let addr = served.addr();
+// ... send requests to `addr` ...
+served.close().await.unwrap();
 ```
+
+`servers` is one server or a tuple, so a gRPC-only or WebSocket-only application tests itself with no HTTP crate. A broker RPC application binds no address: `addr()` panics for it and `addresses()` is empty. A smol test calls `ulo_runtime_smol::testing::start`, or passes a smol server to `TestServer::start_on(app, servers)` on a `TestApp` that carries a runtime.
 
 ## Replacing a value or a factory
 
 ```rust
-let app = test_app()
-    .override_value::<dyn Mailer>(Arc::new(FakeMailer))
-    .override_factory(|| async { Stamp("2026-01-01".to_owned()) })
-    .override_value::<Ledger>(Arc::new(Ledger("test")))
-    .in_module::<BillingModule>()
-    .connect()
-    .await
-    .unwrap();
+fn overridden() -> TestApp {
+    test_app()
+        .override_value::<dyn Mailer>(Arc::new(FakeMailer))
+        .override_factory(|| async { Stamp("2026-01-01".to_owned()) })
+        .override_value::<Ledger>(Arc::new(Ledger("test")))
+        .in_module::<BillingModule>()
+}
+
+let app = overridden().connect().await.unwrap();
 let refunds = app.module::<RefundsModule>().unwrap().get::<Ledger>().await.unwrap();
 assert_eq!(refunds.0, "refunds", "the scoped override leaves RefundsModule's Ledger alone");
-let server = listen(app).await;
-assert_eq!(get(server.addr, "/signup").await.body, "fake to ada at 2026-01-01 in test");
+
+let served = start(overridden(), Server::new("127.0.0.1:0")).await.unwrap();
+assert_eq!(get(served.addr(), "/signup").await.body, "fake to ada at 2026-01-01 in test");
+served.close().await.unwrap();
 ```
 
-An override replaces the recipe of an existing key. It keeps the key's origin module, scope, visibility, exports, hooks and readiness check, so the production modules do not change.
+`get` is the example workspace's HTTP client (`examples/support`), and any client does. An override replaces the recipe of an existing key. It keeps the key's origin module, scope, visibility and exports, so the production modules do not change. The replaced binding's readiness check and lifecycle hooks (a `.ready(..)`, an `.on_init(..)` or `.on_destroy(..)`, and its type's own hooks) belong to the implementation it replaces and are dropped with it. The bindings that implementation read stay in the graph, built as before. To leave out a module's bindings, checks and imports together, replace the module.
 
 | Method | Replaces |
 | --- | --- |
@@ -117,7 +120,7 @@ The replacement must export a superset of the original's keys, or wiring reports
 
 ## The clock is configuration
 
-`TestApp::timer(..)` sets the one clock that times the drain, hooks, constructions and readiness checks, and that services read as `Dep<dyn Timer>`. `TestApp::runtime(..)` sets the clock and the executor together, which an app that binds a transport needs. Calling `.timer(..)` after `.runtime(..)` replaces only the clock, so a test can run a real executor under its own clock.
+`TestApp::timer(..)` sets the one clock that times the drain, hooks, constructions and readiness checks, and that services read as `Dep<dyn Timer>`. `TestApp::runtime(..)` sets the executor, which an app that binds a transport needs, and supplies the clock only when no timer was given. An explicit `.timer(..)` wins in either order: `.runtime(r).timer(t)` and `.timer(t).runtime(r)` both spawn on `r` and time with `t`, so a test can run a real executor under its own clock.
 
 `override_value::<dyn Timer>` and `override_value::<dyn Runtime>` are wiring errors, with the hint "set it with `TestApp::timer(..)`" or "set it with `TestApp::runtime(..)`". See [Clocks in tests](/docs/testing/clocks).
 
@@ -131,7 +134,7 @@ struct Unbound;
 let Err(StartupError::Wiring(errors)) = test_app().override_value::<Unbound>(Arc::new(Unbound)).wire() else {
     panic!("a stale override should fail wiring");
 };
-let [WiringError::OverrideUnmatched { key, keyed, at }] = errors.iter().collect::<Vec<_>>()[..] else {
+let [WiringError::OverrideUnmatched { key, keyed, at, .. }] = errors.iter().collect::<Vec<_>>()[..] else {
     panic!("expected one unmatched override, got {errors}");
 };
 assert_eq!(key.to_string(), "Unbound");

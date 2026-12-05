@@ -5,7 +5,7 @@ description: Serve GraphQL subscriptions over graphql-transport-ws beside the HT
 
 `GraphqlConfig::subscriptions(path)` mounts a WebSocket gateway at `path`. The gateway speaks the `graphql-transport-ws` subprotocol and runs every `subscribe` message through `Engine::subscribe`, so it serves async-graphql and juniper alike.
 
-The application imports `WsModule` once, because the gateway is reachable through it. `GraphqlModule` does not import it, since a second import would make a second `WsModule` identity beside the application's.
+The gateway is behind `ulo-graphql-http`'s default `subscriptions` feature, which brings the WebSocket transport. The application imports `WsModule` once, because the gateway is reachable through it. `GraphqlModule` does not import it, since a second import would make a second `WsModule` identity beside the application's.
 
 ```rust title="examples/32-graphql-subscriptions/src/lib.rs"
 use ulo::module;
@@ -62,7 +62,11 @@ The gateway closes the connection on a protocol violation:
 | 4409 | A second `subscribe` with an `id` already in use. |
 | 4429 | A second `connection_init`. |
 
-`ping` is answered with `pong`. The init timeout is 3 seconds at `Bound::Default`, `Bound::Unbounded` waits indefinitely, and `Bound::After(Duration::ZERO)` is refused when the application wires. A module that mounts `GraphqlWs` itself binds the timeout with `m.try_value(InitTimeout::new(..))`: `InitTimeout::new` returns `Err` for a zero bound, and `try_value` reports it when the application wires. The `connection_init` payload is kept in the connection's session.
+`ping` is answered with `pong`. The init timeout is 3 seconds at `Bound::Default`, `Bound::Unbounded` waits indefinitely, and `Bound::After(Duration::ZERO)` is refused when the application wires. A module that mounts `GraphqlWs` itself binds the timeout with `m.try_value(InitTimeout::new(..))`: `InitTimeout::new` returns `Err` for a zero bound, and `try_value` reports it when the application wires. The `connection_init` payload is kept in the connection's session as `ConnectionInit`, whose `payload()` answers `Option<&Map<String, Value>>`, the `serde_json` types re-exported at `ulo_graphql_ws::json`. The `Debug` output of `ConnectionInit` lists the payload's keys and no value.
+
+## Browser origins
+
+A browser sends `Origin` on a WebSocket handshake and no preflight before it, so the gateway checks it like any gateway on the HTTP port: a page on the server's own origin is admitted, a handshake with no `Origin` is admitted, and any other page is refused 403 before the upgrade. A page served from another origin than the GraphQL server lists it on the module that carries the gateway defaults, `WsModule::for_root().origins(["https://app.example"])`. See [Origin](/docs/websocket/gateways#origin).
 
 ## Shutdown
 

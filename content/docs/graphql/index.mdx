@@ -3,13 +3,13 @@ title: GraphQL
 description: Serve a GraphQL schema over HTTP, with the schema's context built from the DI container once per request.
 ---
 
-GraphQL in Ulo is an engine bound under one key and a module that serves it. The engine is `async-graphql` or `juniper`, the module is `GraphqlModule`, and the same engine can be served over HTTP, over a WebSocket gateway for subscriptions, or from an ordinary handler on another transport.
+GraphQL in Ulo is an engine bound under one key and a module that serves it. The engine is `async-graphql` or `juniper`, the module is `GraphqlModule`, and the same engine can be served over HTTP, over a WebSocket gateway for subscriptions, or from an ordinary handler on another transport. With `default-features = false`, `ulo-graphql-http` serves GraphQL over HTTP alone and no WebSocket crate is in the dependency tree.
 
 | Crate | Holds |
 | --- | --- |
 | `ulo-graphql` | The `Engine` trait, `GqlRequest` and `GqlResponse`. No transport. |
 | `ulo-graphql-http` | `GraphqlModule` and `GraphqlConfig`: the endpoint, its status rules and the playground. |
-| `ulo-graphql-ws` | The `graphql-transport-ws` gateway, mounted by `GraphqlModule` when subscriptions are enabled. |
+| `ulo-graphql-ws` | The `graphql-transport-ws` gateway, mounted by `GraphqlModule` when subscriptions are enabled. `ulo-graphql-http` depends on it behind its default `subscriptions` feature. |
 | `ulo-graphql-async-graphql` | `AsyncGraphql<Schema, Context>`, the async-graphql engine. Needs Rust 1.89. |
 | `ulo-graphql-juniper` | `Juniper<Query, Mutation, Subscription>`, the juniper engine. |
 

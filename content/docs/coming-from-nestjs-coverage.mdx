@@ -35,7 +35,7 @@ Each row is one topic from the NestJS documentation, grouped by NestJS's own sec
 | Lifecycle events | supported | [Lifecycle Hooks](/docs/core-concepts/lifecycle-hooks) |
 | Discovery service | different by design | [Collections and Optional](/docs/core-concepts/collections-and-optional) and the [Wiring Report](/docs/core-concepts/wiring-report) |
 | Platform agnosticism | supported | [HTTP Adapters](/docs/http-adapters) |
-| Testing | partly | [Testing](/docs/testing); absent: an in-process HTTP client, so a test sends requests to a bound server |
+| Testing | partly | [Testing](/docs/testing): `TestApp` overrides, and `ulo::testing::TestServer` serves an app on a socket; absent: an in-process HTTP client, so a test sends requests to the bound address |
 
 ## Techniques
 
@@ -94,7 +94,7 @@ Each row is one topic from the NestJS documentation, grouped by NestJS's own sec
 | Encryption and hashing | absent | absent: use `argon2` or `ring` directly; nothing in the framework |
 | Helmet | recipe | [security-headers](/docs/recipes/security-headers) |
 | CORS | supported | [CORS](/docs/techniques/cors) |
-| CSRF protection | not yet | absent: no CSRF middleware |
+| CSRF protection | recipe | a Fetch Metadata and `Origin` check in [security-headers](/docs/recipes/security-headers); absent: a shipped CSRF middleware and a token-based check |
 | Rate limiting | not yet | absent: no throttler; `max_inflight` in [Limits](/docs/techniques/limits) caps total load |
 
 ## GraphQL

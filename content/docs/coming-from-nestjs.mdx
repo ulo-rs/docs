@@ -79,7 +79,7 @@ Sources: examples `02-providers`, `03-traits-and-qualifiers`, `04-collections-an
 | `OnModuleDestroy` | `OnModuleDestroy` |
 | `BeforeApplicationShutdown` | `BeforeApplicationShutdown`, receiving `&Signal` |
 | `OnApplicationShutdown` | `OnApplicationShutdown`, receiving `&Signal` |
-| `app.enableShutdownHooks()` | Passing a signal future to `serve`: `app.serve(shutdown_signal())` |
+| `app.enableShutdownHooks()` | `ulo_runtime_tokio::run(AppModule, server)` serves until SIGINT or SIGTERM and then runs the shutdown sequence. An application that writes the phases itself passes a signal future to `serve`: `app.serve(shutdown_signal())` |
 
 A hook is a trait implemented on a singleton provider, and `#[injectable]` registers whichever are implemented. A readiness check with retries is written against `ModuleDef` (example `09-lifecycle`). A hook on an `execution` or `transient` type is a compile error. The shutdown order is on [Production](/docs/deployment/production#graceful-shutdown).
 
@@ -214,7 +214,7 @@ An `execution`-scoped provider is built once per execution: one HTTP request, on
 
 ### Startup is in phases
 
-There is no `app.listen(port)`. Building, wiring, connecting, binding servers, listening and serving are separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` returns, and `serve` returns when its signal future resolves or `close` is called. See [Deployment](/docs/deployment).
+There is no `app.listen(port)`. Building, wiring, connecting, binding servers, listening and serving are separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `ulo_runtime_tokio::run(AppModule, Server::new(..))` performs all of them on a runtime it starts, for an application that sets no builder option and needs nothing between the phases. `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` returns, and `serve` returns when its signal future resolves or `close` is called. `run` supplies the signal future, and a second signal during the shutdown ends the process. See [Deployment](/docs/deployment).
 
 ### Macros are optional
 

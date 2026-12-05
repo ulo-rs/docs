@@ -70,7 +70,7 @@ Observed with `curl -c jar -b jar` against `GET /visits`:
 
 ## Failure modes
 
-**Omitting `.adopt::<Session>()` fails per request, not at startup.** With the entry removed, every `GET /visits` answered `500` with `internal error`: the `Ext<Session>` lookup finds nothing in the execution, which is `LookupError::NotFound`. The server started and bound normally. A handler that reads the session as `Host<Session>` reads the request's extensions directly (from the `Host` documentation, not run).
+**Omitting `.adopt::<Session>()` fails per request, not at startup.** With the entry removed, every `GET /visits` answered `500` with `internal error`: the `Ext<Session>` lookup finds nothing in the execution, which is `LookupError::NotFound`. The framework logs the miss at `warn` the first time for each handler and parameter, and at `debug` after (read in `ulo-transport/src/extract.rs`, not run). The server started and bound normally. A handler that reads the session as `Host<Session>` reads the request's extensions directly (from the `Host` documentation, not run).
 
 **The in-memory store forgets on restart and is per process.** `MemoryStore` is for development and tests, and a second instance behind a balancer does not share it. Other stores implement the `SessionStore` trait and plug into `SessionManagerLayer::new` unchanged (read in the `tower-sessions` source, not run).
 

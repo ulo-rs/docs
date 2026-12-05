@@ -5,6 +5,8 @@ description: The MongoDB client as a store, and how the URI scheme decides wheth
 
 `ulo-db-mongodb` binds `mongodb::Client`. MongoDB has no migrator, so the module has no `.migrate(..)`.
 
+The crate is tokio-bound: the driver supports tokio alone in 3.x, so the application runs on `ulo-runtime-tokio`.
+
 ```rust title="crates/ulo-db-mongodb/src/lib.rs"
 use ulo_db_mongodb::MongoModule;
 

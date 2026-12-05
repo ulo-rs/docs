@@ -86,7 +86,7 @@ assert_eq!(clock.live(grace), 0);
 
 That block is the doctest in the module documentation of `ulo::testing`.
 
-To give an app the scripted clock on a real executor, set the clock after the runtime:
+To give an app the scripted clock on a real executor, set a clock and a runtime. An explicit `.timer(..)` wins over the runtime's clock in either order:
 
 ```rust
 pub async fn start_on(app: AppBuilder, clock: ScriptedTimer) -> Served {
@@ -94,7 +94,7 @@ pub async fn start_on(app: AppBuilder, clock: ScriptedTimer) -> Served {
 }
 ```
 
-`.timer(..)` overrides only the clock, so the app spawns on tokio and times on `clock`. In `examples/10-shutdown`, a held request meets a 5-second drain window. The test starts the shutdown, then moves the scripted clock by the window with a helper and asserts the outcome:
+`.timer(..)` sets only the clock, so the app spawns on tokio and times on `clock`. In `examples/10-shutdown`, a held request meets a 5-second drain window. The test starts the shutdown, then moves the scripted clock by the window with a helper and asserts the outcome:
 
 ```rust
 let clock = ScriptedTimer::new();
@@ -108,6 +108,6 @@ assert_eq!((report.abandoned, report.terminal_skipped), (1, 0));
 assert_eq!(clock.elapsed(), DRAIN);
 ```
 
-`advancing` is a helper in `examples/support`.
+`start_on` and `advancing` are helpers in `examples/support`. `start_on` here takes an `AppBuilder` and a clock, and is not `ulo::testing::TestServer::start_on(app, servers)`, which takes a `TestApp` and the servers to bind. A test outside the examples workspace reaches the same result with `ulo_runtime_tokio::testing::start(TestApp::of(AppModule).timer(clock), server)`, which leaves a given clock as the app's clock.
 
 When the held request is released inside the window instead, the drain ends with the last request and `clock.elapsed()` is still zero.

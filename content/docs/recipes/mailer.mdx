@@ -262,7 +262,7 @@ pub async fn faked(options: MailOptions) -> (ulo::App<ulo::Connected>, Arc<Recor
 }
 ```
 
-`FakeMailModule` binds a recorder as `dyn Mailer` and exports it. `TestApp::replace_module` puts it where `MailModule` was, so the transport and its readiness check are not in the graph. `override_value::<dyn Mailer>` is not the tool here. It replaces the `Mailer` binding and leaves the transport in the module, and in a run the transport's readiness check still tried the real host and failed the connect. See [TestApp](/docs/testing/test-app).
+`FakeMailModule` binds a recorder as `dyn Mailer` and exports it. `TestApp::replace_module` puts it where `MailModule` was, so the transport and its readiness check are not in the graph. `override_value::<dyn Mailer>` is not the tool here. It replaces the `Mailer` binding, and the bindings that implementation read stay in the graph, built as before. The transport and its readiness check remain, and in a run the check still tried the real host and failed the connect. See [TestApp](/docs/testing/test-app).
 
 ## Failure modes
 

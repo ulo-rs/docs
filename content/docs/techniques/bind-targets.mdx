@@ -49,7 +49,13 @@ pub fn server(activated: bool, port: &str) -> Server {
 
 ### Checks
 
-Every inherited descriptor is vetted before any is adopted. The process id in `LISTEN_PID` must equal this process's. A mismatch fails startup as `PidMismatch`. A descriptor must be a listening stream socket with an IPv4 or IPv6 local address. One that is not (a UDP socket at descriptor 3, for example) fails as `NotListening`, and none is adopted. An index or name nobody handed over fails with the endpoint named:
+The process id in `LISTEN_PID` must equal this process's. A mismatch fails startup as `PidMismatch`. A descriptor must be a listening stream socket with an IPv4 or IPv6 local address. One that is not (a UDP socket at descriptor 3, for example) is neither adopted nor closed, and fails only the server whose endpoint names it, as `NotListening` naming the descriptor and the endpoint:
+
+```text
+endpoint `web`: inherited descriptor #3 is not a listening TCP socket
+```
+
+A descriptor no endpoint names fails nothing, and the sockets beside it are served. An index or name nobody handed over fails with the endpoint named:
 
 ```text
 no inherited socket #0

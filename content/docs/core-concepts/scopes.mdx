@@ -94,7 +94,7 @@ struct PinnedModule;
 let Err(StartupError::Wiring(errors)) = App::builder(PinnedModule).wire() else {
     panic!("wiring should fail");
 };
-let [WiringError::ScopeViolation { binding, declared, by_closure, controller, module, path }] =
+let [WiringError::ScopeViolation { binding, declared, by_closure, controller, module, path, .. }] =
     errors.iter().collect::<Vec<_>>()[..]
 else {
     panic!("expected one scope violation, got {errors}");
@@ -128,6 +128,8 @@ The printed form of that error is:
 The two compile-time refusals have trybuild fixtures in `crates/ulo-codegen-tests/tests/ui`: `hook_on_execution_type`, `hook_on_transient_type` and `ext_in_an_explicit_singleton`.
 
 A refusal does not cascade. A singleton that needs an execution is refused once and stays a singleton for its readers, so one mistake yields one error.
+
+A per-execution build that fails at runtime, by returning `Err`, panicking or timing out, is kept for its execution. Concurrent readers share the attempt in flight, and a later reader in the same execution receives the same error without the build running again.
 
 Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown, so there is nothing to run a hook on. See [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks).
 

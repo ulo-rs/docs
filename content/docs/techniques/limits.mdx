@@ -38,6 +38,8 @@ An error handler's answer is delivered when it is a single reply produced within
 
 `max_inflight(Count)` bounds the requests in flight, 1,024 unless set. A request over the limit gets a 503 with `Retry-After` before routing and before an execution opens, so it runs no pre-dispatch entry. `shed_retry_after(Duration)` sets the header's value, one second unless set. `Count::Unlimited` removes the bound.
 
+A server that sheds writes a `warn` line for the first refusal and at most one more per 10 seconds, so a burst writes one line and a sustained overload one line per window. The fields are `ulo.transport` (the transport's key), `server` (the addresses the server listens on), `shed` (the refusals counted since the previous line) and `since_secs` (seconds before the line that the first of those refusals came). `shed` is a count over that span and not a rate. Refusals still counted when the server drops are written then, so each refusal is on exactly one line. The gRPC and RPC servers write the same line, and a WebSocket server over `max_connections` writes one per listener.
+
 ## Other settings
 
 | Setting | Meaning |
@@ -48,6 +50,7 @@ An error handler's answer is delivered when it is a single reply produced within
 | `timeout_grace(Bound)` | how long error handlers get after a route timeout |
 | `challenge(text)` | the `WWW-Authenticate` value of a 401 whose error names none; `Bearer` unless set |
 | `h2c(bool)` | HTTP/2 without TLS |
+| `behind_proxy(ProxyHeader, ranges)` | the forwarding header the server's reverse proxies write and the CIDR ranges they connect from; read by `HttpCx::client_ip()`, see [Production](/docs/deployment/production#reverse-proxy) |
 | `tls(Tls)` | TLS; see [HTTP Servers](/docs/http-adapters) |
 
 A setting that would refuse everything it governs is a startup error: `Bound::After(Duration::ZERO)` on `header_timeout`, `handshake_timeout` or `timeout_grace`, `Count::Max(0)` on `max_inflight` or `max_concurrent_streams`, and a zero route timeout. Each message names the spelling of no limit: `Bound::Unbounded`, `Count::Unlimited` or `Timeout::OFF`.

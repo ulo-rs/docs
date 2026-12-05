@@ -11,6 +11,8 @@ ulo new <name> [--transport <transport>] [--db <module>-<backend>]
 
 Writes a project into a new directory named `<name>`. The name is letters, digits, `-` and `_`, starts with a letter, and is not a Rust keyword or the name of a crate the project depends on. The command refuses an existing directory and removes what it wrote if a write fails.
 
+A project created below a Cargo workspace is added to the `workspace.members` of the nearest ancestor `Cargo.toml` that has a `[workspace]` table, as `cargo new` does, and the command prints one line naming that manifest. The manifest keeps its formatting. A project that `members` already matches or `exclude` covers is left alone. When the nearest ancestor `Cargo.toml` does not parse, the workspace's `members` or `exclude` is not an array, or the manifest cannot be written, the project's own manifest carries an empty `[workspace]` table, so it builds as its own workspace, and the command says so.
+
 ```bash
 ulo new my-app
 cd my-app
@@ -24,6 +26,8 @@ curl http://127.0.0.1:3000/greetings/Ada
 ```
 
 The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.3"`, which resolves from crates.io.
+
+The generated `main` is a plain `fn main` that loads the configuration and calls `ulo_runtime_tokio::run` with `AppModule::new(config)` and the transport's server, which wires, connects, binds and serves until Ctrl-C or SIGTERM. `tokio` is a dev-dependency of the project, used by its tests.
 
 ### Transports
 
@@ -73,7 +77,7 @@ The generated manifest states the Rust version the combination needs. Migrations
 ulo generate <module|provider|controller|gateway|resolver> <name> [--transport <http|rpc>]
 ```
 
-Run it from the project root. It writes one new file under `src/` and prints the lines that register it. It edits no existing source, since rewriting a file loses its formatting and comments. It refuses to overwrite a file and refuses a name that is not a Rust identifier. `--transport` applies to `controller` alone.
+Run it from the project root or any directory below it: the project is the nearest directory upward holding a `Cargo.toml` beside a `src/`, so a workspace's own root, which has no `src/`, is passed over. It writes one new file under that `src/` and prints the lines that register it. It edits no existing source, since rewriting a file loses its formatting and comments. It refuses to overwrite a file and refuses a name that is not a Rust identifier. `--transport` applies to `controller` alone.
 
 | Kind | File | Item |
 | --- | --- | --- |
@@ -95,10 +99,9 @@ Declare it where the project's modules are, usually src/main.rs:
 
 Register it in the module that serves it:
     m.controller::<crate::user_profile_controller::UserProfileController>();
-
-It needs these in Cargo.toml:
-    ulo-http = "=0.1.0-alpha.3"
 ```
+
+The sample is from a project made by `ulo new`, whose manifest already declares `ulo-http`, so no `Cargo.toml` line is printed.
 
 The generated controller serves `GET /user-profile`:
 
@@ -134,7 +137,7 @@ Registration lines per kind:
 | `gateway` | The same for `<Name>Gateway`, and `m.import(ulo_ws::WsModule::for_root());` once per application |
 | `resolver` | A comment: add the resolver to the query root's `#[derive(MergedObject)]` |
 
-A kind that needs a crate the project may not have prints its `Cargo.toml` line: `ulo-http` or `ulo-rpc` for a controller, `ulo-ws` for a gateway, `async-graphql = "7"` for a resolver. Each generated file carries a test.
+A kind that needs a crate prints its `Cargo.toml` line under "It needs these in Cargo.toml" unless the project's manifest already declares the crate under a dependencies table: `ulo-http` or `ulo-rpc` for a controller, `ulo-ws` for a gateway, `async-graphql = "7"` for a resolver. Each generated file carries a test.
 
 ## ulo dev
 
@@ -142,7 +145,7 @@ A kind that needs a crate the project may not have prints its `Cargo.toml` line:
 ulo dev [options] [-- <application arguments>]
 ```
 
-Runs the project and restarts it when a `.rs` or `.toml` file changes. It must be run from a directory with a `Cargo.toml`. It builds with `cargo build` and starts the binary the build reports. Cargo's selection flags apply to the build and everything after `--` goes to the application. Behaviour while a rebuild runs, and a failed build, is on [Development Workflow](/docs/getting-started/development-workflow).
+Runs the project and restarts it when a `.rs`, `.toml` or `.proto` file changes. It must be run from a directory with a `Cargo.toml`. It builds with `cargo build` and starts the binary the build reports. Cargo's selection flags apply to the build and everything after `--` goes to the application. Behaviour while a rebuild runs, and a failed build, is on [Development Workflow](/docs/getting-started/development-workflow).
 
 Options:
 

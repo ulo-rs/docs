@@ -34,7 +34,6 @@ ulo-http = "=0.1.0-alpha.3"
 ulo-http-hyper = "=0.1.0-alpha.3"
 ulo-runtime-tokio = "=0.1.0-alpha.3"
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 | Crate | Role |
@@ -42,9 +41,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 | `ulo` | The core: modules, the container, executions, the application phases, `TestApp` |
 | `ulo-http` | HTTP handlers, extractors, replies, pre-dispatch middleware |
 | `ulo-http-hyper` | The reference HTTP server, on hyper |
-| `ulo-runtime-tokio` | The tokio runtime, and `shutdown_signal` for SIGINT and SIGTERM |
+| `ulo-runtime-tokio` | The tokio runtime, `run` to serve an application on it, and `shutdown_signal` for SIGINT and SIGTERM |
 
-`serde` is needed once a handler takes or returns a typed body. `ulo-http-hyper` has one feature, `tokio`, on by default: it brings `ulo-listener-tokio` and the `Server` alias over it.
+`serde` is needed once a handler takes or returns a typed body. `tokio` is needed only by code that names it: `#[tokio::main]` for a startup chain written out, or `#[tokio::test]` (`tokio = { version = "1", features = ["macros", "rt-multi-thread"] }`). `ulo_runtime_tokio::run` builds its own runtime. `ulo-http-hyper` has one feature, `tokio`, on by default: it brings `ulo-listener-tokio` and the `Server` alias over it.
 
 To run the application inside axum, actix-web, poem, rocket or salvo, an embedding crate replaces `ulo-http-hyper`: `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket` or `ulo-http-salvo`. See [HTTP Servers](/docs/http-adapters).
 
@@ -59,11 +58,9 @@ ulo-http = "=0.1.0-alpha.3"
 ulo-http-hyper = { version = "=0.1.0-alpha.3", default-features = false }
 ulo-listener-smol = "=0.1.0-alpha.3"
 ulo-runtime-smol = "=0.1.0-alpha.3"
-async-signal = "0.2"
-futures-util = "0.3"
 ```
 
-`ulo-runtime-smol` ships no equivalent of `ulo-runtime-tokio`'s `shutdown_signal`, so the example writes the SIGINT and SIGTERM future with `async-signal`. The `main` is under [Quick Start](/docs/getting-started/quick-start#the-same-application-on-smol).
+`ulo-runtime-smol` has `run` and `shutdown_signal`, as `ulo-runtime-tokio` does. The `main` is under [Quick Start](/docs/getting-started/quick-start#the-same-application-on-smol).
 
 ## Other transports and integrations
 

@@ -7,6 +7,8 @@ A handler that depends on `Dep<dyn Mailer>` should be tested without sending mai
 
 This recipe builds on `examples/13-testing`. It compiled and ran against `mockall` 0.15.0 with `ulo` `0.1.0-alpha.3`.
 
+The tests as written here, on `ulo_runtime_tokio::testing::start`, ran against the `ulo` repository at `d3f85af8`.
+
 ```toml
 [dependencies]
 ulo = "=0.1.0-alpha.3"
@@ -63,15 +65,17 @@ The trait carries no `mockall` attribute. An integration test under `tests/` com
 
 ## The tests
 
-The test file starts the app on port 0 through the example support crate in the repository (`ex_support::listen` and `get`): any HTTP client does the same.
+The test file serves the app on port 0 with `ulo_runtime_tokio::testing::start`, which sets the runtime to `Tokio::current()` and returns a `ulo::testing::TestServer`. `get` is the bare HTTP client of the example support crate in the repository; any HTTP client does the same.
 
 ```rust
 use std::sync::Arc;
 
-use ex_support::{get, listen};
+use ex_support::get;
 use r3::mocks::{AppModule, Mailer};
 use ulo::{StartupError, TestApp, WiringError};
+use ulo_http_hyper::Server;
 use ulo_runtime_tokio::Tokio;
+use ulo_runtime_tokio::testing::start;
 
 mockall::mock! {
     pub FakeMailer {}
@@ -85,15 +89,10 @@ mockall::mock! {
 async fn the_mock_answers_and_its_expectation_holds() {
     let mut mailer = MockFakeMailer::new();
     mailer.expect_send().withf(|to| to == "ada").times(1).returning(|to| format!("mock to {to}"));
-    let app = TestApp::of(AppModule)
-        .runtime(Tokio::current())
-        .override_value::<dyn Mailer>(Arc::new(mailer))
-        .connect()
-        .await
-        .unwrap();
-    let server = listen(app).await;
-    assert_eq!(get(server.addr, "/signup").await.body, "mock to ada");
-    server.stop().await.unwrap();
+    let app = TestApp::of(AppModule).override_value::<dyn Mailer>(Arc::new(mailer)).in_module::<AppModule>();
+    let server = start(app, Server::new("127.0.0.1:0")).await.unwrap();
+    assert_eq!(get(server.addr(), "/signup").await.body, "mock to ada");
+    server.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -129,12 +128,13 @@ async fn an_unmet_expectation_panics_once_the_app_has_dropped_the_mock() {
 - `mock!` writes `MockFakeMailer` with an `expect_send()` method for `send`. The struct is named `FakeMailer` inside the macro because `Mailer` is the trait's name.
 - `override_value::<dyn Mailer>(Arc::new(mailer))` replaces the binding of `dyn Mailer`. The key is the trait object, the same key `SmtpMailer as dyn Mailer` registered, so `Dep<dyn Mailer>` in `SignupController` receives the mock.
 - `withf` and `times(1)` set what the mock accepts and how often. `returning` supplies the answer.
-- `connect()` on the `TestApp` gives an `App<Connected>`, and `listen` binds it to an HTTP server on port 0.
+- `start` takes a `TestApp` whose last override is settled, and `override_value` leaves its override pending until a scope (`in_module`, `everywhere`) or a setting such as `.timer(..)` follows. `.in_module::<AppModule>()` scopes it to the module that binds `dyn Mailer`; without it the call does not compile.
+- `start(app, Server::new("127.0.0.1:0"))` wires and connects the `TestApp`, binds the server on port 0 and serves it in a task. `addr()` is the bound address and `close()` shuts the app down.
 
 ## Failure modes
 
 - An override whose key nothing binds fails `wire()` with `WiringError::OverrideUnmatched`. Overriding `MockFakeMailer` as a concrete type is the common slip, since the binding is `dyn Mailer`. The message reads: override of `MockFakeMailer` matches no binding.
-- Expectations are checked when the mock drops, and the container holds the only `Arc`. The third test closes the app and the `times(1)` that no call satisfied panics with "called 0 time(s) which is fewer than expected 1". A test that never closes or drops the app never checks its expectations, so end each such test with `server.stop()` or `app.close(..)`.
+- Expectations are checked when the mock drops, and the container holds the only `Arc`. The third test closes the app and the `times(1)` that no call satisfied panics with "called 0 time(s) which is fewer than expected 1". A test that never closes or drops the app never checks its expectations, so end each such test with `server.close()` or `app.close(..)`.
 - Two modules binding the same key make an unscoped override ambiguous. Scope it with `.in_module::<M>()`; the testing page lists the forms.
 
 ## Reference

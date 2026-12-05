@@ -10,10 +10,10 @@ An application is built from values, so a test chooses how much of it to start. 
 | Calls a constructor or method directly | Logic in one type | Nothing. |
 | `wire()` and reads the error | Missing, ambiguous, cyclic and mis-scoped bindings, before any instance exists | No I/O. |
 | `connect()` and `app.get::<T>()` | Constructors, readiness checks, hooks, module visibility | Builds the singletons. |
-| Binds a server on port 0 and sends requests | Routes, extractors, the pipeline | A socket per test. |
+| Starts a `TestServer` on port 0 and sends requests | Routes, extractors, the pipeline | A socket per test. |
 | Runs on a scripted clock | Deadlines, drains, backoff | A few lines of setup. |
 
-`TestApp` is exported from `ulo`; `ulo::testing` exports the clock helpers. A constructor-style provider's `new` is an ordinary function. A test calls it with `Dep::from_arc(Arc::new(..))` arguments and no container. Reach for the container when the test is about something it does: visibility, scope, hooks or the wiring itself.
+`TestApp` is exported from `ulo`; `ulo::testing` exports `TestApp`, the clock helper `ScriptedTimer` and `TestServer`, which serves an app on a socket. A constructor-style provider's `new` is an ordinary function. A test calls it with `Dep::from_arc(Arc::new(..))` arguments and no container. Reach for the container when the test is about something it does: visibility, scope, hooks or the wiring itself.
 
 <Cards>
   <Card title="TestApp" href="/docs/testing/test-app" description="The production module graph with values, factories and whole modules replaced." />
@@ -23,4 +23,4 @@ An application is built from values, so a test chooses how much of it to start. 
 
 Every example under `examples/` ships its tests, and the pages here quote them: `examples/13-testing` is the one about `TestApp`.
 
-The `ex_support` helpers in those tests (`start`, `listen`, `get`) belong to the examples workspace (`examples/support`), not to a published crate. The page for `TestApp` shows what `listen` does so a test can write the same three calls.
+Serving a `TestApp` on a socket needs no helper: `ulo_runtime_tokio::testing::start` and `ulo_runtime_smol::testing::start` return an `ulo::testing::TestServer`, shown on [TestApp](/docs/testing/test-app#starting-one). The request helpers the examples' tests use (`get`, `call`) belong to the examples workspace (`examples/support`), not to a published crate; any HTTP client does.

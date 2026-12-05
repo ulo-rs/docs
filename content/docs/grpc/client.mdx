@@ -8,8 +8,8 @@ There is no Ulo client type for gRPC. `ulo-build` generates a tonic client per s
 ## Registering a client
 
 ```rust title="src/lib.rs"
-use tonic::transport::Channel;
 use ulo::{Dep, Module, ModuleDef, ModuleIdentity, controller};
+use ulo_grpc::tonic::transport::Channel;
 use ulo_grpc::{GrpcClientModule, GrpcEndpoint};
 
 use pb::clock_client::ClockClient;
@@ -60,8 +60,8 @@ GrpcEndpoint::new("https://users:443").tls(ClientTls::system_roots())
 Nothing forwards a deadline on its own: there is no ambient execution. `ulo_grpc::outgoing(&exec, request)` sets `grpc-timeout` from the execution's remaining time and writes its trace context as `traceparent` and `tracestate`.
 
 ```rust title="src/lib.rs"
-use tonic::{Request, Status};
 use ulo::ExecutionRef;
+use ulo_grpc::tonic::{Request, Status};
 
 pub async fn remaining(&self, exec: &ExecutionRef) -> Result<pb::Left, Status> {
     let request = ulo_grpc::outgoing(exec, Request::new(pb::Probe {}))?;
@@ -72,7 +72,7 @@ pub async fn remaining(&self, exec: &ExecutionRef) -> Result<pb::Left, Status> {
 
 The callee opens its execution with that much time left, so it stops when its caller gives up. `examples/30-grpc-client/tests/client.rs` calls `Front` with deadlines of 5 s and 2 s and checks the callee sees the matching time left. A caller with no deadline gives the callee none.
 
-A deadline that has already passed is refused in `outgoing` with `DEADLINE_EXCEEDED` and the message "the calling execution's deadline has passed". No request is built and nothing reaches the callee. `outgoing` returns a `tonic::Status`. The call itself fails with the same type, so `outgoing(..)?` and the call's own `?` are one error type in a handler.
+A deadline that has already passed is refused in `outgoing` with `DEADLINE_EXCEEDED` and the message "the calling execution's deadline has passed". No request is built and nothing reaches the callee. `outgoing` returns a `tonic::Status` (`ulo_grpc::tonic::Status`). The call itself fails with the same type, so `outgoing(..)?` and the call's own `?` are one error type in a handler.
 
 A deadline further off than `99999999H`, the longest the `grpc-timeout` grammar allows, is sent as that. The value is truncated to the finest unit whose amount fits eight digits, so the callee's deadline is up to one unit before the caller's. The remaining time is read on tokio's clock.
 
@@ -83,7 +83,7 @@ A request that sets `traceparent` itself on an execution that carries a trace co
 A generated client also works on its own, with any tonic channel:
 
 ```rust
-use tonic::transport::Endpoint;
+use ulo_grpc::tonic::transport::Endpoint;
 
 let channel = Endpoint::from_shared(format!("http://{}", served.addr))?.connect().await?;
 let mut client = CatalogClient::new(channel);

@@ -23,26 +23,44 @@ Each limit is set on the gateway attribute and defaulted by `WsModule` (gateways
 
 `server_max_inflight` has no form on the gateway attribute. It is set on `WsModule::server_max_inflight` or `ulo_ws_hyper::Server::server_max_inflight`.
 
-A connection turned away for capacity runs no connect hook and no `on_disconnect`.
+A connection turned away for capacity runs no connect hook and no `on_disconnect`. Each one is counted, and a server writes one `warn` per ten seconds at most, carrying `ulo.transport` (`ws_connect`), `server` (the addresses the standalone server bound; on the HTTP port, the address of the listener the handshake arrived on, or `http port` when the host reports no local address or no listener matches), `shed` (the refusals since the previous line) and `since_secs` (how long before the line the first of them came). `shed` is a count over that span, not a rate.
+
+## Module and server settings
+
+`WsModule` and `ulo_ws_hyper::Server` carry the same gateway defaults, the first for gateways on the HTTP port and the second for gateways on its own port. A gateway attribute that leaves a key out takes the default.
+
+| Method | Effect |
+| --- | --- |
+| `max_message(bytes)` | Bytes per message after reassembly: 64 MiB unset. |
+| `max_connections(Count)` | Connections per gateway: unbounded unset. |
+| `max_inflight(Count)` | Messages in flight per connection: 64 unset. |
+| `server_max_inflight(Count)` | Messages in flight across the server's connections: 1,024 unset. |
+| `max_outbound(Count)` | Queued outgoing messages per connection: 1,024 unset. |
+| `ping_interval(Bound)`, `pong_timeout(Bound)` | The keep-alive: 30 seconds each unset. |
+| `origins(..)` | The pages whose handshakes the gateways admit: the server's own origin unset. See [Gateways](/docs/websocket/gateways#origin). |
+| `broadcast(adapter)` | `WsModule` only: the broadcast adapter in place of the in-memory one. See [Rooms and broadcast](/docs/websocket/rooms). |
+| `challenge(..)`, `shed_retry_after(Duration)` | `ulo_ws_hyper::Server` only, as on the HTTP server: the `WWW-Authenticate` of a refusal that names none (`Bearer` unset), and the `Retry-After` of a 503 (one second unset). On the HTTP port the HTTP server's own are used. |
+
+Two `WsModule` imports that differ in any of these settings are refused at `wire()` as `WiringError::DifferingSettings`.
 
 ## Close codes
 
 | Code | When |
 | --- | --- |
-| 1001 | the server is shutting down (`the server is shutting down`) |
+| 1001 | the server is shutting down (`the server is shutting down`), and `Cancelled` at connect |
 | 1002 | a protocol violation |
 | 1003 | a binary frame on a text-only gateway |
 | 1007 | a text frame that is not UTF-8 |
 | 1008 | `BadRequest`, `NotFound`, `Conflict` or `Unprocessable` at connect, and a slow consumer |
 | 1009 | a message over `max_message` |
-| 1011 | `Internal` or `Unimplemented` at connect, including a panic in `OnConnect`, and a panic in a hand-written gateway's `on_message` |
+| 1011 | `Internal` or `Unimplemented` at connect, including a panic in `OnConnect` (a 500 under `refuse = handshake`), and a panic in a hand-written gateway's `on_message` |
 | 1013 | `TooManyRequests` or `Unavailable` at connect, and a gateway over `max_connections` |
 | 3000 | `Unauthorized` at connect |
 | 3003 | `Forbidden` at connect, a connect guard's `Ok(false)` included |
 | 3008 | `Timeout` at connect |
 | 3000 to 4999 | codes a gateway sets itself through `ConnectRefused::code(CloseCode, reason)` or `CallError::with_close_code(CloseCode)`, as graphql-transport-ws does with 4401 |
 
-A refusal by kind under 1008, 1011 or 1013 starts its reason with the kind as the envelope spells it, then `: `: `not_found: no such room`, `unavailable: too many connections`, `internal: internal error`. A client reads the kind back from the reason. A code one kind owns (3000, 3003, 3008) carries the reason alone.
+Every close by kind starts its reason with the kind as the envelope spells it, then `: `, on every code, 3000, 3003 and 3008 included: `not_found: no such room`, `unavailable: too many connections`, `forbidden: not on the list`. A client reads the kind back from the reason, and tells a framework close from an application's own 3000 to 4999 code, which carries the reason alone, as does the drain's 1001, a slow consumer's 1008, `Connection::close` and the protocol's own 1002, 1003, 1007 and 1009. A message that already starts with its kind and `: `, or is the kind alone, is not prefixed again. The reason is cut to 123 bytes with the kind kept whole.
 
 Frames Ping, Pong and Close are handled by the protocol layer. A client that offers `permessage-deflate` is answered without it, since tungstenite has no RFC 7692 support, and messages travel uncompressed.
 
@@ -55,6 +73,8 @@ The server sends a Ping every `ping_interval`. A Pong that misses `pong_timeout`
 At the start of the drain, idle connections close with 1001 at once. Busy connections stop reading, finish their in-flight messages, then close with 1001. Each of these connections gets `on_disconnect` with `DisconnectReason::Drain`.
 
 After sending 1001, the read loop waits for the client's Close under `pong_timeout`, and the app's drain window (`AppBuilder::drain_timeout`, ten seconds unset) ends the wait first if it is shorter. A client that never answers delays shutdown by the shorter of the two.
+
+The transport then closes. On a TLS connection (`wss`, or a gateway on an HTTPS server) that sends `close_notify` before the write half shuts, so a peer reads a clean end of stream and not a truncation. The close waits at most what is left of the wait for the client's Close, and never more than half a second. A peer that has stopped reading is dropped when that bound passes, without `close_notify`, and the connection's slot and hooks are not held beyond it.
 
 An upgrade request arriving once the drain has begun is refused 503. A connection admitted during the 101 but caught by the drain before its connect phase opened is refused with the drain's own 1001 and runs no hook.
 

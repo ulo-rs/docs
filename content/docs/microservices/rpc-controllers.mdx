@@ -73,13 +73,15 @@ Every parameter is extracted from the call, in any order:
 
 A handler that needs no payload takes none, as `clear` does above. `ExecutionRef` is how a handler reads its deadline and forwards it; see [Deadlines](/docs/microservices/deadlines).
 
-A payload that does not decode is answered `bad_request`. `Payload<Bytes>` carries raw bytes and needs a link configured with the CBOR codec; a JSON link refuses such a handler when the server prepares.
+A JSON payload that does not fit `T` is answered `unprocessable`, and one that is not JSON, or CBOR that does not decode as `T`, `bad_request`. `Payload<Bytes>` carries raw bytes and needs a link configured with the CBOR codec; a JSON link refuses such a handler when the server prepares, and so it refuses `Inbound<Bytes>` and a handler that declares a `Bytes` reply, bare or in a `Result` or a stream. A handler that declares no binary reply but answers a value writing raw bytes (`Some(Bytes)`, `BytesMut`, a struct holding `Bytes`) fails that call `internal` with the reason `binary_unsupported` on a JSON link, and a CBOR link carries it. An event's value is dropped unwritten and is not checked. `Option<Bytes>` and `Option<Payload<Bytes>>` parameters are refused on a JSON link as `Bytes` is.
 
 ## Errors
 
 A handler fails with any error implementing `Classify`, which requires `std::error::Error`. The derive names the error's kind, and the error also implements `Display` and `Error`, by hand or with `thiserror`:
 
 ```rust
+use std::fmt;
+
 use ulo_rpc::Classify;
 
 #[derive(Debug, Classify)]
@@ -119,6 +121,7 @@ An error that is not `Classify` and is not recognised by the framework is answer
 | `Unavailable` | `unavailable` |
 | `Unimplemented` | `unimplemented` |
 | `Internal` | `internal` |
+| `Cancelled` | `cancelled` |
 
 On the wire a failed call is an `err` frame carrying `{kind, message, details}`. The caller reads it as an `RpcError` with `kind()`, `message()`, `details()` and `reason()`. Conditions the framework raises itself carry a `reason`: a handler that does not exist answers `unavailable` with `pattern_unhandled` (see [Links](/docs/microservices/links) for what brokers do instead), and a server over its in-flight limit answers `unavailable` with a `RetryAfter` detail.
 

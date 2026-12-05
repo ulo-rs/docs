@@ -35,6 +35,8 @@ curl --cacert cert.pem https://localhost:3000/
 
 PEM cannot ask a client for a certificate. Build a rustls `ServerConfig` yourself, for instance with `with_client_cert_verifier`, a certificate resolver that picks by SNI, or session tickets, and hand it over with `Tls::from_config(Arc<ServerConfig>)`.
 
+A certificate the verifier accepts reaches a guard as `cx.conn().tls`, the `TlsInfo` whose `peer_certificates` holds a `PeerCertificates`: the chain as DER, the client's own certificate first (`leaf()`, `iter()`, `len()`). It is `None` when the client presented none or the server verifies no client. A guard reads a client's identity there and never from a header, which any client can write. A gRPC guard reads the same `TlsInfo` through `GrpcCx::tls()`.
+
 The server still decides the ALPN protocols its transport needs. For HTTP:
 
 - A configuration naming no protocols, or `acme-tls/1` alone, is given `h2` and `http/1.1` (followed by `acme-tls/1` when it named it).
@@ -47,4 +49,4 @@ The server still decides the ALPN protocols its transport needs. For HTTP:
 
 ## What a handler sees
 
-The `ConnInfo` of a request on a server crate carries the ALPN protocol and the SNI name of the handshake in `tls`. An embedding reports none, since the host terminated TLS.
+The `ConnInfo` of a request on a server crate carries the ALPN protocol, the SNI name and the client's certificate chain of the handshake in `tls`. An embedding reports none, since the host terminated TLS, and behind a proxy that terminates TLS the chain is `None` for the same reason. A certificate header the proxy forwards is trustworthy only where the proxy overwrites the client's own copy and nothing reaches the app around the proxy.

@@ -105,6 +105,8 @@ The drain covers live standalone executions: an `execute` still running, or an `
 
 `execute` exists on `App<Connected>`, on `AppHandle` and on `ModuleRef`. The first two resolve with the root module's visibility. `ModuleRef::execute`, reached through `app.module::<M>()?`, resolves with `M`'s, so a job that belongs to a subtree runs through that module.
 
+Opened through a `ModuleRef` that a construction read, the execution carries that construction, so a read in it that comes back to a binding still being built answers `LookupError::Reentrant`.
+
 A background loop in a served app holds an `AppHandle` and runs each unit of work through `handle.execute(..)`, so that [shutdown](/docs/core-concepts/shutdown) waits for it.
 
 ## Running the example

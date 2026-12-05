@@ -17,7 +17,7 @@ An application module does not name any of them, so the same module runs under a
 
 ## The five phases
 
-`main` starts an application in phases, each a method on the value the previous one returned:
+`ulo_runtime_tokio::run(AppModule, server)` and `ulo_runtime_smol::run` perform the phases below with no setting changed, build the runtime, and end on SIGINT or SIGTERM. An application that sets a builder option, reads the application between two phases or ends on a future of its own writes them in `main`, each a method on the value the previous one returned:
 
 ```text
 App::builder(AppModule) -> .runtime(..) -> .wire()? -> .connect().await? -> .bind(server) -> .listen().await? -> .serve(signal).await?

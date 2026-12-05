@@ -43,6 +43,6 @@ use ulo_ws::WsModule;
 pub struct AppModule;
 ```
 
-`WsModule::for_root()` registers the upgrade hand-off, binds `Rooms` and the in-memory broadcast adapter, and carries the defaults for every gateway on the HTTP port. Without it a gateway on the HTTP port is reachable by nothing, and `Dep<Rooms>` is a missing dependency at `wire()`.
+`WsModule::for_root()` registers the upgrade hand-off, binds `Rooms` and the in-memory broadcast adapter, and carries the defaults for every gateway on the HTTP port. Without it, `wire()` refuses a gateway on the HTTP port and names `ulo_ws::WsModule::for_root()` as the import to add, and `Dep<Rooms>` is a missing dependency. A gateway declared `port = own` wires without `WsModule`. The module's other settings, the gateway defaults, are in [Limits and shutdown](/docs/websocket/limits-and-shutdown#module-and-server-settings).
 
 (The module line is from `examples/23-ws-gateway/src/lib.rs`.)

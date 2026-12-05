@@ -15,7 +15,7 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_rabbitmq::RabbitMq::url("amqp://guest:gues
 | --- | --- |
 | `RabbitMq::url(url)` | `amqp://` or `amqps://` |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
-| `connect_within(Duration)` | how long a server's `listen` and a client's connect wait for the broker. 30 seconds unset. A wait that runs out fails with `ConnectTimedOut` |
+| `connect_within(Duration)` | how long a server's `listen` and a client's connect wait for the broker. 30 seconds unset. A wait that runs out fails with `ConnectTimedOut`, re-exported as `ulo_rpc_rabbitmq::ConnectTimedOut`. A refused first connection fails at once. An IPv6 host in the URL is dialled as named |
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
 
 A server's `listen` needs the app's `Timer`.

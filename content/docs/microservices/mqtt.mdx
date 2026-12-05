@@ -16,6 +16,7 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_mqtt::Mqtt::url("mqtt://broker:1883")));
 | `Mqtt::url(url)` | `mqtt://` or `mqtts://` |
 | `qos(QoS)` | `QoS::AtMostOnce`, `QoS::AtLeastOnce` (default) or `QoS::ExactlyOnce` |
 | `group(name)` | the shared-subscription group. Defaults to the application's root module's full type path |
+| `connect_within(Duration)` | how long the link waits for the broker, 30 seconds unset: a server's `listen`, from the connection to the SUBACK of every subscription, and a client's connect, to the SUBACK of its reply topic. A wait that runs out fails `ConnectTimedOut`, which a client's call reports as `unavailable` with the reason `connect_timed_out`. The handshake is abandoned with the wait, so no SUBSCRIBE follows it. A zero bound is refused |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
 
@@ -34,3 +35,7 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_mqtt::Mqtt::url("mqtt://broker:1883")));
 ## Mosquitto and held work
 
 The link does not hold work at the broker, because MQTT 5 section 4.8.2 only recommends that a broker pass an unacknowledged shared-subscription message to another member when its holder's session ends. Mosquitto 2.0.18 does not: in a probe of 60 runs, no unacknowledged QoS 1 message reached another member once its holder was gone. Another broker may behave differently.
+
+## Abandoned startup
+
+A subscription queued or joined before a `listen` or `connect` is abandoned, a startup that failed or was cancelled, can still reach the broker after the drop. A serving app does not abandon one. A SUBSCRIBE queued before the drop is written in the poll that was running, so a request the broker hands to a `$share` member in that window is lost and its caller sees its own `Timeout`.

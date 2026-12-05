@@ -63,6 +63,7 @@ Reasons a pattern is refused:
 
 - ``a pattern starts with `/` ``
 - ``a segment between two `/` is empty``
+- ``` `:id` is matched as literal text, not as a parameter; write `{id}` ``` for a segment beginning with `:`, and ``` `*rest` is matched as literal text, not as a catch-all; write `{*rest}` ``` for one beginning with `*`
 - ``a `{` opens a segment that does not end with `}` ``
 - `` `{*name}` is the last segment only ``
 - `a parameter name appears twice`
@@ -188,7 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`ulo_build::configure()` returns a `Builder` with `out_dir`, `file_descriptor_set_path` and `build_client`. `compile(protos, includes)` runs tonic-prost-build over a vendored `protoc` (the default-on `vendored-protoc` feature; a `PROTOC` environment variable wins) and writes one marker type per RPC method under the service's module. `ulo_grpc::include_proto!("catalog.v1")` includes the output. The crate running the build step depends on `tonic` (with `channel` and `codegen`), `tonic-prost` and `prost` beside `ulo-grpc`, and on `prost-types` where a proto uses a well-known type other than `Empty`.
+`ulo_build::configure()` returns a `Builder` with `out_dir`, `file_descriptor_set_path` and `build_client`. `compile(protos, includes)` runs tonic-prost-build over a vendored `protoc` (the default-on `vendored-protoc` feature; a `PROTOC` environment variable wins) and writes one marker type per RPC method under the service's module. `ulo_grpc::include_proto!("catalog.v1")` includes the output. The generated code reaches `prost`, `prost-types`, `tonic` and tonic-prost's codec through `ulo-grpc`'s re-exports, so the crate running the build step names `ulo-grpc` and `ulo-build` and none of them in its manifest.
 
 | Input | Diagnostic |
 | --- | --- |

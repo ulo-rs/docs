@@ -31,7 +31,7 @@ pub trait Listener: Sized + Send + Sync + 'static {
 }
 ```
 
-`BoundListener` and `ServerConfig` are `ulo_net::BoundListener` and `ulo_net::rustls::ServerConfig`, `Read` and `Write` are hyper's `hyper::rt` traits, and `Incoming` is `ulo_server_hyper::Incoming`. `adopt` is called from the server's `bind`, inside the app's runtime. `Incoming::plain` wraps a connection with no handshake, and `Incoming::handshaking` wraps one whose handshake yields the I/O and a `TlsInfo` (build it with `ulo_server_hyper::tls_info(&session)`). A new listener is used by naming it: `ulo_http_hyper::ServerOn::<MyListener>::new(..)`.
+`BoundListener` and `ServerConfig` are `ulo_net::BoundListener` and `ulo_net::rustls::ServerConfig`, `Read` and `Write` are hyper's `hyper::rt` traits, and `Incoming` is `ulo_server_hyper::Incoming`. `adopt` is called from the server's `bind`, inside the app's runtime. `Incoming::plain` wraps a connection with no handshake, and `Incoming::handshaking` wraps one whose handshake yields the I/O and a `TlsInfo`, built with `ulo_server_hyper::tls_info(&session)`, which carries the ALPN protocol, the SNI name and the client's verified certificate chain. A new listener is used by naming it: `ulo_http_hyper::ServerOn::<MyListener>::new(..)`.
 
 ## A backend
 
@@ -63,8 +63,9 @@ pub trait Backend: Send + Sync + 'static {
 `Backend`, `BackendLimits`, `HttpConfig` and `AppService` are exported from `ulo_http`, and `BoundListener` is the same `ulo_net` type as above. Rules the trait states:
 
 - A response body dropped before its end is how a peer's reset or closed connection reaches the execution, as `CancelReason::Disconnected`. The backend drops it as soon as it observes either. An unread request body that is dropped is not a disconnect. The future `AppService::call` returns cancels the execution with `Disconnected` when the backend drops it before the response's head is produced, because the peer closed the connection or reset the stream.
+- A request body a backend hands over is an `HttpBody::new(..)` over the host's body. A read that failed because the caller went away is stated with an `io::Error` of kind `UnexpectedEof`, `ConnectionReset`, `ConnectionAborted`, `BrokenPipe` or `NotConnected` anywhere down the error's `source()` chain, as hyper's errors carry one: the body extractors then fail `ExtractError::Cancelled`, and any other read error is `Malformed`. A layer between the connection and the body, a decompressor among them, wraps its own failures in an error whose chain carries none of those kinds, since a gzip stream cut short would otherwise read as the caller leaving. A read error of the connection beneath the layer is passed on as it is.
 - `drain` may return only once its connections have ended, so `close` does not cut a response still being written. The core drops a drain still running at its deadline.
-- `BackendLimits` declares `upgrades`, `h2c`, `inherited_sockets`, `port_zero` and `tls`. A server asking for what the backend declares unsupported fails `prepare` as `Configure`, naming the limit. `BackendLimits::NONE` is a backend that can do everything.
+- `BackendLimits` declares `upgrades`, `h2c`, `inherited_sockets`, `port_zero` and `tls`. A server asking for what the backend declares unsupported fails `prepare` as `Configure`, naming the limit. `BackendLimits::NONE` is a backend that can do everything. `abilities()` lists each capability with the reason it is absent, `None` where held. It and the same method on `EmbedLimits` feed `DECLARED_CAPABILITIES.md` in the repository, a table of every host, backend and link generated from the declarations.
 
 The backend's `HttpConfig` carries the settings listed on the [hyper page](/docs/http-adapters/hyper), with `Count` and `Bound` unresolved; `header_timeout_after()` and `handshake_timeout_after()` give the durations.
 
@@ -86,6 +87,6 @@ A host that mounts tower services names `http::request::Parts` as `HostRequest<'
 
 ## Conformance
 
-One test suite checks both kinds of crate. `ulo-http-conformance` runs the same scenarios against the hyper backend and every adapter. A server or adapter crate implements its `Host` trait in `tests/` and stamps the scenarios with `http_conformance_suite!(HostType)`, listing any scenario that cannot apply in `not_applicable { .. }` with a reason. A scenario about an absence first waits for a positive signal that the moment passed, and a host that passes a scenario it declares unsupported fails it.
+One test suite checks both kinds of crate. `ulo-http-conformance` runs the same scenarios against the hyper backend and every adapter. A server or adapter crate implements its `Host` trait in `tests/` and stamps the scenarios with `http_conformance_suite!(HostType)`, listing any scenario that cannot apply in `not_applicable { .. }` with a reason. A `not_applicable` name that is no scenario, or one declared twice, fails to compile. A scenario about an absence first waits for a positive signal that the moment passed, and a host that passes a scenario it declares unsupported fails it.
 
-The suites are `ulo-http-conformance` for HTTP, `ulo-ws-conformance` for [WebSocket servers](/docs/websocket/separate-port) and `ulo-runtime-conformance` for runtime crates. `ulo-runtime-conformance` is published; the HTTP and WebSocket suites are dev-dependencies of their crates and are not.
+The suites are `ulo-http-conformance` for HTTP, `ulo-ws-conformance` for [WebSocket servers](/docs/websocket/separate-port) and `ulo-runtime-conformance` for runtime crates. All three suites are published.

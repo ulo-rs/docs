@@ -3,7 +3,7 @@ title: Access log
 description: One log line per request, with status and duration, from tracing-subscriber span-close events on the call span.
 ---
 
-Each HTTP call runs in a `call` span that carries the method, path, route and status. A `tracing_subscriber::fmt` subscriber that reports `FmtSpan::CLOSE` prints one line when that span closes, at the end of the request. The line carries the status and the busy and idle time. No middleware is involved.
+Each HTTP call runs in a `call` span that carries the method, path, route, status and `trace_id`. A `tracing_subscriber::fmt` subscriber that reports `FmtSpan::CLOSE` prints one line when that span closes, at the end of the request. The line carries the status and the busy and idle time. No middleware is involved.
 
 The recipe builds on `examples/38-tracing` and the span table in [Logging and tracing](/docs/techniques/logging). It compiled and ran on port 0 against `tracing-subscriber` 0.3 and `tracing` 0.1.
 
@@ -53,13 +53,13 @@ pub fn builder() -> AppBuilder {
 
 `with_span_events(FmtSpan::CLOSE)` makes the subscriber emit an event when a span closes, with `time.busy` and `time.idle`. The call span records `http.response.status_code` before it closes, so the closing line carries it. `with_ansi(false)` keeps colour codes out of a log file.
 
-Observed output for `GET /orders/7`, `GET /orders/abc` and `GET /nowhere`, each line cut after its fields (`ulo.handler` and the duplicated `otel.name` fields are elided here and present in the real line):
+Observed output for `GET /orders/7`, `GET /orders/abc` and `GET /nowhere`, the first line in full and each close line with the fields it shares with the first written `...`:
 
 ```text
-2026-11-17T16:57:54.732409Z  INFO call{otel.name="GET" otel.kind="server" ulo.transport="http" http.request.method="GET" url.path="/orders/7" url.scheme="http" http.route="/orders/{id}" otel.name=GET /orders/{id} ulo.handler=OrdersController::order}: loading order order=7
-2026-11-17T16:57:54.732613Z  INFO call{... url.path="/orders/7" ... http.route="/orders/{id}" ... http.response.status_code=200}: close time.busy=362µs time.idle=136µs
-2026-11-17T16:57:54.742133Z  INFO call{... url.path="/orders/abc" ... http.route="/orders/{id}" ... http.response.status_code=400}: close time.busy=136µs time.idle=24.7µs
-2026-11-17T16:57:54.749724Z  INFO call{... url.path="/nowhere" url.scheme="http" http.response.status_code=404}: close time.busy=32.5µs time.idle=15.4µs
+2026-12-04T01:59:36.512403Z  INFO call{otel.name="GET" otel.kind="server" ulo.transport="http" trace_id="2f102c61e901ce21629ca26bd39a4f7d" http.request.method="GET" url.path="/orders/7" url.scheme="http" http.route="/orders/{id}" otel.name=GET /orders/{id} ulo.handler=OrdersController::order}: loading order order=7
+2026-12-04T01:59:36.512499Z  INFO call{... trace_id="2f102c61e901ce21629ca26bd39a4f7d" ... url.path="/orders/7" ... http.route="/orders/{id}" ... http.response.status_code=200}: close time.busy=164µs time.idle=98.1µs
+2026-12-04T01:59:36.513108Z  INFO call{... trace_id="f599d85525863346c1715bb37e40eec5" ... url.path="/orders/abc" ... http.route="/orders/{id}" ... http.response.status_code=400}: close time.busy=146µs time.idle=24.0µs
+2026-12-04T01:59:36.513435Z  INFO call{... trace_id="2a1a6304d1ad606924ca3d29256a93ec" ... url.path="/nowhere" url.scheme="http" http.response.status_code=404}: close time.busy=29.2µs time.idle=20.3µs
 ```
 
 An event inside the handler (`loading order order=7`) is printed with the same span prefix, so a handler's own log lines are joined to the request by the span fields.
@@ -70,7 +70,7 @@ An event inside the handler (`loading order order=7`) is printed with the same s
 
 **A path no route matched has no `http.route`.** The `/nowhere` line carries `url.path` and the 404 but no route, so group a dashboard by `http.route` only for matched requests.
 
-**A request id is not on the line.** The span has no request-id field. Log it from a handler or interceptor with `tracing::info!(request_id = ..)`, which prints it inside the span prefix, or correlate by the trace context ([Logging and tracing](/docs/techniques/logging)). The [request id recipe](/docs/recipes/request-id) sets the id.
+**`x-request-id` is not on the line, `trace_id` is.** The span has no request-id field. Every call span records `trace_id`, 32 lowercase hex digits: the caller's when the request carries a `traceparent`, otherwise one generated for the call. It joins the lines of one request without any middleware. With no `TraceSource` bound, as here, a generated `trace_id` is written on the span alone and is not propagated to outgoing calls, so it correlates across services only when the caller sent a trace context. To print the `x-request-id` as well, log it from a handler or interceptor with `tracing::info!(request_id = ..)`, which prints it inside the span prefix ([Logging and tracing](/docs/techniques/logging)). The [request id recipe](/docs/recipes/request-id) sets the id.
 
 **The line is at `INFO`.** The call span and its close event are `INFO`, so a subscriber filtered above `INFO` drops the access log.
 

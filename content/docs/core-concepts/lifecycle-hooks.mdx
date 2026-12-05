@@ -63,7 +63,13 @@ Cache shutdown (done)
 - Init hooks follow dependencies and not the order the providers were written. The example's test registers `Report` before `Store`, and `Store init` still runs first.
 - On one binding, trait hooks run first, then closure hooks in the order written.
 
-The first failure in `connect()` stops the walk. Nothing built so far gets a destroy or shutdown hook. The instances drop and release their resources.
+The first failure in `connect()` stops the walk and starts the teardown described under [A failed start](#a-failed-start).
+
+## A failed start
+
+A failed `connect()`, like a failed `AppHandle::load`, runs the `OnModuleDestroy` hooks, trait and closure, of every binding and module that had initialized, in the exact reverse of their startup order. Work an init hook did outside the process, such as a registration or a lease, is undone the way a shutdown undoes it. A binding with no init hook has initialized once it is built and checked, and a module with none once every singleton it registers has, wherever either sits relative to the failure. Either also waits for every singleton its destroy hooks read.
+
+Each hook runs under its own bound and all under `shutdown_timeout`. A before-shutdown or shutdown hook does not run, since the application never served. A destroy hook that fails, panics, times out or is skipped is recorded as a `ShutdownFailure` in the `teardown` field of `StartupError::Connect` or `LoadError::Connect`, beside the `error` that stopped the walk. `Display` prints both. The instances then drop and release their resources.
 
 ## Hooks are for singletons
 
@@ -126,7 +132,10 @@ The example's check fails twice and then passes, in up to four attempts. A check
 let Err(error) = builder(99).runtime(Tokio::current()).wire().unwrap().connect().await else {
     panic!("connect should fail");
 };
-let StartupError::Connect(ConnectError::Readiness { key, attempts, reason, .. }) = &error else {
+let StartupError::Connect { error: connect_error, .. } = &error else {
+    panic!("expected a readiness failure, got {error}");
+};
+let ConnectError::Readiness { key, attempts, reason, .. } = &**connect_error else {
     panic!("expected a readiness failure, got {error}");
 };
 assert_eq!(key.to_string(), "Link");
@@ -148,7 +157,7 @@ The test runs on tokio's paused clock, `#[tokio::test(start_paused = true)]`, so
 
 ## Secrets in errors
 
-Every error that does not originate in the core passes through one redaction function before it is stored: a hook's error, a constructor's, a panic message. It replaces every registered `Secret<_>` and strips the userinfo from anything shaped like a URL. `#[module]` registers every `Secret<_>` field of a configured module. For a `Secret<T>` bound with `m.value(..)` where `T` is not `String` or `&'static str`, write `m.secret(&s)` beside it.
+Every error that does not originate in the core passes through one redaction function before it is stored: a hook's error, a constructor's, a panic message. It replaces every registered `Secret<_>` and strips the userinfo from anything shaped like a URL. `#[module]` registers every `Secret<_>` field of a configured module. A field typed as a `Secret<_>` through an alias, or as an `Option`, `Vec`, `BTreeMap` or `HashMap` of one, is registered too. A `Secret<_>` inside another type, a struct of the application's holding one, is not reached: register it with `m.secret(&s)` in a module written with `ModuleDef`, or read it through configuration, which registers each secret as it reads it. The same call covers a `Secret<T>` bound with `m.value(..)` where `T` is not `String` or `&'static str`.
 
 ## Running the example
 

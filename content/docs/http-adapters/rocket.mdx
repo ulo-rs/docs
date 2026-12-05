@@ -32,8 +32,12 @@ ulo_http_rocket::run(app, &embedded, rocket, ulo_runtime_tokio::shutdown_signal(
 - A dropped response body is observed at the next failed write.
 - `Routing` is stored in the request's local cache as an `Option<Routing>`, where a fairing's `on_response` reads it with `req.local_cache(|| None::<Routing>)`. `None` means the app did not answer.
 - `OriginalPath` is a built-in forward, read from `req.uri().path()`.
+- rocket carries a header value as a `str`. A response holding a value that is not UTF-8 is answered with the app's 500 problem document and logged at `error` naming the header, since leaving it out would weaken a `Set-Cookie` or a `Content-Security-Policy` unseen. rocket writes `content-length: 0` on every 204 and 304, which RFC 9110 forbids on a 204, and the app hands it both with no body and no length.
+- A request carrying `Transfer-Encoding` is answered with `Connection: close`, since rocket's hyper drops a `Content-Length` written after it and keeps the connection, where RFC 9112 has a server close.
 
 ## Limits
 
 - **Drain window.** Once hyper's server has finished, rocket's launch waits out its whole `shutdown.grace` if anything still holds the server, and a response the client abandoned during the drain leaves it waiting. A client that leaves mid-response during shutdown therefore makes the app's `close` take the whole drain window and no longer.
 - **WebSocket requires HTTP/1.1** (RFC 6455 §4.2.1), and rocket 0.5 keeps no request's protocol version. The adapter hands the app every request as HTTP/1.1, so a gateway on the HTTP port answers an HTTP/1.0 upgrade request with 101, where every other host answers 400. A version-dependent rule in the app, such as HTTP/1.0 closing the connection by default, reads HTTP/1.1 here too.
+- **No HTTP/1.0 close.** rocket builds hyper's response with no version, so an HTTP/1.0 request asking `Connection: keep-alive` that the app refuses 400 with `Connection: close`, for two `Host` lines, keeps its connection: hyper writes `keep-alive` in place of the `close`, and the next request on it is answered. The adapter has no way to close it.
+- **A WebSocket over TLS.** Whether a rocket server's TLS stream sends `close_notify` when a gateway's connection ends is unverified: rocket's `tls` feature needs rustls 0.21, which the workspace does not build, and rocket 0.5.1 takes no listener from outside, so no test runs it.

@@ -5,8 +5,8 @@ description: Release builds, graceful shutdown, containers, and socket activatio
 
 An Ulo application is one binary. Its `main` names the runtime and the servers, so deployment needs three things beyond a development run:
 
-- A signal future passed to `serve`. `ulo_runtime_tokio::shutdown_signal()` resolves on SIGINT and SIGTERM, and `serve` then drains in-flight work and returns. Without a signal future the process has nothing to drain on.
-- Timeouts that fit the orchestrator's grace period: `drain_timeout` and `shutdown_timeout` on the builder.
+- A signal that ends `serve`. `ulo_runtime_tokio::run` (and `ulo_runtime_smol::run`) ends on SIGINT and SIGTERM, and then drains in-flight work and returns. An application that writes the phases itself passes `serve` `ulo_runtime_tokio::shutdown_signal()`; without a signal future the process has nothing to drain on.
+- Timeouts that fit the orchestrator's grace period: `drain_timeout` and `shutdown_timeout` on the builder, which means writing the phases rather than calling `run`.
 - A listener address reachable from outside the container: `0.0.0.0` rather than `127.0.0.1`.
 
 <Cards>

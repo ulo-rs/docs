@@ -27,7 +27,9 @@ impl StoreModule {
 
 `for_root` is a convention for the constructor of a module that is configured once at the root. Nothing in the framework depends on the name.
 
-A `Secret<_>` field in a configured module is registered for redaction automatically, so its text is replaced in every error report. The text of a configuration value is never printed in a module name, because it may hold credentials.
+A module whose fields are `Clone` but not `Eq + Hash`, such as one holding a `ulo_config::Config`, is declared `#[module(identity = type, ..)]`. The module is then identified by its type, as a unit struct is, and registered once: a second `import` or `load` of its type is refused as `RegisteredTwice`, naming both sites, since its fields are not what makes two registrations the same. A module imported from several places gives itself an identity, through `Eq + Hash + Clone` fields or `Module::settings`, and is written without the option. Any value but `type` is a compile error.
+
+A field whose type is a `Secret<_>`, through an alias or a path, or an `Option`, `Vec`, `BTreeMap` or `HashMap` of one, is registered for redaction automatically, so its text is replaced in every error report. A `Secret<_>` inside another type, a struct of the application's holding one, is not reached: register it with `m.secret(..)` in a module written with `ModuleDef`, or read it through configuration, which registers each secret as it reads it. The text of a configuration value is never printed in a module name, because it may hold credentials.
 
 ### Importing the same module twice
 
@@ -87,6 +89,7 @@ assert_eq!(primary.name().to_string(), "StoreModule @ Primary");
 | --- | --- |
 | A module keyed twice, `m.keyed::<A>().keyed::<B>()` | `NestedKeyed`, naming both qualifiers; key it once. |
 | A keyed module declares an execution input | `KeyedInput`: inputs are app-wide and belong to transports. |
+| A `#[module(identity = type)]` module with fields registered a second time | `RegisteredTwice`, naming both sites. |
 | Equal identities imported with different `Module::settings` | `DifferingSettings`, naming the module, both import sites and each setting that differs with both values. |
 | A setting name written twice in one module's `Module::settings` | `DuplicateSetting`, naming the setting and both `with` calls. |
 

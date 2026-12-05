@@ -7,6 +7,8 @@ An API that serves several languages needs the caller's preferred language in ev
 
 This recipe compiled and ran against `fluent-bundle` 0.16.0, `fluent-langneg` 0.13.1 and `unic-langid` 0.9.6 with `ulo` `0.1.0-alpha.3`.
 
+The handler as written here, on `CallError::with_message`, and both tests ran against the `ulo` repository at `d3f85af8`.
+
 ```toml
 [dependencies]
 ulo = "=0.1.0-alpha.3"
@@ -32,7 +34,7 @@ use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use ulo::{App, AppBuilder, BoxError, Dep, ErrorHandler, AnyErrorHandler, controller, handlers, injectable, module};
-use ulo_http::{CallError, Classify, ErrorKind, ExtractError, FromCall, Http, HttpCx, HeaderValue};
+use ulo_http::{CallError, Classify, ExtractError, FromCall, Http, HttpCx, HeaderValue};
 use unic_langid::{LanguageIdentifier, langid};
 
 const EN: &str = "
@@ -132,8 +134,9 @@ impl fmt::Display for OutOfStock {
 
 impl std::error::Error for OutOfStock {}
 
-/// Replaces the `detail` of every error with its translation and leaves the kind, details and
-/// challenge as they were. Nothing is claimed: the transport still renders the problem document.
+/// Replaces the `detail` of every error with its translation. The kind, details, challenge and
+/// status overrides stay as they were. Nothing is claimed: the transport still renders the
+/// problem document.
 #[injectable]
 pub struct Localise {
     translator: Dep<Translator>,
@@ -152,16 +155,11 @@ impl ErrorHandler<Http> for Localise {
             None => format!("error-{}", call.kind().as_str().replace('_', "-")),
         };
         let Some(text) = self.translator.say(&locale, &id, Some(&args)) else { return Err(Box::new(call)) };
-        let mut reshaped = match (call.kind(), call.challenge()) {
-            (ErrorKind::Unauthorized, Some(challenge)) => CallError::unauthorized(challenge),
-            (kind, _) => CallError::new(kind, text),
-        };
-        reshaped = reshaped.with_details(call.details().clone());
         let language = self.translator.negotiate(&locale).to_string();
         if let Ok(value) = HeaderValue::from_str(&language) {
             cx.response_headers().insert("content-language", value);
         }
-        Err(Box::new(reshaped))
+        Err(Box::new(call.with_message(text)))
     }
 }
 
@@ -207,13 +205,13 @@ pub fn builder() -> AppBuilder {
 - `Translator::negotiate` asks `negotiate_languages` with the `Filtering` strategy for the best language that a bundle exists for, and falls back to the default when none matches.
 - `FluentBundle` comes from `fluent_bundle::concurrent`, the variant used for a bundle that a singleton shares across calls. `set_use_isolating(false)` removes the Unicode isolation marks Fluent puts around each argument, which otherwise appear in JSON.
 - `Localise` is registered twice in the module: as a provider, so `Dep<Translator>` is injected, and under `into AnyErrorHandler<Http>`, which makes it the global error handler.
-- The handler never claims an error. It rebuilds the `CallError` with the translated message, the same kind and the same details. It returns the rebuilt error as `Err`, so the transport renders the problem document as it always does, with the status the kind gives. For an `Unauthorized` it rebuilds through `CallError::unauthorized` with the original challenge.
+- The handler never claims an error. `CallError::with_message` returns the same error with the translated message: the kind, details, challenge, status overrides and source are kept. The handler returns it as `Err`, so the transport renders the problem document as it always does, with the status the error carries.
 - The message id comes from the error. A typed domain error (`OutOfStock`, found through `source_as`) names its own id and supplies the arguments. Any other error uses `error-` plus its kind with `_` replaced by `-`. An id the bundle lacks leaves the error as it was.
 - `cx.response_headers()` sets `content-language` on the response. It reached the problem document in the run below.
 
 ## Tests
 
-The tests use the example support crate in the repository (`ex_support::start` and `call`); any HTTP client does the same.
+The tests use the example support crate in the repository (`ex_support::start` and `call`); any HTTP client does the same. From published crates, `ulo_runtime_tokio::testing::start(TestApp::of(AppModule), ulo_http_hyper::Server::new("127.0.0.1:0"))` serves a `TestApp` on port 0 and returns a `ulo::testing::TestServer` with `addr()` and `close()`.
 
 ```rust
 use ex_support::http::{Call, call};
@@ -268,7 +266,6 @@ The French request for `/stock/7` answered:
 ## Failure modes
 
 - The `title` stays English. The transport writes it from the status phrase after the handler returns, and an error carries no field for it. A document with a translated `title` needs the handler to claim the error with a response of its own, which also means mapping the kind to a status in the handler.
-- A status set by `with_http_status` on the original error is not copied into the rebuilt `CallError`: the handler reads the getter only through a doc-hidden method. The rebuilt error renders with its kind's status, so apply `with_http_status` again in the handler for such an error.
 - Only the kinds in the bundle are translated. A kind with no `error-` message keeps its original English text.
 - `Accept-Language: de` with no German bundle answers in the default language. The extractor reports no mismatch.
 - Messages on the success path call `translator.say(..)` and get `None` for a missing id. The example answers an empty string; production code decides its own fallback.

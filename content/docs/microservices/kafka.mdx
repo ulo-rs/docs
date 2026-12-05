@@ -15,20 +15,28 @@ Kafka suits events and work that tolerates latency. A request-reply call crosses
 
 | Method | Effect |
 | --- | --- |
-| `Kafka::brokers(list)` | bootstrap brokers. An `ssl://` entry selects `security.protocol=SSL` under the crate's `tls` feature |
+| `Kafka::brokers(list)` | bootstrap brokers, a comma-separated list of `[scheme://]host:port` entries. The scheme is `plaintext` (the same as none) or `ssl`, which selects `security.protocol=SSL` under the crate's `tls` feature. The host is an ASCII DNS name, an IPv4 address or a bracketed IPv6 address, the port is required, and `host:port` is at most 255 bytes. Any other entry is refused, one holding `@` included, since the list takes no credentials |
+| `sasl(SaslMechanism, user, Secret<String>)` | a SASL login on every client the link creates. `SaslMechanism` is `Plain`, `ScramSha256` or `ScramSha512`. `security.protocol` is `sasl_ssl` over `ssl://` brokers and `sasl_plaintext` over the rest. The SCRAM mechanisms need the crate's `tls` feature and are refused without it. A user or password holding a NUL byte or starting with white space is refused |
 | `group(name)` | the consumer group. Defaults to the application's root module's full type path |
-| `reply_topic(name)` | the client's reply topic |
+| `reply_topic(name)` | the client's reply topic, one per logical client and reused across restarts. Unset, one per process. A name the rule for patterns below refuses, or one colliding with `ulo.rpc.control`, is refused when the client takes the link |
 | `topic_partitions(n)` | partitions for topics the link creates. Each of `topic_partitions` and `replication_factor` must be at least 1 |
 | `replication_factor(n)` | replication for topics the link creates |
 | `connect_within(Duration)` | how long a server's `listen` may take. 30 seconds unset, timed on the app's `Timer`. A zero bound is refused when the server prepares, and a client's connect is not bounded by it |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
 
+Under `sasl_plaintext` nothing is encrypted: a `Plain` password crosses the network in clear, and a SCRAM exchange exposes the material for offline guessing. Name the brokers `ssl://` where the network is not trusted. The user and the password print nowhere, and `m.secret(..)` registers the password so a message the application writes around it is redacted too. A rejected login fails no call with its reason: a server's `listen` ends as `ConnectTimedOut` at `connect_within`, a client's connect, which `connect_within` does not bound, as the admin client's `OperationTimedOut` after a minute, and the reason reaches the application only as librdkafka's `SASL authentication error`, logged at `error`.
+
+```toml
+ulo-rpc-kafka = { version = "=0.1.0-alpha.3", features = ["tls"] }
+```
+
 ## Behaviour
 
+- **Topic names.** A pattern is its topic's name, so one Kafka cannot name is refused: over 249 bytes, a character other than an ASCII letter, a digit, `.`, `_` or `-`, or `.` or `..` alone. Two patterns that differ only by `.` against `_`, and a pattern colliding so with `ulo.rpc.control`, are refused too, because Kafka reads the two characters as one. A server refuses them when it prepares, naming every such pattern. A client refuses a call on a pattern Kafka cannot name before it produces the frame, as `BadRequest`, and checks no collision.
 - **Topics are created at `listen`.** A stopped server's topics therefore exist. With the broker's auto-create on, a request for an unhandled pattern creates the topic and the caller waits out its own `Timeout`. Kafka signals no miss.
 - **Requests wait for an owner.** At `listen` the group's offsets are committed at the topics' end where the group has none, so a request produced while no instance consumes, or while a rebalance moves its partition, waits for the next owner. The link holds unserved requests (the `unserved_hold` capability).
-- **Events reach one instance.** An event left at the default is consumed through the group and handled by one instance. An event declared `#[ulo_rpc::event("pattern", every_instance)]` is read by a consumer of each instance's own. That consumer is outside any group, commits nothing, and is assigned every partition of its topic at the topic's end when `listen` runs. A partition added to such a topic afterwards is not read by an instance already running, and the server logs a warning naming the topic and both counts.
+- **Events reach one instance.** An event left at the default is consumed through the group and handled by one instance. An event declared `#[ulo_rpc::event("pattern", every_instance)]` is read by a consumer of each instance's own. That consumer is outside any group, commits nothing, and is assigned every partition of its topic at the topic's end when `listen` runs. A partition added to such a topic afterwards is not read by an instance already running. Each instance reads the partition counts every five minutes, one topic at a time, and logs a warning naming the topic and both counts when one changed. A topic deleted since reads as 0 partitions, and a count that cannot be read is logged at `debug` and read again at the next refresh.
 - **`listen` waits for assignment.** The server's `listen` returns once its two consumers of its own, the control topic's and the every-instance events', are assigned. A record produced to those topics afterwards is read. It fails with `ConnectTimedOut` when that takes longer than `connect_within`.
 - **Rolling out a new handler.** Kafka accepts that first commit only while the group has no member. The link therefore anchors a topic only when the group's first instance listens. A handler added by a deployment that rolls out while the group runs gets a topic with no committed offset. A request produced to it before its first assignment, or during a rebalance, is skipped and its caller sees its own `Timeout`. Stopping every instance before starting the new version anchors it.
 - **Replies are durable.** A reply published while the client is disconnected waits on its reply topic for the client to reconnect.

@@ -16,15 +16,15 @@ GraphqlModule::for_root(GraphqlConfig::at("/graphql").playground(false).engine_f
 | `at(path)` | The endpoint's path. |
 | `engine_from(module)` | The module that binds and exports `dyn Engine`. `GraphqlModule` imports it. |
 | `playground(bool)` | Whether the engine's playground page is served. Defaults to `cfg!(debug_assertions)`. |
-| `subscriptions(path)` | Mounts the WebSocket gateway. See [Subscriptions](/docs/graphql/subscriptions). |
-| `connection_init_timeout(Bound)` | How long a subscription connection may wait before `connection_init`: 3 seconds at `Bound::Default`. `Bound::After(Duration::ZERO)` is refused when the application wires. |
+| `subscriptions(path)` | Mounts the WebSocket gateway. See [Subscriptions](/docs/graphql/subscriptions). Behind the default `subscriptions` feature. |
+| `connection_init_timeout(Bound)` | How long a subscription connection may wait before `connection_init`: 3 seconds at `Bound::Default`. `Bound::After(Duration::ZERO)` is refused when the application wires. Behind the `subscriptions` feature. |
 | `engine::<Q>()` | Serves the engine bound as `dyn Engine @ Q`. |
 
 The configuration is the module's identity: the same configuration imported twice is one module, and two paths are two modules.
 
 ## Requests
 
-A POST carries `application/json` with `query`, and optionally `operationName`, `variables` and `extensions`. A GET carries the same four as query parameters, `variables` and `extensions` as JSON text.
+A POST carries `application/json` with `query`, and optionally `operationName`, `variables` and `extensions`. A GET carries the same four as query parameters, `variables` and `extensions` as JSON text. The message of a refused request names what did not fit and never quotes the body's values.
 
 ## Statuses
 

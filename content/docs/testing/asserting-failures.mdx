@@ -31,7 +31,7 @@ fn reading_a_private_binding_fails_wiring_with_the_key_and_the_reader() {
     let Err(StartupError::Wiring(errors)) = App::builder(SnoopingModule).wire() else {
         panic!("wiring should fail");
     };
-    let [WiringError::Missing { key, consumer, module, near }] = errors.iter().collect::<Vec<_>>()[..] else {
+    let [WiringError::Missing { key, consumer, module, near, .. }] = errors.iter().collect::<Vec<_>>()[..] else {
         panic!("expected one missing dependency, got {errors}");
     };
     assert_eq!(key.to_string(), "PasswordHasher");
@@ -47,7 +47,7 @@ Three practices for these tests:
 - Compare `key.to_string()` and `module.to_string()`. They print the short names a report prints.
 - Pin the printed form once, with `errors.to_string().contains("missing dependency `PasswordHasher`")`, for the messages a person reads.
 
-`WiringError` is `#[non_exhaustive]`, so a `match` outside the crate needs a wildcard arm. A `let ... else` with one variant, as above, does not.
+`WiringError` and its variants are `#[non_exhaustive]`, so a `match` outside the crate needs a wildcard arm and a variant's pattern ends in `..`. A `let ... else` with one variant, as above, needs the `..` and no wildcard arm. The same holds for the other error enums in the listings.
 
 Check the test against a good input too. A refusal assertion that is never shown to pass on valid wiring cannot tell a working check from one that fires on everything. Examples 06 and 13 pair each refusal with a test of the working application.
 
@@ -69,10 +69,13 @@ Source locations are `&'static Location` values. The example checks that a dupli
 
 ## A connect refusal
 
-`connect()` is async and needs a runtime. Build the app, wire it, and match the error. This is the pattern in `examples/02-providers` for a failing constructor:
+`connect()` is async and needs a runtime. Build the app, wire it, and match the error. `StartupError::Connect` holds the `ConnectError` boxed, with `teardown`, the failures the destroy hooks recorded for what had initialized. A pattern binds `error` and matches `**error`: stable Rust has no pattern through a `Box`. This is the pattern in `examples/02-providers` for a failing constructor:
 
 ```rust
-let StartupError::Connect(ConnectError::Construct { key, module, reason }) = &error else {
+let StartupError::Connect { error: connect_error, .. } = &error else {
+    panic!("expected a construct failure, got {error}");
+};
+let ConnectError::Construct { key, module, reason, .. } = &**connect_error else {
     panic!("expected a construct failure, got {error}");
 };
 assert_eq!(key.to_string(), "Greeter");
@@ -87,7 +90,7 @@ assert_eq!(reason.to_string(), "the salutation is empty");
 `LoadError::Refused(LoadRefusal)` from `examples/08-dynamic-and-lazy`:
 
 ```rust
-let Err(LoadError::Refused(LoadRefusal::Controllers { module })) = server.handle.load(RoutesModule).await else {
+let Err(LoadError::Refused(LoadRefusal::Controllers { module, .. })) = server.handle.load(RoutesModule).await else {
     panic!("the load should be refused");
 };
 assert_eq!(module.to_string(), "RoutesModule");
@@ -108,7 +111,7 @@ assert!(matches!(server.handle.get::<Reports>().await, Err(LookupError::NotFound
 `serve` and `close` return `Result<Shutdown, ShutdownError>`. `examples/10-shutdown` asserts that a dead transport fails the shutdown and names itself:
 
 ```rust
-let [ShutdownFailure::Serve { transport, end: ServeEnd::Errored(reason) }] = &*error.failures else {
+let [ShutdownFailure::Serve { transport, end: ServeEnd::Errored(reason), .. }] = &*error.failures else {
     panic!("expected the one `Serve` failure: {error}");
 };
 assert_eq!(*transport, TypeName::of::<Doomed>());

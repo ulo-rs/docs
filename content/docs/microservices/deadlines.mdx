@@ -67,6 +67,8 @@ assert_eq!(late.expect_err("refused").kind(), ErrorKind::Timeout);
 assert_eq!(runs.count.load(Ordering::SeqCst), 0);
 ```
 
+A call that reaches a server with a `deadline-ms` of zero, a deadline that was spent when the caller sent the frame, is answered `timeout` before admission and its handler does not run. An event with a spent deadline is rejected and logged at `warn`. A `deadline-ms` that is not a whole number of milliseconds is refused.
+
 ## When the callee's deadline passes
 
 The server drops the handler at its current await, cancels the execution with the reason `Deadline`, and offers a `Timeout` error to the error handlers for up to `Server::timeout_grace` (one second by default). An error handler may reshape the answer. If none claims it, or the grace passes, the caller receives `err` with the kind `timeout`. A streamed answer from an error handler is ended at the deadline instead of delivered.

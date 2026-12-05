@@ -88,8 +88,8 @@ An error handler sees every error: a handler's own error, a guard's refusal, an 
 From `crates/ulo-codegen-tests/tests/grpc_interceptor_headers.rs`:
 
 ```rust
-use tonic::Status;
 use ulo::{BoxError, ErrorHandler};
+use ulo_grpc::tonic::Status;
 
 impl ErrorHandler<Grpc> for Mend {
     async fn handle(&self, err: BoxError, cx: &GrpcCx) -> Result<Reply, BoxError> {
@@ -99,7 +99,7 @@ impl ErrorHandler<Grpc> for Mend {
 }
 ```
 
-An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent as it stands, with its metadata in the trailers-only reply. An `OK` status is sent as `INTERNAL`.
+An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent with its code and metadata as built in the trailers-only reply, its message and the text in its details passed through the app's redaction (metadata is not redacted, so a value that must reach the caller verbatim goes there). An `OK` status is sent as `INTERNAL`.
 
 ## Pre-dispatch middleware
 

@@ -45,13 +45,13 @@ Interceptors are built only after every guard has admitted, so a refused call co
 
 ## What an interceptor sees
 
-`next.run()` answers the handler's reply or its error. The error arrives as it was raised, as a domain error not yet rendered. The interceptor can return it, replace it or turn it into a reply.
+`next.run()` answers the handler's reply or its error. The error arrives as it was raised, as a domain error not yet rendered. The interceptor can return it, replace it or turn it into a reply. A guard's refusal never reaches an interceptor, since no interceptor is built for a refused call.
 
 The error handlers sit outside the interceptors. An interceptor sees the `Err` on its way out and never sees the reply an error handler produced for it. A stamp that must reach every answer, a recovered error included, belongs in a [middleware](/docs/request-lifecycle/middleware) or a tower layer, which see the final response.
 
 A panic in the handler or in an inner interceptor arrives at the interceptor around it as `Err` holding `PanicRecovered`. State the panicking stage touched may be inconsistent. Treat that `Err` as fatal for the call and do not retry.
 
-On HTTP the reply of a streaming handler is returned without pulling the stream, so an interceptor sees the response head and not the events.
+On HTTP the reply of a streaming handler is returned without pulling the stream, so an interceptor sees the response head and not the events. An `Err` item of the stream arrives at the error handlers instead ([Errors after a stream has started](/docs/request-lifecycle/error-handling#errors-after-a-stream-has-started)).
 
 ## Declaring interceptors
 

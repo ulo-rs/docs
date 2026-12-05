@@ -26,7 +26,7 @@ use ulo_config::ConfigError;
 let problems = failed[0].downcast_ref::<ConfigError>().expect("the structured list stays reachable").problems();
 ```
 
-Each `Problem` has `path()`, `origin()` and `message()`. An `Origin` is one of `File { path, line, column }`, `Variable { name }`, `Explicit { key }` or `Default`. A `.env` file reports a line and no column.
+Each `Problem` has `path()`, `origin()` and `message()`. An `Origin` is `#[non_exhaustive]` and is one of `File { path, line, column }`, `Variable { name }`, `Explicit { key }` or `Default`; each struct variant is `#[non_exhaustive]` too, so a pattern on one ends in `..`. Outside the crate they are built with `Origin::file(path, line, column)`, `Origin::variable(name)` and `Origin::explicit(key)`. A `.env` file reports a line and no column.
 
 ### What is collected
 

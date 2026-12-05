@@ -92,16 +92,20 @@ Every failure is an `RpcError` with `kind()`, `message()`, `details()` and `reas
 | the client's timeout passed | `Timeout` | |
 | payload over the link's frame limit | `BadRequest` | `payload_too_large` |
 | a reply item over `max_queued_bytes` on its own, or a server's refusal of an item over its own bound or of a TCP frame over its `max_frame` | `BadRequest` | `payload_too_large` |
-| an exchange name, routing key or header name the link cannot carry (RabbitMQ's 255-byte limit) | `BadRequest` | `name_too_long` |
+| an exchange name, routing key or header name the link cannot carry (RabbitMQ's 255-byte limit), or a Kafka pattern over 249 bytes | `BadRequest` | `name_too_long` |
 | `stream`, `send_stream` or `duplex` on a link whose shapes omit it (UDP) | `Unimplemented` | `shape_unsupported` |
-| binary payload on a JSON link | `BadRequest` | `binary_unsupported` |
+| a `Bytes` payload on a JSON link: a request, a streamed request item or a reply type | `BadRequest` | `binary_unsupported` |
 | a reply stream the caller read too slowly | `Unavailable` | `overflow` |
-| a NATS or RabbitMQ broker that did not answer within `connect_within` | `Unavailable` | `connect_timed_out` |
+| a link that did not connect within its `connect_within` (NATS, Redis, MQTT, RabbitMQ; a Kafka client's connect is not bounded by it) | `Unavailable` | `connect_timed_out` |
+| a pattern the link cannot carry (Kafka: a character outside ASCII letters, digits, `.`, `_`, `-`, or `.` or `..` alone) | `BadRequest` | `name_invalid` |
+| a call on a client that was closed | `Unavailable` | `client_closed` |
 | a link misconfiguration found at connect, such as `mqtts://` with no usable root certificates | `Internal` | `misconfigured_link` |
 | the app's runtime has shut down | `Unavailable` | `runtime_shut_down` |
 
-Any other failed connect is `Unavailable`. The next call tries again.
+Any other failed connect is `Unavailable`. The next call tries again. A closed client (`RpcClient::close`, or the destroy hook of `RpcClientModule`) stays closed: every later call fails `Unavailable` with the message "client closed" and opens no connection. A new client is built over a new link.
+
+On TCP and UDP the client resolves a host name at every connect, and an empty label in the name is refused where the client takes the link (see [TCP](/docs/microservices/tcp)).
 
 ## Codec
 
-Every link is JSON unless built with `.codec(Codec::Cbor)`. CBOR carries `Bytes` and `Payload<Bytes>` as raw byte strings and is chosen per link, on both sides: a server and a client must agree. A handler with a binary payload on a JSON link is refused when the server prepares, and a client call with one fails before any I/O.
+Every link is JSON unless built with `.codec(Codec::Cbor)`. CBOR carries `Bytes` and `Payload<Bytes>` as raw byte strings and is chosen per link, on both sides: a server and a client must agree. A handler with a binary payload on a JSON link, one that reads `Payload<Bytes>` or declares a `Bytes` reply, is refused when the server prepares. A client call with one fails before any I/O: a request payload, a streamed request whose item type is `Bytes`, and a call whose reply type or reply item type is `Bytes`. A streamed request of another item type that writes raw bytes in an item fails at that item, after its `open`. `Vec<u8>` is written as an array of numbers, which a JSON link carries.

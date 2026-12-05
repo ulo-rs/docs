@@ -22,7 +22,7 @@ The winner's `Signal` is the one `BeforeApplicationShutdown` and `OnApplicationS
 1. **`BeforeApplicationShutdown` hooks**, in reverse connect order, while the app still serves. Traffic is normal here. A service that deregisters from discovery and waits for the last routed request does it in this step.
 2. **Stop accepting.** `draining()` resolves and `is_draining()` turns true on every execution and every `AppHandle`. Each transport does its protocol's equivalent: HTTP/2 and gRPC send GOAWAY, HTTP/1 closes idle keep-alive connections, and WebSocket closes idle connections with 1001 and lets busy ones finish their messages first.
 3. **Drain.** The app waits for live executions to end, up to `drain_timeout`. Nothing is cancelled in this window. New executions are refused with `Closed`.
-4. **Cancel and abandon the rest.** At the timeout, cancellation fires on every execution still alive, and each is abandoned and counted. A request still held answers 503 with `the server is shutting down`.
+4. **Cancel and abandon the rest.** At the timeout, cancellation fires on every execution still alive. Each one whose transport had not yet committed its answer is abandoned and counted. A request still held answers 503 with `the server is shutting down`.
 5. **`OnModuleDestroy` hooks**, in reverse connect order. From here on a fresh singleton lookup from an abandoned execution answers `LookupError::Closed`.
 6. **Transports close their sockets.** The closes start in reverse bind order and run concurrently, each bounded by what is left of `shutdown_timeout`, or by `hook_timeout` when no cap is set. This is where TLS close-notify and broker acknowledgements happen, and a drop does none of them.
 7. **`OnApplicationShutdown` hooks**, in reverse connect order.
@@ -48,7 +48,7 @@ pub fn builder() -> AppBuilder {
 
 `DRAIN` is 5 seconds and `SHUTDOWN_CAP` 25 seconds in the example.
 
-- `drain_timeout` (10 s unset) is the window in-flight executions get.
+- `drain_timeout` (10 s unless set) is the window in-flight executions get.
 - `shutdown_timeout` caps the whole sequence from its trigger. It is unset by default.
 - Each hook runs under its own `TIMEOUT`, or `hook_timeout` (10 s).
 
@@ -119,7 +119,7 @@ A background loop that holds an `AppHandle`, such as a queue consumer, reads `ha
 | Field | Meaning |
 | --- | --- |
 | `signal` | The trigger that won. |
-| `abandoned` | Executions still alive when the drain ended. |
+| `abandoned` | Executions still alive when the drain ended whose transport had not committed an answer. A transport commits immediately before its final write, and an execution committed by then is cancelled and not counted. |
 | `terminal_skipped` | Cleanup executions a transport opened for a connection that were refused or abandoned. |
 
 `ShutdownError` carries the same `report` and a list of `ShutdownFailure`:
@@ -131,6 +131,10 @@ A background loop that holds an `AppHandle`, such as a queue consumer, reads `ha
 
 The example's binary prints `closed on SIGINT: 1 abandoned` when interrupted with a request held.
 
+## `run` and a second signal
+
+`ulo_runtime_tokio::run` and `ulo_runtime_smol::run` (see [One call: `run`](/docs/core-concepts/application-phases#one-call-run)) hold a signal that arrives during `connect` and run this sequence when the app has started. A second signal, from the first on until `run` returns, ends the process at once: `run` writes `shutdown cut short by a second signal, <signal>` to stderr and exits with 130 for SIGINT and 143 for SIGTERM, and no hook, `close` or destructor runs. A supervisor reads that status as a failure, where a shutdown that finished is `Ok`.
+
 ## A transport that dies
 
 If one transport's `serve` returns, fails or panics before any other trigger, the app does not go on serving the others while reporting healthy. That end is the third trigger. The signal names the transport, for example ``transport `Doomed` failed: the listener was lost``. The healthy servers drain, the phase reaches `Closed`, and `serve` returns `Err` whose first failure is `ShutdownFailure::Serve` with a `ServeEnd` of `Errored`, `Panicked` or `Returned`.
@@ -138,7 +142,7 @@ If one transport's `serve` returns, fails or panics before any other trigger, th
 The example's `src/dying.rs` is a hand-written `Server` whose `serve` fails on command, with the `Transport` marker it needs. A held request on the healthy HTTP server still finishes inside the window:
 
 ```rust
-let [ShutdownFailure::Serve { transport, end: ServeEnd::Errored(reason) }] = &*error.failures else {
+let [ShutdownFailure::Serve { transport, end: ServeEnd::Errored(reason), .. }] = &*error.failures else {
     panic!("expected the one `Serve` failure: {error}");
 };
 assert_eq!(*transport, TypeName::of::<Doomed>());
@@ -151,7 +155,7 @@ A transport opens a cleanup execution for a connection that ends during the drai
 
 ## Wiring signals
 
-The framework installs no signal handler. Pass a future that resolves with a `Signal` to `serve`. `ulo_runtime_tokio::shutdown_signal()` does this for SIGINT and SIGTERM on Unix.
+The framework installs no signal handler. Pass a future that resolves with a `Signal` to `serve`. `ulo_runtime_tokio::shutdown_signal()` does this for SIGINT and SIGTERM on Unix, and `ulo_runtime_smol::shutdown_signal()` on smol. On Unix a second SIGINT during the sequence does not end it when the chain is written this way.
 
 ```rust
 let shutdown = app.serve(shutdown_signal()).await?;

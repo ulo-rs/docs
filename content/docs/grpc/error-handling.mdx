@@ -21,9 +21,10 @@ A handler fails with an error implementing `Classify`, with a `CallError`, or wi
 | `Timeout` | `DEADLINE_EXCEEDED` |
 | `Unavailable` | `UNAVAILABLE` |
 | `Unimplemented` | `UNIMPLEMENTED` |
+| `Cancelled` | `CANCELLED` |
 | `Internal`, and any error not recognised | `INTERNAL`, with the message withheld |
 
-A guard that returns `Ok(false)` is `Forbidden` and answers `PERMISSION_DENIED`. A framework event maps too: a panic is `Internal`, a payload that does not decode is `BadRequest`, a draining server is `Unavailable`.
+A guard that returns `Ok(false)` is `Forbidden` and answers `PERMISSION_DENIED`. A framework event maps too: a panic is `Internal`, a draining server is `Unavailable`. Two extraction failures have a wire code of their own while error handlers still read their kind as `BadRequest`: a request message over the 4 MiB limit, as it arrives or once decompressed, is `RESOURCE_EXHAUSTED`, and a request body that does not decode (broken message framing, a message prost cannot decode, a compressed flag on a call naming no compression) is `INTERNAL`.
 
 ## A domain error
 
@@ -44,11 +45,7 @@ impl Classify for ItemError {
     fn details(&self) -> Details {
         match self {
             ItemError::EmptyId => Details::new().with(Detail::FieldViolations(vec![FieldViolation::new("id", "must not be empty")])),
-            ItemError::Missing(id) => Details::new().with(Detail::ErrorInfo {
-                reason: "ITEM_NOT_FOUND".to_owned(),
-                domain: "catalog.example".to_owned(),
-                metadata: BTreeMap::from([("id".to_owned(), id.clone())]),
-            }),
+            ItemError::Missing(id) => Details::new().with(Detail::error_info("ITEM_NOT_FOUND", "catalog.example", BTreeMap::from([("id".to_owned(), id.clone())]))),
         }
     }
 }
@@ -73,22 +70,22 @@ assert_eq!((info.reason.as_str(), info.domain.as_str()), ("ITEM_NOT_FOUND", "cat
 | `Detail` | Packed as |
 | --- | --- |
 | `FieldViolations(Vec<FieldViolation>)` | `google.rpc.BadRequest` |
-| `ErrorInfo { reason, domain, metadata }` | `google.rpc.ErrorInfo` |
+| `ErrorInfo { reason, domain, metadata }`, built with `Detail::error_info(reason, domain, metadata)` | `google.rpc.ErrorInfo` |
 | `RetryAfter(Duration)` | `google.rpc.RetryInfo` |
 | `Help(Vec<Link>)` | `google.rpc.Help` |
 | `Json(Value)` | a `google.protobuf.Struct` for an object, otherwise a `google.protobuf.Value`, in an `Any` |
 
-An error with no details sends no `grpc-status-details-bin`. tonic-types holds one `BadRequest`, one `ErrorInfo`, one `RetryInfo` and one `Help`, so every `FieldViolations` detail's violations are merged into one `BadRequest`, every `Help` detail's links into one `Help`, and the first `ErrorInfo` and first `RetryAfter` are kept.
+`Detail` and its `ErrorInfo` variant are `#[non_exhaustive]`, so a `match` on `Detail` carries a wildcard arm, a pattern on `ErrorInfo` ends in `..`, and an `ErrorInfo` is built with `Detail::error_info`. An error with no details sends no `grpc-status-details-bin`. tonic-types holds one `BadRequest`, one `ErrorInfo`, one `RetryInfo` and one `Help`, so every `FieldViolations` detail's violations are merged into one `BadRequest`, every `Help` detail's links into one `Help`, and the first `ErrorInfo` and first `RetryAfter` are kept.
 
 ## Choosing the code yourself
 
-- `WithGrpcCode::with_grpc_code(Code)` names a canonical code in place of the kind's, beside `WithHttpStatus` for HTTP and `WithCloseCode` for WebSocket. A resource that already exists writes `CallError::new(ErrorKind::Conflict, ..).with_grpc_code(Code::AlreadyExists)`, where `Conflict` maps to `ABORTED`. The kind still decides the rendering on other transports. `Code::Ok` is not an error's code: it is ignored and logged at warn when the error is rendered.
-- A `tonic::Status` returned as the error reaches the wire as it stands, with its code, message, details and metadata as built, less any name gRPC reserves. No kind is consulted. It is the one way to name a code outside the eleven kinds without a `CallError`. Error handlers see it first. An `OK` status is not an error's and is sent as `INTERNAL`.
+- `WithGrpcCode::with_grpc_code(Code)` names a canonical code in place of the kind's, beside `WithHttpStatus` for HTTP and `WithCloseCode` for WebSocket. The trait is sealed: `CallError` is its one implementor, and `grpc_code()` reads the code back, `None` when none was set. A resource that already exists writes `CallError::new(ErrorKind::Conflict, ..).with_grpc_code(Code::AlreadyExists)`, where `Conflict` maps to `ABORTED`. The kind still decides the rendering on other transports. `Code::Ok` is not an error's code: it is ignored and logged at warn when the error is rendered.
+- A `tonic::Status` returned as the error reaches the wire with its code and metadata as built, less any name gRPC reserves, and its message and the text in its details passed through the app's redaction, so a registered `Secret` reaches the caller as `[redacted]`. Metadata is sent as written, so a value that must reach the caller verbatim goes there and never in a message. No kind is consulted. It is the one way to name a code outside the twelve kinds without a `CallError`. Error handlers see it first. An `OK` status is not an error's and is sent as `INTERNAL`.
 - `ulo_grpc::to_status(&CallError)` renders an error as a `tonic::Status`, for a service that answers outside Ulo's dispatch.
 
 ## Errors in streams
 
-An `Err` item in a reply stream goes through the error handlers and is written as the trailers `grpc-status`, `grpc-message` and `grpc-status-details-bin`. Once data frames have been sent, the trailers are gRPC's only error form. An item that ends the stream with a status of its own, `ulo_grpc::from_status(status)`, writes the status's metadata in those trailers with the trailers the reply set. A name gRPC reserves is dropped.
+An error handler that rebuilds a boxed error calls `ulo_grpc::call_error(err)` rather than `CallError::from_boxed`, which answers a boxed `tonic::Status` as `Internal`. An `Err` item in a reply stream goes through the error handlers and is written as the trailers `grpc-status`, `grpc-message` and `grpc-status-details-bin`. Once data frames have been sent, the trailers are gRPC's only error form. An item that ends the stream with a status of its own, `ulo_grpc::from_status(status)`, writes the status's metadata in those trailers with the trailers the reply set. A name gRPC reserves is dropped.
 
 ## Deadlines and shutdown
 

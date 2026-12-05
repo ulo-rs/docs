@@ -42,7 +42,7 @@ docker run -p 8080:8080 my-app
 
 ## Signals
 
-`docker stop` sends SIGTERM and kills the container after ten seconds (`--time` changes it). The binary's `serve(shutdown_signal())` resolves on SIGTERM, drains in-flight requests for up to `drain_timeout` (10 seconds unless set), and exits. Set `shutdown_timeout` below the stop timeout, as in [Production](/docs/deployment/production#sizing-the-timeouts).
+`docker stop` sends SIGTERM and kills the container after ten seconds (`--time` changes it). The binary's `run` (or `serve(shutdown_signal())`) resolves on SIGTERM, drains in-flight requests for up to `drain_timeout` (10 seconds unless set), and exits. A SIGTERM that arrives while the application is still starting is held until startup finishes, then shuts it down. A second signal during the drain ends the process at once with status 143 under `run`. Set `shutdown_timeout` below the stop timeout, as in [Production](/docs/deployment/production#sizing-the-timeouts).
 
 A container that runs `CMD ["./my-app"]` makes the binary process 1, which receives the signal directly. A shell-form `CMD ./my-app` puts a shell at process 1, which may not pass SIGTERM on.
 

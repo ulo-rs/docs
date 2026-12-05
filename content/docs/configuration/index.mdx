@@ -45,7 +45,7 @@ A test passes `Env::from_map([...])` instead.
 
 ```rust title="examples/33-config/src/lib.rs"
 use serde::Deserialize;
-use ulo::{Module, ModuleDef, ModuleIdentity, controller};
+use ulo::{controller, module};
 use ulo_config::{Config, ConfigModule};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -55,21 +55,17 @@ pub struct AppConfig {
     pub database: Database,
 }
 
+#[module(
+    identity = type,
+    imports = [ConfigModule::<AppConfig>::new(&self.config).deny_unread()],
+    controllers = [SettingsController],
+)]
 pub struct AppModule {
     config: Config,
 }
-
-impl Module for AppModule {
-    fn identity(&self) -> ModuleIdentity {
-        ModuleIdentity::of_type::<Self>()
-    }
-
-    fn register(&self, m: &mut ModuleDef<'_>) {
-        m.import(ConfigModule::<AppConfig>::new(&self.config).deny_unread());
-        m.controller::<SettingsController>();
-    }
-}
 ```
+
+A `Config` is not `Eq + Hash`, so `identity = type` identifies the root by its type, which makes it a module registered once.
 
 A provider then takes `Dep<AppConfig>`. `T` must be `Deserialize + Clone`.
 

@@ -18,6 +18,7 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 
 - A preflight, an `OPTIONS` request carrying `Origin` and `Access-Control-Request-Method`, is answered 204 with the `Access-Control-Allow-*` headers and never reaches routing or any later entry. In the example, a preflight for a path with no route is still answered, and the API-key entry behind it does not run.
 - Every response it passes gets `Vary: Origin`, including responses to requests without an `Origin`, so a cache does not hand an undecorated response to a cross-origin request.
+- A preflight's `Access-Control-Allow-Methods` lists the methods the route matching its path declares, in declaration order, narrowed to `allow_methods` when that lists any. A path answering `GET` and `POST` advertises `GET, POST`, and under `allow_methods([Method::GET, Method::PUT])` it advertises `GET`. When none is left the header is omitted. Unset, a preflight advertises the route's methods.
 - A response to a request whose origin is allowed carries `Access-Control-Allow-Origin` with that origin echoed. A request from another origin is still served. Only the CORS headers are absent.
 - A path the app refuses before the stage runs (a `.` or `..` segment, or a `\`) answers 400 carrying the headers of each `Cors` declared with `apply_value`. A `Cors` applied by type adds nothing to that 400.
 
@@ -29,12 +30,14 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 |--------|--------|
 | `allow_origin(origin)` | one allowed origin, echoed back when it matches; call it again for more |
 | `allow_any_origin()` | `Access-Control-Allow-Origin: *` |
-| `allow_methods(methods)` | `Access-Control-Allow-Methods` on a preflight |
+| `allow_methods(methods)` | narrows the methods a preflight advertises; a path no route matches advertises this list alone |
 | `allow_headers(names)` | `Access-Control-Allow-Headers` on a preflight, from the list |
 | `allow_any_header()` | reflects the preflight's `Access-Control-Request-Headers` |
 | `expose_headers(names)` | `Access-Control-Expose-Headers` on responses |
 | `allow_credentials(bool)` | `Access-Control-Allow-Credentials: true` |
 | `max_age(duration)` | `Access-Control-Max-Age` on a preflight |
+
+CORS does not reach a WebSocket handshake: a browser sends no preflight for one, and a response header does not stop a socket opening. A gateway checks the handshake's `Origin` itself; see [WebSocket](/docs/websocket).
 
 The specification forbids `*` together with credentials, and the server refuses that combination at startup with a `CorsError` rather than sending it.
 

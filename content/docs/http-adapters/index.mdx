@@ -21,32 +21,22 @@ A server crate needs two further choices, a runtime and a listener, and both fol
 
 ## Starting a server
 
-Every transport starts the same way. The server passed to `bind` is the line that differs between shapes (`examples/01-hello`):
+Every transport starts the same way. The server passed to `run` is the line that differs between shapes (`examples/01-hello`):
 
 ```rust
 use ulo_http_hyper::Server;
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt().init();
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
-    let app = ex_01_hello::builder()
-        .runtime(Tokio::current())
-        .wire()?
-        .connect()
-        .await?
-        .bind(Server::new(format!("127.0.0.1:{port}")))
-        .listen()
-        .await?;
-    for bound in app.addresses() {
-        println!("listening on http://{}", bound.addr);
-    }
-    app.serve(shutdown_signal()).await?;
+    ulo_runtime_tokio::run(ex_01_hello::AppModule, Server::new(format!("127.0.0.1:{port}")))?;
     Ok(())
 }
 ```
 
-`wire`, `connect`, `bind` and `listen` are the [application phases](/docs/core-concepts/application-phases), and `ex_01_hello` is the example crate whose `builder()` returns the configured `AppBuilder`. `listen` prepares every server first and reports all configuration failures together, before any port is bound. A bad address, an unreadable certificate or a zero limit is a `StartupError::Configure`, never a port conflict.
+`ex_01_hello::AppModule` is the example's root module. `run` builds a tokio runtime and performs the [application phases](/docs/core-concepts/application-phases) (`wire`, `connect`, `bind`, `listen`, then `serve`) with no builder setting changed. It serves until SIGINT or SIGTERM and then runs the shutdown sequence. It takes one server, or a tuple of two to eight bound in the order written. Each address the app listens on is logged at `info` as `ulo.transport` and `address`, and with no `tracing` subscriber set `run` writes `listening on <address> (<transport>)` to stderr instead. An application that sets a builder knob, reads the app between two phases or ends on a future of its own writes the phases itself, as the [embedding example](/docs/http-adapters/embedding) does. [Runtimes](/docs/http-adapters/runtimes) covers the smol counterpart.
+
+`listen` prepares every server first and reports all configuration failures together, before any port is bound. A bad address, an unreadable certificate or a zero limit is a `StartupError::Configure`, never a port conflict. A controller or gateway whose transport has no server among the bound ones is refused there too, unless `AppBuilder::unserved::<T>()` names the transport.
 
 ## Pages
 

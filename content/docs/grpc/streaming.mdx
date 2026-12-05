@@ -77,7 +77,7 @@ impl CounterService {
 
 `Message`, `Request` and `Streaming` are `ulo_grpc` types, and `Request` is not `tonic::Request`. Each consumes the request body, so a handler taking two of them fails to compile with both named. A handler that reads no message is accepted and leaves the request unread. `GrpcCx`, `ExecutionRef` and `Dep` may appear in any number and order.
 
-A message over 4 MiB fails extraction and is answered `INVALID_ARGUMENT`.
+A message over 4 MiB, as it arrives or once inflated, fails extraction and is answered `RESOURCE_EXHAUSTED`; an item of a `Streaming` past the limit fails with the same code. A message that does not decode is answered `INTERNAL`.
 
 ## Returns
 
@@ -88,9 +88,9 @@ A handler may return:
 - a stream of `Result<M, E>` for a streaming reply, or `Response<S>` around one,
 - a `Result` of any of those.
 
-The error implements `Classify`, or is a `tonic::Status`, which is sent as it stands (an `OK` status is sent as `INTERNAL`). `ulo_grpc::from_status(status)` as a stream item's error ends the stream with that status and its metadata. A stream of bare items is not an answer. See [Errors and status](/docs/grpc/error-handling).
+The error implements `Classify`, or is a `tonic::Status`, which is sent with its code and metadata as built and its message and details redacted (an `OK` status is sent as `INTERNAL`). `ulo_grpc::from_status(status)` as a stream item's error ends the stream with that status and its metadata. A stream of bare items is not an answer. See [Errors and status](/docs/grpc/error-handling).
 
-`.metadata` writes the reply's headers and `.trailer` its trailers, written with `grpc-status` when the reply ends. A unary reply's trailers follow its message. A stream's are written when it ends on its own. A stream the server ends, at the deadline, at the drain's end or after a panic, ends with the status alone.
+`Response::uncompressed()` sends every message of that reply uncompressed even where the caller's `grpc-accept-encoding` and the server's `send_encodings` agree on an encoding, for a reply that mixes a secret with text the caller chose. On a stream it covers every item. `.metadata` writes the reply's headers and `.trailer` its trailers, written with `grpc-status` when the reply ends. A unary reply's trailers follow its message. A stream's are written when it ends on its own. A stream the server ends, at the deadline, at the drain's end or after a panic, ends with the status alone.
 
 `MetadataEntry::ascii(key, value)` and `MetadataEntry::binary(key, bytes)` build an entry checked where it is built, and `Response::metadata_entry` and `Response::trailer_entry` take one. A key ending `-bin` carries bytes, sent base64-encoded, and any other key carries printable ASCII. An entry is refused when its key is off gRPC's grammar, begins `grpc-`, is `te`, `content-type`, `content-length` or one of the connection-specific names HTTP/2 forbids, or when its value's form does not match the key's `-bin` suffix. `.metadata` and `.trailer` check their entry the same way. An entry they refuse fails the reply. The error handlers see a `CallError` of kind `Internal`, and if none claims it the call is answered `INTERNAL` with the message withheld.
 

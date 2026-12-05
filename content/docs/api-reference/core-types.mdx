@@ -35,6 +35,8 @@ for bound in app.addresses() {
 app.serve(shutdown_signal()).await?;
 ```
 
+`ulo_runtime_tokio::run(root, servers)` and `ulo_runtime_smol::run(root, servers)` perform this sequence for an application that sets no builder knob: wire, connect, bind, listen and serve until a SIGINT or SIGTERM, logging each listening address. `servers` is one `Server` or a tuple of two to eight (the sealed `Servers` trait). An application that sets a knob such as `drain_timeout`, `shutdown_timeout` or `unserved`, reads the app between two phases or ends on a future of its own writes the chain as above.
+
 A job, a CLI command or a test stops after `connect()`, reads with `get` or `execute`, and ends with `close`.
 
 ### `App`
@@ -57,13 +59,14 @@ Methods by state:
 
 | State | Methods |
 | --- | --- |
-| `App<Wired>` | `connect` |
+| `App<Wired>` | `connect`, `handlers` |
 | `App<Connected>` | `bind`, `listen`, `handle`, `get`, `module`, `module_keyed`, `module_of`, `execute`, `close` |
 | `App<Bound>` | `handle`, `addresses`, `serve` |
 
 ```rust
 impl App<Wired> {
     pub async fn connect(self) -> Result<App<Connected>, StartupError>;
+    pub fn handlers(&self) -> Vec<Arc<HandlerInfo>>;
 }
 
 impl App<Connected> {
@@ -89,6 +92,8 @@ impl App<Bound> {
 
 `listen` prepares every queued server first, so a configuration error is always reported before a port conflict. An app that binds a transport with no `Runtime` is refused before either step (`StartupError::Bind` carrying `RuntimeMissing`). `serve` returns when the signal resolves, when `close` is called on any handle, or when a transport's `serve` ends. The first to arrive starts the shutdown, and its `Signal` is the one the shutdown hooks receive. `addresses` reports the port the OS chose for port 0.
 
+`App<Wired>::handlers` and `AppHandle::handlers` list every mounted handler of every transport as a `HandlerInfo`: `transport()`, `controller()`, `name()`, `request_method()`, `route()`, `prefix()`, `module()` and `module_name()`, `shape()` and the declared metadata. The wired app lists them with no singleton built and no readiness check run, so a routes dump or a generated API document needs no database.
+
 `get` and `execute` resolve with the root module's visibility. A binding exported only inside a subtree is reached through `module::<M>()`.
 
 ### `AppBuilder`
@@ -102,6 +107,7 @@ impl AppBuilder {
     pub fn hook_timeout(mut self, d: Duration) -> Self;
     pub fn construct_timeout(mut self, d: Duration) -> Self;
     pub fn trace(mut self, mode: TraceMode) -> Self;
+    pub fn unserved<T: Transport>(mut self) -> Self;
     pub fn wire(self) -> Result<App<Wired>, StartupError>;
 }
 ```
@@ -109,14 +115,15 @@ impl AppBuilder {
 | Method | Meaning | Unset |
 | --- | --- | --- |
 | `runtime(r)` | The clock and the executor. Every transport spawns its connections and calls through it. Bound for services as `Dep<dyn Runtime>` and `Dep<dyn Timer>`. | none; `listen()` refuses an app that binds a transport |
-| `timer(t)` | The clock alone, enough for an app that binds no transport. After `runtime(r)` it replaces only the clock. | none |
+| `timer(t)` | The clock alone, enough for an app that binds no transport. It wins over the runtime's clock in either call order. | none |
 | `drain_timeout(d)` | How long in-flight executions get to end at shutdown. | 10 s with a `Timer`; zero without |
 | `shutdown_timeout(d)` | A cap on the whole close sequence, from the trigger. Set it a few seconds under the orchestrator's grace period. | no cap |
 | `hook_timeout(d)` | The `Default` bound of every hook. | 10 s |
 | `construct_timeout(d)` | The `Default` bound of every construction and of one attempt of a readiness check. | 30 s |
 | `trace(mode)` | Whether the app reads and writes W3C trace headers. `TraceMode::On` or `TraceMode::Off`. | `On` |
+| `unserved::<T>()` | Declares that this binary serves no transport `T`: `listen()` passes the controllers of `T` with no server bound for them, where it otherwise refuses each as a `StartupError::Configure` entry. Written once per transport. | none |
 
-`runtime` and `timer` compose in call order: `.timer(t).runtime(r)` spawns and times on `r`, and `.runtime(r).timer(t)` spawns on `r` and times with `t`. The four timing knobs are timed by the `Timer` and are a wiring error on an app with none. `construct_timeout` and `hook_timeout` are refused at zero; `drain_timeout` and `shutdown_timeout` accept it.
+An explicit `timer` keeps the clock whichever call came first: `.timer(t).runtime(r)` and `.runtime(r).timer(t)` both spawn on `r` and time with `t`, and `Dep<dyn Runtime>` then sleeps and reads the time on `t`. `runtime(r)` supplies the clock only when no `timer` was given. Of several `timer` calls the last wins. The four timing knobs are timed by the `Timer` and are a wiring error on an app with none. `construct_timeout` and `hook_timeout` are refused at zero; `drain_timeout` and `shutdown_timeout` accept it.
 
 ### `AppHandle`
 
@@ -129,6 +136,7 @@ impl AppHandle {
     pub fn module_keyed<M: 'static, Q: 'static>(&self) -> Result<ModuleRef, LookupError>;
     pub fn module_of<M: Module>(&self, config: &M) -> Result<ModuleRef, LookupError>;
     pub async fn execute<F, R>(&self, opts: ExecOptions, f: F) -> Result<R, Closed>;
+    pub fn handlers(&self) -> Vec<Arc<HandlerInfo>>;
     pub fn load(&self, module: impl Module) -> impl Future<Output = Result<ModuleRef, LoadError>>;
     pub fn close(&self, signal: Signal) -> impl Future<Output = Result<Shutdown, ShutdownError>> + Send + use<>;
     pub fn draining(&self) -> Draining<'_>;
@@ -165,7 +173,7 @@ impl Signal {
 }
 ```
 
-The reason a shutdown started. `ulo_runtime_tokio::shutdown_signal()` resolves to one on SIGTERM or Ctrl-C. A job passes `Signal::new("done")` to `close`. Shutdown hooks receive it as `&Signal`.
+The reason a shutdown started. `ulo_runtime_tokio::shutdown_signal()` and `ulo_runtime_smol::shutdown_signal()` resolve to one on SIGTERM or Ctrl-C. A job passes `Signal::new("done")` to `close`. Shutdown hooks receive it as `&Signal`.
 
 ## Injection points
 
@@ -192,7 +200,7 @@ impl<T: ?Sized, Q> Dep<T, Q> {
 }
 ```
 
-The shared instance of the single binding `T @ Q`. `Dep<T>` derefs to `T` and clones the pointer. Every holder of a binding holds the same `Arc`, so mutation goes through interior mutability. `T` must be `Send + Sync`, and a trait read as `Dep<dyn Repo>` needs `Send + Sync` as supertraits of `Repo`. Use it for every ordinary dependency.
+The shared instance of the single binding `T @ Q`. `Dep<T>` derefs to `T` and clones the pointer. `Debug` writes the key, `Dep<PgPool @ Replica>`, and never the value, so a struct holding a `Dep<dyn Repo>` derives `Debug` without `Repo: Debug` and prints no configuration the service holds. `Many` and `Ext` write their key the same way. Every holder of a binding holds the same `Arc`, so mutation goes through interior mutability. `T` must be `Send + Sync`, and a trait read as `Dep<dyn Repo>` needs `Send + Sync` as supertraits of `Repo`. Use it for every ordinary dependency.
 
 ### `Many`
 
@@ -425,7 +433,7 @@ impl ModuleSettings {
 }
 ```
 
-`#[module]` writes `Module` for a struct. Implement it by hand for a readiness check, a closure hook, a qualified closure binding, the `enhancer` mark or module metadata, which `#[module]` has no spelling for. The configuration's `Debug` output is never printed because it may hold credentials. A setting name written twice in one module's `settings` is refused as `DuplicateSetting`.
+`#[module]` writes `Module` for a struct. A module whose fields are not `Eq + Hash + Clone`, such as one holding a `Config`, is declared `#[module(identity = type, ..)]`: its identity is its type, so it is registered once, and a second registration of that type is refused as `RegisteredTwice`. Implement `Module` by hand for a readiness check, a closure hook, a qualified closure binding, the `enhancer` mark or module metadata, which `#[module]` has no spelling for. The configuration's `Debug` output is never printed because it may hold credentials. A setting name written twice in one module's `settings` is refused as `DuplicateSetting`.
 
 ### `ModuleDef`
 
@@ -440,7 +448,8 @@ impl ModuleDef<'_> {
     pub fn reexport<T: ?Sized + 'static>(&mut self);
     pub fn reexport_qualified<T: ?Sized + 'static, Q: 'static>(&mut self);
     pub fn secret<T: fmt::Display>(&mut self, secret: &Secret<T>);
-    pub fn meta<T: Meta>(&mut self) -> &mut T;
+    pub fn meta<T: Meta + Default>(&mut self) -> &mut T;
+    pub fn meta_with<T: Meta>(&mut self, init: impl FnOnce() -> T) -> &mut T;
     pub fn provide<T: Construct>(&mut self) -> Handle<'_, T, Binding<T::Scope, Set>>;
     pub fn value<T: Send + Sync + 'static>(&mut self, value: T) -> Handle<'_, T, Binding<Singleton, Set>>;
     pub fn try_value<T, E>(&mut self, value: Result<T, E>) -> Handle<'_, T, Binding<Singleton, Set>>;
@@ -453,6 +462,7 @@ impl ModuleDef<'_> {
     pub fn alias<T: ?Sized + Send + Sync + 'static, Q: 'static>(&mut self) -> Alias<'_, T, Q>;
     pub fn input<T: Send + Sync + 'static>(&mut self) -> Input<'_, T>;
     pub fn controller<C: Handlers>(&mut self) -> ControllerHandle<'_>;
+    pub fn controller_with<C: Controller>(&mut self, mount: impl Fn(&mut Mount<'_>) + Send + Sync + 'static) -> ControllerHandle<'_>;
     pub fn on_init<Args, F, E>(&mut self, hook: F) -> ModuleHook<'_>;
     pub fn on_destroy<Args, F>(&mut self, hook: F) -> ModuleHook<'_>;
     pub fn before_shutdown<Args, F>(&mut self, hook: F) -> ModuleHook<'_>;
@@ -472,9 +482,9 @@ pub trait Handlers: Controller {
 }
 ```
 
-`Controller` is the mark of a dispatch target: a `Construct` type a transport reaches through handlers. It has no methods. `#[controller]` writes the impl, bounded on `Self: Handlers`, so a `#[controller]` type with no handler impl fails to compile.
+`Controller` is the mark of a dispatch target: a `Construct` type a transport reaches through handlers. It has no methods. `#[controller]` writes the `Controller` impl. A `#[controller]` type with no `#[handlers]` impl compiles, and is refused where a module lists it under `controllers` or passes it to `ModuleDef::controller`, since registering a controller there with nothing to mount is the mistake.
 
-`Handlers` carries what a controller mounts. `#[handlers]` writes `mount`, which declares each handler of the impl block through `Mount::handler`. `ModuleDef::controller::<C>()` and `#[module]`'s `controllers` accept a type that implements `Handlers`, and through it `Controller`. A type that is only a `Controller` mounts nothing and is refused there.
+`Handlers` carries what a controller mounts. `#[handlers]` writes `mount`, which declares each handler of the impl block through `Mount::handler`. `ModuleDef::controller::<C>()` and `#[module]`'s `controllers` accept a type that implements `Handlers`, and through it `Controller`. A type that is only a `Controller` mounts nothing and is refused there. `ModuleDef::controller_with::<C>(|mount| ..)` takes the mount as a closure and requires no `Handlers` impl, so a handler can read the module's own configuration, a route path for instance. A `Handlers` impl the type has is not called for that registration, and the reports and each `HandlerInfo` name the registration's module beside the controller type.
 
 A controller written by hand implements `Construct`, `Controller` and `Handlers`, and calls `d.mark::<Self>()` in its `dependencies`. A WebSocket gateway implementing `Gateway` by hand implements `Handlers` with `<Self as Gateway>::mount(m)`. See [Without macros](/docs/core-concepts/without-macros).
 
@@ -557,12 +567,12 @@ A handle limited to what one module sees. Use `app.module::<M>()` to reach a ser
 ### `Meta`
 
 ```rust
-pub trait Meta: Default + Send + Sync + 'static {
+pub trait Meta: Send + Sync + 'static {
     fn dependencies(&self, _d: &mut Dependencies) {}
 }
 ```
 
-Typed module metadata written through `m.meta::<T>()`, such as `ulo_http::PreDispatch` and `ulo_http::Upgrades`. A transport reads it when it binds, so a lazily loaded module that writes any is refused with `LoadRefusal::Middleware`. It is not a contribution key, so `into PreDispatch: [..]` does not compile.
+Typed module metadata written through `m.meta::<T>()` (built from `Default`) or `m.meta_with(init)` (built by `init` when the module has written none), such as `ulo_http::PreDispatch` and `ulo_http::Upgrades`. A transport reads it when it binds, so a lazily loaded module that writes any is refused with `LoadRefusal::Middleware`. It is not a contribution key, so `into PreDispatch: [..]` does not compile.
 
 ## Executions
 
@@ -634,6 +644,7 @@ pub enum CancelReason {
     Deadline,
     Drain,
     Explicit,
+    ReplyFailed,
 }
 
 pub enum StreamOutcome {
@@ -646,10 +657,11 @@ The first reason written to an execution stays, and a cancelled execution always
 
 | `CancelReason` | Written when |
 | --- | --- |
-| `Disconnected` | The backend observes the peer close the connection or reset the stream: a dropped response body, a closed connection, an HTTP/2 `RST_STREAM`. The call's future dropped before its response head is produced, because the peer closed an HTTP/1.1 connection or reset an HTTP/2 stream, writes it before the handler's future drops. A host that keeps the call running declares so with `without_pending_close` and `without_pending_reset` in its `EmbedLimits`. The server dropping an unread request body is not a disconnect. |
-| `ClientCancelled` | A WebSocket or RPC `cancel` frame, or a gRPC `RST_STREAM(CANCEL)`. |
+| `Disconnected` | The backend observes the peer close the connection or reset the stream: a dropped response body, a closed connection, an HTTP/2 `RST_STREAM`. The call's future dropped before its response head is produced, because the peer closed an HTTP/1.1 connection or reset an HTTP/2 stream, writes it before the handler's future drops. A host that keeps the call running declares so with `without_pending_close` and `without_pending_reset` in its `EmbedLimits`. The server dropping an unread request body is not a disconnect. On RPC it is a link that lost the caller, its connection closed, and it is the caller's side only, never the server's own failure to send (`ReplyFailed`). gRPC never writes it. |
+| `ClientCancelled` | A WebSocket or RPC `cancel` frame, or a gRPC caller abandoning its call. On gRPC that is every abandonment, a lost connection included, because hyper drops the call's future the same way for both and reports neither the reset's code nor the connection's end, so a gRPC execution reads this where HTTP reads `Disconnected`. |
 | `Deadline` | A passed `grpc-timeout`, RPC `deadline-ms` header, configured route timeout or standalone execution deadline. A transport renders `Timeout` for it. |
 | `Drain` | The end of the drain. |
+| `ReplyFailed` | The server's own side failed to send the call's answer, with nothing saying the caller left: on RPC, a broker link whose reply publish failed, or a link already closed. A transport answers nothing for it. |
 | `Explicit` | `cancel()` by whoever holds the execution. |
 
 `StreamOutcome::Completed` is a reply stream that returned `None` and was written out. `CutOff` is a stream dropped before that, holding the execution's reason when it was cancelled and `None` when the stream was cut off without a cancellation: ended on an error item, or dropped by a transport that recorded no reason. `on_stream_end` callbacks receive it.
@@ -666,12 +678,14 @@ pub trait Timer: Send + Sync + 'static {
 pub trait Spawn: Send + Sync + 'static {
     fn spawn(&self, fut: BoxFuture<'static, ()>) -> TaskHandle;
     fn try_spawn(&self, fut: BoxFuture<'static, ()>) -> Result<TaskHandle, Refused>;
+    fn spawn_blocking(&self, work: Box<dyn FnOnce() + Send>) -> TaskHandle;
+    fn name(&self) -> &'static str { "unknown" }
 }
 
 pub trait Runtime: Timer + Spawn {}
 ```
 
-The core has no clock or executor of its own. A `Runtime` is a `Timer` with an executor and is implemented for every `Timer + Spawn`. `ulo-runtime-tokio` and `ulo-runtime-smol` provide one each. A runtime written outside the repository runs the published `ulo-runtime-conformance` suite, stamped with `runtime_suite!` from its `tests/conformance.rs`, to check it keeps the same promises. A runtime that has shut down refuses as a value and never panics: `try_sleep` and `try_spawn` answer `Err(Refused)`. The core binds the configured timer for services as `Dep<dyn Timer>` and the runtime as `Dep<dyn Runtime>`. These are the app's wrapper around the runtime given, which carries the graph's secret redaction for a spawned task's panic. The free functions `timeout(timer, d, fut)` and `timeout_at(timer, until, fut)` race a future against a bound and answer `Result<F::Output, Cut>`.
+The core has no clock or executor of its own. A `Runtime` is a `Timer` with an executor and is implemented for every `Timer + Spawn`. `ulo-runtime-tokio` and `ulo-runtime-smol` provide one each. A runtime written outside the repository runs the published `ulo-runtime-conformance` suite, stamped with `runtime_suite!` from its `tests/conformance.rs`, to check it keeps the same promises. The suite's `Harness` also declares `workers()`, the number of threads that poll the runtime's tasks, which its blocking scenario checks. `spawn_blocking` runs work that blocks, a call into the system resolver or a file read, on a thread set aside for it and never one that polls the runtime's tasks. tokio's is `Handle::spawn_blocking` and smol's `blocking::unblock`. Work that has begun runs to its end, and a runtime that has shut down drops the work unrun and answers `TaskEnd::Aborted`. `name` is the runtime's name, `"tokio"` or `"smol"`, which an integration that supports one runtime reads to refuse the others at `connect`. A runtime that has shut down refuses as a value and never panics: `try_sleep` and `try_spawn` answer `Err(Refused)`. The core binds the configured timer for services as `Dep<dyn Timer>` and the runtime as `Dep<dyn Runtime>`. These are the app's wrapper around the runtime given, which carries the graph's secret redaction for a spawned task's panic. The free functions `timeout(timer, d, fut)` and `timeout_at(timer, until, fut)` race a future against a bound and answer `Result<F::Output, Cut>`.
 
 ## Secrets and redaction
 
@@ -688,11 +702,11 @@ pub struct Redacted { /* .. */ }
 
 impl Redacted {
     pub fn downcast_ref<E: Error + 'static>(&self) -> Option<&E>;
-    pub fn into_inner(self) -> BoxError;
+    pub fn original(&self) -> &(dyn Error + 'static);
 }
 ```
 
-`Secret<T>` prints as redacted text under `Display` and `Debug`. A secret registered with the graph (by `m.secret(&s)`, by `#[module]` for every `Secret` field of a configured module, or by `m.value(..)` for `Secret<String>` and `Secret<&'static str>`) is replaced in every error the graph reports. An error from outside the core passes through the redaction function before it is stored in a core error type, and is stored as a `Redacted`: `Display` and `Debug` write the redacted text, `source()` is `None`, and the original is reached through `downcast_ref` and `into_inner` alone. A secret shorter than four characters stays registered and is matched against no message. `Secret<T>: Deserialize` behind the `serde` feature.
+`Secret<T>` prints as redacted text under `Display` and `Debug`. A secret registered with the graph (by `m.secret(&s)`, by `#[module]` for every field of a configured module whose type is a `Secret`, or an `Option`, `Vec`, `BTreeMap` or `HashMap` of one, or by `m.value(..)` for `Secret<String>` and `Secret<&'static str>`) is replaced in every error the graph reports and in the message and details of an error a transport sends to a caller. A `Secret` inside a struct of the application's own that a module field holds is not reached and needs `m.secret(..)`. An error from outside the core passes through the redaction function before it is stored in a core error type, and is stored as a `Redacted`: `Display` and `Debug` write the redacted text, `source()` is `None`, and the original is reached through `downcast_ref` and `original` alone. `original()` hands it over by reference for a walk of its own chain, and its `Display`, `Debug` and `source()` print what the redaction replaced. A secret shorter than four characters stays registered and is matched against no message. `Secret<T>: Deserialize` behind the `serde` feature.
 
 ## Enhancers and transports
 
@@ -783,7 +797,7 @@ The production module, with replacements. Use it in a test in place of `App::bui
 
 Override rules:
 
-- An override replaces the recipe of an existing key and keeps its origin module, visibility and exports.
+- An override replaces the recipe of an existing key and keeps its origin module, scope, visibility and exports. The replaced binding's readiness check and lifecycle hooks belong to the implementation it replaces and are dropped with it. `replace_module` leaves out a module's bindings, checks and imports together.
 - It must match exactly one binding. One that matches none is `OverrideUnmatched`, which catches stale mocks after a refactor. One that matches several, two modules each binding the key privately, is `OverrideAmbiguous` listing every match. `.everywhere()` replaces all, and `.in_module::<M>()` scopes it to one.
 - It targets `T @ ()`; `.qualified::<Q>()` reaches a qualified binding.
 - It cannot change a key's kind. `override_many` replaces a whole collection.
@@ -816,5 +830,7 @@ impl ScriptedTimer {
     pub fn elapsed(&self) -> Duration;
 }
 ```
+
+`ulo::testing::TestServer` serves a `TestApp` on a real socket: `TestServer::start_on(app, servers)` wires, connects, binds and serves in a task of the app's runtime, and `addr()`, `addresses()`, `url(path)`, `handle()` and `close()` read and end it. `ulo_runtime_tokio::testing::start(app, servers)` and `ulo_runtime_smol::testing::start(app, servers)` set the runtime first. Dropping a `TestServer` without `close` aborts the serving task without running the app's shutdown, so a test that checks the port or runs on smol ends with `close`.
 
 `ulo::testing::ScriptedTimer` is a `Timer` whose sleeps end only when the test calls `advance`. It counts the live sleeps by length, records the clock time at which a sleep last answered `Pending`, and answers a named length as a runtime that has shut down does. It needs no runtime and no cargo feature. A paused tokio clock is the wrong tool for an app with servers: it advances on its own whenever the runtime has nothing else to run. See [Testing](/docs/testing).

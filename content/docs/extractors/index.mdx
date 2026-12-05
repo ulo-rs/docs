@@ -3,7 +3,7 @@ title: Extractors
 description: Handler parameters that read the call, checked when the application is built.
 ---
 
-An extractor is a handler parameter whose type says what to read from the call. `Path<u32>` parses a route segment, `Json<T>` deserialises a body, `Multipart` streams an upload. The generated handler extracts every parameter in order, then builds the controller, then runs the method. A failed extraction builds no per-execution controller (a controller built once per call, see [Scopes](/docs/core-concepts/scopes)) and answers an error before the handler body runs, so the body never validates its own inputs.
+An extractor is a handler parameter whose type says what to read from the call. `Path<u32>` parses a route segment, `Json<T>` deserialises a body, `Multipart` streams an upload. The generated handler extracts every parameter compiled in, in order, then builds the controller, then runs the method. A parameter behind `#[cfg(..)]` is ordinary Rust: with the `cfg` off it is not extracted and is not an argument. A failed extraction builds no per-execution controller (a controller built once per call, see [Scopes](/docs/core-concepts/scopes)) and answers an error before the handler body runs, so the body never validates its own inputs.
 
 A parameter comes from one of two places:
 

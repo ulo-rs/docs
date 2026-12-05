@@ -70,7 +70,7 @@ Observed with `curl`:
 
 **Declared in the other order, the generated id never reaches the response.** With `PropagateRequestIdLayer` declared first, `GET /whoami` answered with the handler seeing a generated id and no `x-request-id` header on the response. A caller-supplied id still came back, because the header was already on the request.
 
-**The id is not on the span.** The call span has no request-id field, so the [access log](/docs/recipes/access-log) lines do not print it. Log it from the handler (`tracing::info!(request_id = ..)`) or an interceptor.
+**The id is not on the span.** The call span has no request-id field, so the [access log](/docs/recipes/access-log) lines do not print it. The span's `trace_id` is a separate value and does not come from `x-request-id`. Log the request id from the handler (`tracing::info!(request_id = ..)`) or an interceptor.
 
 **A caller's id is trusted as sent.** The layer keeps whatever `x-request-id` arrives. Do not use it as a key for anything that must be unique or unforgeable.
 

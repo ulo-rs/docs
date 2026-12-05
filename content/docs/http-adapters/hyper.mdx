@@ -29,7 +29,7 @@ Each setting is a builder method on the server. Defaults are read from `ulo-http
 | --- | --- | --- |
 | `tls(Tls)` | none | HTTPS on every endpoint. See [TLS](/docs/http-adapters/tls). |
 | `max_body(bytes)` | 2 MiB | Request body cap of a route without `#[meta(MaxBody(..))]`. |
-| `max_inflight(Count)` | 1,024 requests | Over it a request is answered 503 with `Retry-After`. |
+| `max_inflight(Count)` | 1,024 requests | Over it a request is answered 503 with `Retry-After`, and the refusal is counted into the shed log below. |
 | `shed_retry_after(Duration)` | 1 second | The `Retry-After` of a shed or draining refusal. |
 | `max_concurrent_streams(Count)` | hyper's own | HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection. |
 | `h2c(bool)` | `false` | HTTP/2 without TLS. |
@@ -37,10 +37,47 @@ Each setting is a builder method on the server. Defaults are read from `ulo-http
 | `handshake_timeout(Bound)` | 30 seconds | Time for a TLS handshake. |
 | `timeout_grace(Bound)` | 1 second | How long error handlers have after a route timeout before a 504 is sent. |
 | `challenge(..)` | `Bearer` | The `WWW-Authenticate` value of a 401 whose error names none. |
+| `behind_proxy(ProxyHeader, ranges)` | none | The forwarding header the reverse proxies write and the CIDR ranges they connect from. See below. |
 
 `Count` is `Default`, `Max(n)` or `Unlimited`, and a timeout is a `Bound`: `Default`, `After(d)` or `Unbounded`. No setting is an `Option`, so "the default" and "no limit" stay distinct.
 
 A setting that would refuse everything it governs fails `listen` as `Configure`: a zero `header_timeout`, `handshake_timeout` or `timeout_grace`, and `Count::Max(0)` on `max_inflight` or `max_concurrent_streams`. The error text names the replacement (`Bound::Unbounded`, `Count::Unlimited`).
+
+## Behind a reverse proxy
+
+`HttpCx::client_ip()` answers the client's address. Unset, that is the peer of the connection, whatever the request's headers say. `behind_proxy(header, ranges)` names the forwarding header the server's proxies write, `ulo_http::ProxyHeader::XForwardedFor` or `ProxyHeader::Forwarded` (RFC 7239), and the ranges they connect from, each a `ulo_http::Cidr` or text that parses as one:
+
+```rust
+use ulo_http::ProxyHeader;
+use ulo_http_hyper::Server;
+
+Server::new("127.0.0.1:3000").behind_proxy(ProxyHeader::XForwardedFor, ["127.0.0.1/32", "::1/128"])
+```
+
+A peer outside every range is the client, and its headers are not read. Behind a trusted peer, only the named header is read (the other is treated as absent), and its hops are walked from the right: a trusted hop is passed and the first untrusted one is the answer. When every hop is trusted the leftmost is the answer, and a request carrying no hop answers the peer. A hop that names no address ends the walk (`unknown`, an obfuscated node, or in `Forwarded` an IPv6 address outside brackets), and the answer is the last trusted hop passed, or the peer when none was.
+
+List only the proxies in front of the server: a client inside a trusted range can name any address. Each listed proxy must write the header on every request it forwards, appending the address it saw or replacing the header, since a copy the client sent and the proxy passes through is read as the proxy's own. For nginx with `XForwardedFor`:
+
+```nginx
+proxy_set_header X-Forwarded-For  $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Host $http_host;
+```
+
+The same setting decides which host a WebSocket handshake's `Origin` is compared with on this server's port: the host the trusted proxy reports in `X-Forwarded-Host`, or in the `host=` of the rightmost `Forwarded` element, when it reports one. See [Origin](/docs/websocket/gateways#origin). An empty `ranges` and a text that is not a range are refused when the app listens. A second `behind_proxy` call replaces the first. `Embedded` takes the same method.
+
+## Refusals before routing
+
+The server answers these itself. The first three are refused before any pre-dispatch entry or error handler sees them:
+
+- An HTTP/1.1 request with no `Host` field: 400 with `Connection: close`. An empty `Host` passes, HTTP/1.0 needs none and HTTP/2 carries `:authority`.
+- An HTTP/1.x request with two `Host` lines, with `Content-Length` beside `Transfer-Encoding`, or a WebSocket handshake carrying `Transfer-Encoding`: 400 with `Connection: close`.
+- A path holding a `.` or `..` segment (raw or percent-encoded) or a `\`: 400.
+- A handler, pre-dispatch entry or error handler that answers with a final 1xx status: a 500 problem document in its place, logged at `error`. Only an upgrade handler's own 101 passes.
+- A 204, 205 or 304 is written with no body whatever the handler gave it, and a 205 loses any length it was given.
+
+## Load shedding log
+
+A request refused over `max_inflight` opens no span, so it is counted into a log line instead: one `warn` per ten seconds at most, with `ulo.transport` (`http`), `server` (the bound addresses, comma-separated), `shed` (the refusals since the previous line) and `since_secs` (how long before the line the first of them came). `shed` is a count over that span, not a rate.
 
 ## Limits and quirks
 

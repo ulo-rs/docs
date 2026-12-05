@@ -37,7 +37,7 @@ A handler returns `Result<V, E>` for any `E` that is `Classify` or converts into
 
 On an enum the attribute goes on each variant, or on the enum as the default for variants without one. A variant with no kind is a compile error.
 
-The eleven kinds and what each renders as:
+The twelve kinds and what each renders as:
 
 | `ErrorKind` | `#[classify(..)]` | HTTP | gRPC |
 |-------------|-------------------|------|------|
@@ -52,16 +52,17 @@ The eleven kinds and what each renders as:
 | `Unavailable` | `unavailable` | 503, `Retry-After` when a `RetryAfter` detail is present | `UNAVAILABLE` |
 | `Unimplemented` | `unimplemented` | 501 | `UNIMPLEMENTED` |
 | `Internal` | `internal` | 500 | `INTERNAL` |
+| `Cancelled` | `cancelled` | 499, with no `title`; the caller has gone | `CANCELLED` |
 
-WebSocket and RPC render a kind as an envelope `{ "kind", "message", "details" }`. `CallError::new(kind, message)` builds an error with no domain type behind it, and `CallError::unauthorized(challenge)` builds a 401 that carries its own `WWW-Authenticate` challenge. Without one the response carries the server's default, `Bearer` unless `Server::challenge(..)` set another.
+`Cancelled` is the caller going away before the call completed. The failure is for the error handlers, the logs and the counters, which can then tell a departed caller from a bad request and from the server's own unavailability, since no reply is read. An extractor fails with it when the caller reset the stream or closed the connection while the body was read. WebSocket and RPC render a kind as an envelope `{ "kind", "message", "details" }`, `kind` being the word in the `#[classify(..)]` column, and a WebSocket connect refusal closes with 1001 for `Cancelled`. `CallError::new(kind, message)` builds an error with no domain type behind it, and `CallError::unauthorized(challenge)` builds a 401 that carries its own `WWW-Authenticate` challenge. Without one the response carries the server's default, `Bearer` unless `Server::challenge(..)` set another.
 
 An error nothing classified, a plain `std::io::Error` for example, renders as `Internal` with its text withheld.
 
 ### Overriding the status, close code or gRPC code
 
-The kind decides the rendering on every transport. Three extension traits on `CallError` replace the wire value on one transport and leave the kind, and so every other transport's rendering, unchanged:
+The kind decides the rendering on every transport. Three extension traits on `CallError` replace the wire value on one transport and leave the kind, and so every other transport's rendering, unchanged. Each is sealed: `CallError` is the one type that implements it, so a type of your own cannot, and each reads the value back so an error handler that rebuilds an error keeps it, through `http_status()`, `close_code()` and `grpc_code()`, which answer `None` when none was set:
 
-- `ulo_http::WithHttpStatus::with_http_status(StatusCode)` sets the HTTP status. `CallError::new(ErrorKind::Conflict, "the version changed").with_http_status(StatusCode::PRECONDITION_FAILED)` answers 412 and is still a `Conflict` elsewhere. Headers follow the status: a 401 carries `WWW-Authenticate`, and a 429 or 503 carries `Retry-After` from a `RetryAfter` detail. A status outside 400 to 599 is ignored and logged at `warn`.
+- `ulo_http::WithHttpStatus::with_http_status(StatusCode)` sets the HTTP status. `CallError::new(ErrorKind::Conflict, "the version changed").with_http_status(StatusCode::PRECONDITION_FAILED)` answers 412 and is still a `Conflict` elsewhere. Headers follow the status: a 401 carries `WWW-Authenticate`, and a 429 or 503 carries `Retry-After` from a `RetryAfter` detail. A status outside 400 to 599 is ignored and logged at `warn`. `ulo_http::status_for(kind)` is the table a kind renders with when no status was set, for a handler that writes its own response to an error it claimed.
 - `ulo_ws::WithCloseCode::with_close_code(CloseCode)` sets the close code of a refused WebSocket connect. A message handler's error still answers the envelope, whose `kind` the kind decides.
 - `ulo_grpc::WithGrpcCode::with_grpc_code(Code)` sets the gRPC status code.
 
@@ -115,7 +116,9 @@ An HTTP failure is an RFC 9457 document served as `application/problem+json`:
 
 `examples/15-http-requests/tests/requests.rs` asserts the 404 document, the 422 document and the field name. See [Validation](/docs/extractors/validation) for how a rule failure becomes a 422.
 
-Extraction failures are classified too. A body that does not parse is 400, content that parses and does not fit its type is 422, an unsupported media type is 415 with an `Accept` header naming the one expected, and a body over its limit is 413.
+Extraction failures are classified too. A body that does not parse is 400, content that parses and does not fit its type is 422, an unsupported media type is 415 with an `Accept` header naming the one expected, a body over its limit is 413, and a caller that left before the last byte is 499. A parameter read from the container takes the status of the lookup error it holds, which is how one fails with 401, 403 or 404. See [Built-in Extractors](/docs/extractors/built-in#when-extraction-fails).
+
+Whatever a transport sends to the caller, the message and every string in the details, passes through the application's redaction as it is sent: each registered `Secret` is replaced, and so is the userinfo of anything shaped like a URL.
 
 ## Error handlers
 
@@ -158,15 +161,16 @@ The error is a `BoxError`. What it holds depends on where the failure happened:
 
 | Failure | Arrives as |
 |---------|-----------|
-| a handler's `Err(e)` | `e` itself, wrapped in a `CallError` when it is `Classify`; reach it with `call.source_as::<E>()` |
+| a handler's `Err(e)` | `e` itself, wrapped in a `CallError` when it is `Classify`; reach it with `call.source_as::<E>()`, or with `CallError::find::<E>(&err)` wherever it sits |
 | a guard's `Ok(false)` | `GuardRejected { guard }` |
 | a panic in a guard, interceptor, handler or error handler | `PanicRecovered { stage, message }`, the message redacted |
 | a failed extractor | a `CallError` whose source is `ExtractError` |
 | a path no route matches | a `CallError` of kind `NotFound` whose source is `ulo_http::NoRoute` |
-| a known path with another method | a `CallError` of kind `BadRequest` whose source is `ulo_http::MethodNotAllowed`; unclaimed it renders 405 with `Allow` |
+| a known path with a method another route answers | a `CallError` of kind `BadRequest` whose source is `ulo_http::MethodNotAllowed`; unclaimed it renders 405 with `Allow` |
+| a known path with a method no route of the application answers | a `CallError` of kind `Unimplemented` whose source is `ulo_http::MethodNotImplemented`; unclaimed it renders 501 |
 | a middleware or tower layer `Err` | the `BoxError` it returned |
 
-`CallError::from_boxed(err)` recognises all of these and gives a `CallError` with a `kind()`. The global handler in `examples/16-http-enhancers/src/order.rs` uses it to answer one domain error and leave the rest:
+`CallError::from_boxed(err)` recognises all of these and gives a `CallError` with a `kind()`. It names no transport's own error type, so an error handler on a gRPC or WebSocket handler calls `ulo_grpc::call_error(err)` or `ulo_ws::call_error(err)` instead: each also reads that transport's own errors, a `tonic::Status` or a `ConnectRefused`, and keeps their codes, and falls back to `from_boxed` for the rest. The global handler in `examples/16-http-enhancers/src/order.rs` uses it to answer one domain error and leave the rest:
 
 ```rust
 impl ErrorHandler<Http> for Shape {
@@ -182,6 +186,8 @@ impl ErrorHandler<Http> for Shape {
 ```
 
 `ulo::is_panic(&err)` answers true for a recovered panic whichever shape it arrives in, so one handler can map every panic to one status.
+
+`CallError::with_message(text)` rewords what the client reads and keeps the kind, the details, the challenge, every transport's status override and the source, so an error handler that localises a message passes `Err(Box::new(call.with_message(..)))` on.
 
 ### Order
 

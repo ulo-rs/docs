@@ -11,6 +11,8 @@ This page follows `examples/04-collections-and-optional`.
 
 `into dyn Plugin: [..]` in a `providers` list contributes to the collection under `dyn Plugin`. A module contributes without knowing what else does. A consumer reads the whole collection as `Many<dyn Plugin>`.
 
+An `into` item that names a type the same `providers` list binds unqualified, `Type` or `Type as dyn K`, contributes that binding's instance, in that binding's scope, and its hooks run once. Any other type is contributed as a binding of its own, and its hooks run on it. The two are matched as spelled, so `Alpha` and `crate::Alpha` are two types here.
+
 ```rust
 #[injectable]
 pub struct Host {

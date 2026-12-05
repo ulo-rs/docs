@@ -15,7 +15,7 @@ The `.proto` is the contract. A handler whose message types or call shape differ
 | `ulo-grpc` | the transport: `Server`, `#[ulo_grpc::method]`, status mapping, health, reflection, client modules |
 | `ulo-health-grpc` | optional: drives `grpc.health.v1` from the application's readiness |
 
-The crate that runs the build step also depends on `tonic` (features `channel` and `codegen`), `tonic-prost` and `prost`, because the generated code names them. Rust 1.88 is enough. gRPC runs on tokio, since tonic is tokio-only. An app on another runtime fails `listen()` at the gRPC server.
+The generated code reaches `tonic`, `tonic-prost` and `prost` through `ulo_grpc`'s re-exports, so the manifest of a gRPC app names none of them. `ulo-grpc` and `ulo-build` declare the caret range `0.14` for each (see [Quick start](/docs/grpc/quick-start)). Rust 1.88 is enough. gRPC runs on tokio, since tonic is tokio-only. An app on another runtime fails `listen()` at the gRPC server.
 
 ## How the pieces fit
 

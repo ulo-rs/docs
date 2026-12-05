@@ -36,6 +36,12 @@ ulo_http_actix::run(app, &embedded, host, ulo_runtime_tokio::shutdown_signal()).
 - **No close signal for a call in progress.** actix-http keeps running a call whose connection the peer closed, or whose HTTP/2 stream it reset, until the call answers. A handler gets no signal of it beyond a request body still arriving ending with an error. The adapter declares `without_pending_close` and `without_pending_reset`.
 - A dropped response body is observed at the next failed write, so an idle stream is not cancelled until it has something to send.
 - `OriginalPath` is a built-in forward, read from `req.path()`. Of the app's response extensions, only `Routing` is copied into actix's own store.
+- A 1xx, 204, 205 or 304 reaches actix with an empty body, so a pipelined client does not read a body as the start of the next response. A `Connection: close` header on the app's response is mapped onto the response head's connection-type flag.
+- A `HEAD` request the app answers from its `GET` handler goes out with `content-length: 0`, where the other hosts write the length the `GET` answer would carry. actix replaces it.
+
+## As the default service
+
+The app answers every request no resource of the host matches. `App::route(path, web::get().to(..))` makes the route's method a guard of its resource, so a `POST` to that path matches no resource and reaches the app, which answers its own 404 (or 405 or 501 where it routes the path) with no `Allow` naming the host route's method; actix alone answers an empty 404. A host route whose method mismatch should answer 405 with `Allow` is registered as `App::service(web::resource(path).route(web::get().to(..)))`, whose resource matches every method and answers 405 itself.
 
 ## Drain
 

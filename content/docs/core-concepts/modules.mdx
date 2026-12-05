@@ -68,6 +68,8 @@ A key a module binds and also sees through an import is ambiguous. One binding r
 
 `app.get::<T>()` and `exec.get::<T>()` inside an execution the app opened use the root module's visibility. A subtree's private service is reached through `app.module::<M>()?`, which returns a [`ModuleRef`](/docs/core-concepts/dynamic-and-lazy-modules) limited to what `M` sees. Inside a transport call, the handler and the services it reads see what the controller's module sees.
 
+A `ModuleRef` read during a construction carries that construction. A `get`, or a read inside `execute`, that comes back to an execution-scoped or transient binding still being built answers `LookupError::Reentrant` naming both keys, where it would otherwise wait on its own build or recurse. A handle kept past its construction refuses nothing.
+
 Collections are the exception: `Many<T>` gathers contributions from every module.
 
 ## What is refused
