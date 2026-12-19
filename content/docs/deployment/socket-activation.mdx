@@ -43,6 +43,8 @@ Keeping the address branch lets the binary run on its own, from `cargo run` or a
 
 `Endpoint::inherited_index(0)` takes the first inherited socket. `Endpoint::inherited("name")` takes the one whose `LISTEN_FDNAMES` entry matches, which is how a service with several sockets tells them apart.
 
+The process keeps every inherited socket open until it exits. Each socket is held by one listener at a time and returned when that listener drops, so a socket outlives its listener and connections that arrive while none holds it queue in the backlog. A second server naming a socket that a listener holds is refused as if nobody had handed it over, and binds it once that listener and its hold have dropped.
+
 ## Under systemd
 
 A socket unit owns the port and a service unit runs the binary:
@@ -89,4 +91,4 @@ These cases are pinned by `examples/40-socket-activation/tests/binary.rs` and `t
 
 Socket activation is Unix only. Off Unix an inherited endpoint fails startup as unsupported, and an address endpoint works as usual. UDP sockets are not adopted: a UDP RPC link binds its own address.
 
-The example does not show handing in an already-bound `std::net::TcpListener` without the environment protocol; the public API has no such path yet.
+The example does not show handing in an already-bound `std::net::TcpListener` without the environment protocol; the public API has no such path.

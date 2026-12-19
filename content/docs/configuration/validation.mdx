@@ -16,7 +16,7 @@ database.pool_size at <file>:7:13: <what was expected>
 ...
 ```
 
-A source that fails, a file that does not parse for instance, contributes its own problems, and the keys it should have supplied are then reported missing. A failing source yields one `ValueFailed` entry for each module that read a section from it.
+A source that fails, a file that does not parse for instance, belongs to the whole `Config`, not to a path: every section read from that configuration fails, since a section cannot know which keys the source would have supplied. Each module that read a section yields one `ValueFailed` entry, but the source's problems are reported once. The first section to register carries them, and the first problem of each failed source ends with the sections it blocked, ``(blocked: `database`, `http`)``; every other section's entry holds one problem, ``blocked by `<source>`, which failed to load``, then its own problems. `ConfigError::problems()` answers the list without the suffix.
 
 The structured list stays reachable. `examples/33-config` reads it back from the wiring error:
 
@@ -63,7 +63,7 @@ The hook runs only when the value loaded. Source failures, value problems and th
 
 ## Keys nothing reads
 
-At `connect`, `ConfigModule` logs at `warn` every key that a source supplied and no section read, with its origin. `.deny_unread()` refuses `connect` instead:
+At `connect`, `ConfigModule` logs at `warn` every key that a source supplied and no section read, with its origin. `.deny_unread()` refuses `connect` instead (over an `Env::process()` with no prefix, `wire()` refuses it with `` give `Env::process()` a prefix to combine it with `deny_unread` ``):
 
 ```rust title="examples/33-config/src/lib.rs"
 m.import(ConfigModule::<AppConfig>::new(&self.config).deny_unread());

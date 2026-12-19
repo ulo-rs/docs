@@ -78,6 +78,8 @@ curl -X POST -H 'content-type: application/json' -d '{"text":"hello"}' http://12
 
 Delivery goes through a `BroadcastAdapter`. `WsModule::for_root()` binds the in-memory adapter, which reaches this process's connections only. It is a 1,024-deep broadcast channel: the sender never waits, and a subscriber that falls behind loses the oldest broadcasts, logged at `warn`.
 
+A connection whose outbound queue is full meets its gateway's `overflow`. Under `overflow = drop_oldest` a broadcast is lossy: it can be dropped from a slow connection's queue to make room for a later frame, and that connection is told nothing of it. See [Limits and shutdown](/docs/websocket/limits-and-shutdown#a-full-outbound-queue).
+
 To reach connections held by other processes, give the module the Redis adapter: [Redis broadcast](/docs/websocket/redis-broadcast).
 
 An adapter is configuration on the module and comes with no module of its own. Two `WsModule` imports with different adapter settings fail at `wire()` as `WiringError::DifferingSettings`.

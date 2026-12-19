@@ -5,7 +5,7 @@ description: An SMTP transport built at startup with a bounded connection test, 
 
 Sending mail needs a transport configured once, a sender address, and a way to fake both in tests. This recipe builds `lettre`'s async SMTP transport as a singleton, checks the server answers before the application starts serving, and hides it behind a `Mailer` trait. It was compiled and run against Mailpit, a local SMTP catcher, in a container.
 
-Versions compiled with: `lettre` 0.11.23, `ulo` 0.1.0-alpha.3.
+Versions compiled with: `lettre` 0.11.26, the `ulo` repository at `536e732f`. The Mailpit row below was run against `ulo` 0.1.0-alpha.3; the other rows were run again at `536e732f`.
 
 ```toml title="Cargo.toml"
 [dependencies]

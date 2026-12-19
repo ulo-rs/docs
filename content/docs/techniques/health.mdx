@@ -56,7 +56,7 @@ impl Check for CacheCheck {
 
 | Method | Default | Meaning |
 | --- | --- | --- |
-| `bound()` | `Bound::Default`, 2 s | How long the check may take. A check that does not answer in time is down. `Bound::Unbounded` opts out and `Bound::After(Duration::ZERO)` fails `connect`. |
+| `bound()` | `Bound::Default`, 2 s | How long the check may take. A check that does not answer in time is down. A check still running when the application's clock refuses its bound, the runtime having shut down, is down with `ulo::RuntimeShutDown` as its reason. `Bound::Unbounded` opts out and `Bound::After(Duration::ZERO)` fails `connect`. |
 | `probe()` | `Probe::Readiness` | Which probe the check feeds. |
 
 Checks run concurrently. A probe arriving while a run is in flight shares that run, and no result is kept between runs, so a probe never reads a stale "up". A check that panics is down for that run.
@@ -109,7 +109,7 @@ Once the cache is warm the same route answers 200 with `{ "status": "pass", "che
 
 The overall status is `NOT_SERVING` while any readiness check is down and turns `NOT_SERVING` when `Stopping` begins, so a `Watch` subscriber sees it as readiness flips. `grpc.health.v1`'s `Check` reads a stored status, so a task on the app's runtime re-evaluates readiness every interval and writes on change. `.interval(Bound)` sets it: `Bound::Default` is 5 s, `Bound::Unbounded` leaves statuses changing at lifecycle transitions alone, and `Bound::After(Duration::ZERO)` is refused by `wire()`.
 
-`""` has one writer per application. Named services keep the server's writes at `bind` and `drain` and the application's through `GrpcHealth::set_named`. A `Watch` subscriber receives a message only when a status changes.
+`""` has one writer per application. `HealthGrpc`'s identity is its type, so importing it from several modules is one bridge, and two imports whose `interval` differs fail `wire()` with `WiringError::DifferingSettings`. Named services keep the server's writes at `bind` and `drain` and the application's through `GrpcHealth::set_named`. At `bind` the server writes SERVING only to a service that has no status yet, so a status the application set before `listen()` stands. A `Watch` subscriber receives a message only when a status changes.
 
 tonic-health answers a `Watch` on a name nobody registered with `NOT_FOUND`, where the protocol streams `SERVICE_UNKNOWN` and keeps the call open. Kubernetes' gRPC probe sends `Check` with the service name defaulting to `""`.
 

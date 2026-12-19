@@ -73,6 +73,7 @@ The first failure stops the walk and `connect()` returns `StartupError::Connect 
 - `Construct { key, module, reason }`: a constructor or factory returned `Err`, panicked or timed out.
 - `Readiness { key, module, attempts, reason }`: a readiness check never passed.
 - `Hook { hook, key, reason }`: an init or bootstrap hook failed.
+- `TraceSource { module, error }`: under `TraceMode::On`, the root module's `dyn TraceSource` could not be read for a reason other than its construction, such as two exports answering it. A source whose construction fails is `Construct`.
 
 `reason` is a `FailureReason`: `Errored` with your error, `Panicked` with the message, or `TimedOut` with the duration and which limit fired. A pattern binds `error` and matches through the box, as `match &**error`, since stable Rust has no pattern through a `Box`, and writes `..` after the fields it names, because each variant is `#[non_exhaustive]`.
 
@@ -82,9 +83,11 @@ After a failed connect the app is dropped, and first the `OnModuleDestroy` hooks
 
 `bind(server)` queues a transport. Pass several: `Server` for HTTP, and servers from the RPC, WebSocket and gRPC crates. `listen()` then:
 
-1. Refuses an application with no `Runtime` before anything else, as `StartupError::Bind` whose `source` is `RuntimeMissing { transport }`. A runtime is also a timer, so an app given `.timer(..)` alone is refused. A served app with no clock would run a zero-length drain and cut every in-flight request at shutdown.
+1. Refuses an application with no `Runtime` before anything else, as `StartupError::Bind` whose `source` is `RuntimeMissing`, naming every queued server's transport: the first in `transport`, the rest in `others`. A runtime is also a timer, so an app given `.timer(..)` alone is refused. A served app with no clock would run a zero-length drain and cut every in-flight request at shutdown.
 2. Calls `prepare` on every server: route tables, duplicate-route checks, TLS loading and similar. Every failure from every server is collected into `StartupError::Configure`, so a configuration error is reported before a port conflict. A `prepare` that panics is reported as that server's entry. A controller or gateway whose transport has no server bound is refused as an entry too, naming the controller, its module and the missing server, since its handlers would never run. `AppBuilder::unserved::<T>()` passes a transport's controllers for a binary that serves none of it, as when one set of modules is shared by an HTTP API and an RPC worker.
-3. Opens the sockets, in the order queued. If one fails, those already open are closed before the error returns, as `StartupError::Bind`.
+3. Opens the sockets, in the order queued. If one fails, or panics, those already open are closed before the error returns, as `StartupError::Bind`. A `bind` that panics is reported with the panic's message as its `source`.
+
+A `listen()` that fails at any step undoes `connect`. The `OnModuleDestroy` hooks run for every binding and module that had initialized, in the order shutdown runs them, each under its bound and all under a `shutdown_timeout` cap that starts with the clean-up. Each close of an already-bound server is bounded by that cap, or by `hook_timeout` when `shutdown_timeout` is unset. A hook or close that fails, panics or overruns is recorded in the `teardown` field of `StartupError::Bind`, or in `ConfigureErrors::teardown()`. No before-shutdown or shutdown hook runs, since the app never served.
 
 `app.addresses()` lists what each server bound. A server given port 0 reports the port the OS chose. `app.handle()` returns an `AppHandle`, a `Clone + Send + Sync` view that outlives `serve`.
 
@@ -94,7 +97,7 @@ After a failed connect the app is dropped, and first the `OnModuleDestroy` hooks
 
 ## One call: `run`
 
-`ulo_runtime_tokio::run(root, servers)` and `ulo_runtime_smol::run(root, servers)` perform the whole chain for a `main` that sets no builder knob. `servers` is one `Server` or a tuple of two to eight, bound in the order written. They return `Result<Shutdown, RunError>`, where `RunError::Startup` holds the `StartupError` of a start that served nothing and `RunError::Shutdown` the failures of a shutdown that finished.
+`ulo_runtime_tokio::run(root, servers)` and `ulo_runtime_smol::run(root, servers)` perform the whole chain for a `main` that sets no builder knob. `servers` is one `Server` or a tuple of two to eight, bound in the order written. They return `Result<Shutdown, RunError>`, where `RunError::Startup` holds the `StartupError` of a start that served nothing and `RunError::Shutdown` the failures of a shutdown that finished. `RunError::Runtime` is a runtime that could not be started, with nothing wired. On tokio, a signal listener that could not be started is `RunError::Signals`; smol reports it as `Runtime`.
 
 ```rust
 use ulo_http_hyper::Server;

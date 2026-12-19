@@ -5,7 +5,7 @@ description: Report server faults to Sentry with the sentry-tracing error layer,
 
 A request that fails with a server fault produces one Sentry event, and a deliberate 4xx produces none. The global `ErrorHandler` sees each error before it renders, logs the faults at `error` level, and returns `Err(err)` so the response is unchanged. `sentry-tracing`'s `ErrorLayer` turns an `error` event into a Sentry event.
 
-The recipe builds on `examples/16-http-enhancers`, whose `Refusals` handler is registered the same way. It compiled and ran on port 0 against `sentry` 0.49.6 and `sentry-tracing` 0.49.6, with Sentry's `TestTransport` standing in for the network, so what reached the client was observed and no event was sent to a server.
+The recipe builds on `examples/16-http-enhancers`, whose `Refusals` handler is registered the same way. It compiled and ran on port 0 against `sentry` 0.49.6 and `sentry-tracing` 0.49.6, with Sentry's `TestTransport` standing in for the network, so what reached the client was observed and no event was sent to a server. Against the `ulo` repository at `536e732f` it was compiled and not run.
 
 ```toml
 sentry = "0.49"

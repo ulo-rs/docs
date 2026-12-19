@@ -363,7 +363,7 @@ pub trait OnApplicationShutdown: Construct<Scope: HookCapable> {
 }
 ```
 
-The five hooks, in the order they run. `connect` builds the singletons in dependency order, running each binding's readiness check right after it, then every `OnModuleInit` hook, then every `OnApplicationBootstrap` hook. Shutdown runs `BeforeApplicationShutdown` while the app still serves, then stops accepting and drains, then `OnModuleDestroy`, then closes the sockets, then `OnApplicationShutdown`, all in reverse connect order. `TIMEOUT` is per trait, so a type implementing two hooks bounds each separately. `Default` is the app's `hook_timeout`. A hook that returns `Err` during `connect` fails the start as `StartupError::Connect`. A failing shutdown step is recorded and never stops the sequence.
+The five hooks, in the order they run. `connect` builds the singletons in dependency order, running each binding's readiness check right after it, then every `OnModuleInit` hook, then every `OnApplicationBootstrap` hook. Shutdown runs `BeforeApplicationShutdown` while the app still serves, then stops accepting and drains, then `OnModuleDestroy`, then closes the sockets, then `OnApplicationShutdown`, all in reverse connect order. `TIMEOUT` is per trait, so a type implementing two hooks bounds each separately. `Default` is the app's `hook_timeout`. `on_bootstrap` is the closure form of `OnApplicationBootstrap`, on a handle or on `ModuleDef`: it runs after every init hook, and its `Err` fails `connect` as `ConnectError::Hook` naming `HookKind::OnApplicationBootstrap`. A hook that returns `Err` during `connect` fails the start as `StartupError::Connect`. A failing shutdown step is recorded and never stops the sequence.
 
 From `examples/09-lifecycle`:
 
@@ -464,6 +464,7 @@ impl ModuleDef<'_> {
     pub fn controller<C: Handlers>(&mut self) -> ControllerHandle<'_>;
     pub fn controller_with<C: Controller>(&mut self, mount: impl Fn(&mut Mount<'_>) + Send + Sync + 'static) -> ControllerHandle<'_>;
     pub fn on_init<Args, F, E>(&mut self, hook: F) -> ModuleHook<'_>;
+    pub fn on_bootstrap<Args, F, E>(&mut self, hook: F) -> ModuleHook<'_>;
     pub fn on_destroy<Args, F>(&mut self, hook: F) -> ModuleHook<'_>;
     pub fn before_shutdown<Args, F>(&mut self, hook: F) -> ModuleHook<'_>;
     pub fn on_shutdown<Args, F>(&mut self, hook: F) -> ModuleHook<'_>;
@@ -500,6 +501,7 @@ impl Handle<'_, T, ..> {
     pub fn qualified<Q: 'static>(self) -> ..;
     pub fn ready<Args, F, E>(self, check: F) -> ..;
     pub fn on_init<Args, F, E>(self, hook: F) -> ..;
+    pub fn on_bootstrap<Args, F, E>(self, hook: F) -> ..;
     pub fn on_destroy<Args, F>(self, hook: F) -> ..;
     pub fn before_shutdown<Args, F>(self, hook: F) -> ..;
     pub fn on_shutdown<Args, F>(self, hook: F) -> ..;
@@ -511,7 +513,7 @@ impl Handle<'_, T, ..> {
 }
 ```
 
-The signatures are abbreviated. The generic parameters carry the typestate. `ready`, `on_init` and the other hooks exist on singleton and `Auto` handles only, not on execution-scoped or transient ones. `timeout` and `unbounded` bound whatever item was written last, the construction right after the factory, the check after `ready`, the hook after `on_destroy`. A bound is written once per item: a second `timeout`, or `unbounded` beside a bound, is E0599 at the second call. `retries`, `backoff` and `attempt_timeout` exist on a readiness item. A check that writes no bound takes `construct_timeout` for each attempt when a `Timer` exists. `also_as` binds a second key under another type, as in `m.provide::<RedisCache>().also_as::<dyn Cache>(|a| a)`.
+The signatures are abbreviated. The generic parameters carry the typestate. `ready`, `on_init`, `on_bootstrap` and the other hooks exist on singleton and `Auto` handles only, not on execution-scoped or transient ones. `timeout` and `unbounded` bound whatever item was written last, the construction right after the factory, the check after `ready`, the hook after `on_destroy`. A bound is written once per item: a second `timeout`, or `unbounded` beside a bound, is E0599 at the second call. `retries`, `backoff` and `attempt_timeout` exist on a readiness item. A check that writes no bound takes `construct_timeout` for each attempt when a `Timer` exists. `also_as` binds a second key under another type, as in `m.provide::<RedisCache>().also_as::<dyn Cache>(|a| a)`.
 
 From `examples/09-lifecycle`:
 
@@ -831,6 +833,6 @@ impl ScriptedTimer {
 }
 ```
 
-`ulo::testing::TestServer` serves a `TestApp` on a real socket: `TestServer::start_on(app, servers)` wires, connects, binds and serves in a task of the app's runtime, and `addr()`, `addresses()`, `url(path)`, `handle()` and `close()` read and end it. `ulo_runtime_tokio::testing::start(app, servers)` and `ulo_runtime_smol::testing::start(app, servers)` set the runtime first. Dropping a `TestServer` without `close` aborts the serving task without running the app's shutdown, so a test that checks the port or runs on smol ends with `close`.
+`ulo::testing::TestServer` serves a `TestApp` on a real socket: `TestServer::start_on(app, servers)` takes `impl Into<TestApp>`, so an app whose last call was an `override_*` starts with the override unscoped, and wires, connects, binds and serves in a task of the app's runtime, and `addr()`, `addresses()`, `url(path)`, `handle()` and `close()` read and end it. `ulo_runtime_tokio::testing::start(app, servers)` and `ulo_runtime_smol::testing::start(app, servers)` set the runtime first. Dropping a `TestServer` without `close` aborts the serving task without running the app's shutdown, so a test that checks the port or runs on smol ends with `close`.
 
 `ulo::testing::ScriptedTimer` is a `Timer` whose sleeps end only when the test calls `advance`. It counts the live sleeps by length, records the clock time at which a sleep last answered `Pending`, and answers a named length as a runtime that has shut down does. It needs no runtime and no cargo feature. A paused tokio clock is the wrong tool for an app with servers: it advances on its own whenever the runtime has nothing else to run. See [Testing](/docs/testing).

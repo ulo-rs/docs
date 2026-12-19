@@ -5,7 +5,7 @@ description: Server-side sessions from tower-sessions, read in a handler as Ext<
 
 A cookie-keyed server-side session store for HTTP routes. `SessionManagerLayer` loads the session for each request and puts a `Session` in the request's extensions. `.adopt::<Session>()` copies it into the execution, where a handler, guard or execution-scoped service reads it as `Ext<Session>`.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-sessions` 0.15.0 with its in-memory store, and `tower` 0.5.3.
+The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-sessions` 0.15.0 with its in-memory store, and `tower` 0.5.3. The table below was run again against the `ulo` repository at `536e732f`.
 
 ```toml
 tower-sessions = "0.15"

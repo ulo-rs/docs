@@ -43,6 +43,8 @@ The server still decides the ALPN protocols its transport needs. For HTTP:
 - A configuration naming both is accepted, and the server offers exactly those two in its order. Any other protocol, `h3` included, is dropped.
 - A configuration naming one of the two without the other fails `listen` as `Configure` (`TlsError::Alpn`).
 
+The protocol ALPN settles is the one served: HTTP/2 after `h2`, HTTP/1.1 after `http/1.1` or when the client named no protocol. A client that then speaks the other protocol has its connection closed.
+
 ## Handshake time
 
 `Server::handshake_timeout(Bound)` bounds the TLS handshake: 30 seconds unset. A failed or timed-out handshake is logged at `debug` and drops that connection. The accept loop is unaffected.

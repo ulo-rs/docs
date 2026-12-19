@@ -123,7 +123,7 @@ The printed form of that error is:
 | A hook on an `Auto` type that inference made per-execution | `wire()` | `HooksOnPerExecution` |
 | A hook, readiness check, module hook or metadata closure reads `Ext`, `ExecutionRef`, an input or a per-execution key | `wire()` | `ClosureNeedsExecution`: nothing can satisfy the read where the closure runs. |
 | `Ext<T>` or `ExecutionRef` in a type declared `singleton` | compile | The `AllowedIn` bound: E0277, ``a `ulo::scope::Singleton` type cannot read `Ext<CurrentUser>` `` for that example, with the note to declare the type `#[injectable(execution)]` or `#[injectable(transient)]`. |
-| A lifecycle hook on a type declared `execution` or `transient` | compile | "lifecycle hooks are only allowed on singletons". |
+| A lifecycle hook on a type declared `execution` or `transient` | compile | "lifecycle hooks are only allowed on singleton and `Auto` types". |
 
 The two compile-time refusals have trybuild fixtures in `crates/ulo-codegen-tests/tests/ui`: `hook_on_execution_type`, `hook_on_transient_type` and `ext_in_an_explicit_singleton`.
 

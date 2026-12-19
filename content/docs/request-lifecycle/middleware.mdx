@@ -90,7 +90,7 @@ In the example, `/admin/panel` runs the entry and `/admin/health` skips it. `tes
 
 The stage runs in two sub-steps because a path rewrite has to happen before routing, while a scoped entry's failure goes to the matched handler's error tiers.
 
-1. Unscoped entries run first. They can rewrite the path with `req.set_path(..)`, they see misses, and they can answer without calling `next`, which is how a CORS preflight is answered.
+1. Unscoped entries run first. They can rewrite the path with `req.set_path(..)`, and routing reads the rewritten path. The head a handler and the guards see, `HttpCx::head()` and the seeded `Dep<RequestHead>`, carries that rewritten path too. The target as the app received it, before any rewrite, is `HttpCx::received_uri()` or `RequestHead::received_uri()`. They see misses, and they can answer without calling `next`, which is how a CORS preflight is answered.
 2. The route is matched. Entries whose scope matches the path run next, and a request no route matches runs them too, before its 404, 405 or 501.
 
 An unscoped entry's failure reaches only the global error handlers. A scoped entry's failure reaches the matched handler's tiers first.

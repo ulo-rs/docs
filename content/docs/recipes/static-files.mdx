@@ -5,7 +5,7 @@ description: Serve a directory beside the app's routes with tower-http ServeDir 
 
 A directory of files and the app's own routes answer from one port. `ServeDir` is a tower service rather than a layer, so it enters the pre-dispatch stage through `tower::layer::layer_fn`, with the rest of the stage as its fallback.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `fs`) and `tower` 0.5.3.
+The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `fs`) and `tower` 0.5.3. The table and the traversal answer below were run again against the `ulo` repository at `536e732f`.
 
 ```toml
 tower = "0.5"

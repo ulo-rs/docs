@@ -13,9 +13,9 @@ Each limit is set on the gateway attribute and defaulted by `WsModule` (gateways
 | `max_connections` | per gateway | none | the connection is accepted, then closed with 1013 `unavailable: too many connections`; under `refuse = handshake` the upgrade is refused 503 with `Retry-After` |
 | `max_inflight` | messages queued or running per connection | 64 | the gateway stops reading from that connection |
 | `server_max_inflight` | messages in flight across all connections of the server | 1,024 | every connection stops reading while no place is free |
-| `max_outbound` | queued outgoing messages per connection | 1,024 | closes with 1008 `slow consumer`, or drops the oldest with `overflow = drop_oldest` |
+| `max_outbound` | queued outgoing messages per connection | 1,024 | closes with 1008 `slow consumer`, or drops the oldest broadcast, `Connection::send` frame or streamed item with `overflow = drop_oldest` ([below](#a-full-outbound-queue)) |
 | `ping_interval` | keep-alive Ping period | 30 seconds | `Bound::Unbounded` sends none |
-| `pong_timeout` | time for a Pong | 30 seconds | the connection ends as `Lost` |
+| `pong_timeout` | time for a Pong, and for the peer to take any byte of a write | 30 seconds | the connection ends as `Lost` |
 
 `max_message` counts bytes per message; tungstenite also caps a frame at 16 MiB. `Count::Max(0)`, a zero `max_message` and a zero `Bound::After` are refused in `prepare`, with the HTTP server's hint to write `Unlimited` or `Unbounded` instead.
 
@@ -24,6 +24,15 @@ Each limit is set on the gateway attribute and defaulted by `WsModule` (gateways
 `server_max_inflight` has no form on the gateway attribute. It is set on `WsModule::server_max_inflight` or `ulo_ws_hyper::Server::server_max_inflight`.
 
 A connection turned away for capacity runs no connect hook and no `on_disconnect`. Each one is counted, and a server writes one `warn` per ten seconds at most, carrying `ulo.transport` (`ws_connect`), `server` (the addresses the standalone server bound; on the HTTP port, the address of the listener the handshake arrived on, or `http port` when the host reports no local address or no listener matches), `shed` (the refusals since the previous line) and `since_secs` (how long before the line the first of them came). `shed` is a count over that span, not a rate.
+
+## A full outbound queue
+
+A streamed answer's frames wait for room before they are queued, and are not refused for want of it. The policy applies when a broadcast, a `Connection::send` frame, a single answer or an error envelope finds the queue full.
+
+- `overflow = close` (unset) discards the queue and closes the connection with 1008 `slow consumer`.
+- `overflow = drop_oldest` drops the oldest queued broadcast, `Connection::send` frame or streamed item to make room. A single answer, an error envelope and a stream's closing `complete` or `error` frame are never dropped, since the client is waiting on that message's `id`. With none of the droppable kind queued, a broadcast or `send` frame that finds the queue full is dropped itself, and an answer is queued past `max_outbound`, by at most `max_inflight` answers.
+
+Broadcasts and `send` frames are pushes nobody waits on, so under `drop_oldest` they are lossy: a client reading slower than they arrive misses some and is told nothing of it, and `Connection::send` answering `Ok` does not mean the client reads the frame. A client that must see every push asks for it with a message and reads the single answer, a streamed answer's items being droppable too, or the gateway keeps `overflow = close`.
 
 ## Module and server settings
 
@@ -36,7 +45,7 @@ A connection turned away for capacity runs no connect hook and no `on_disconnect
 | `max_inflight(Count)` | Messages in flight per connection: 64 unset. |
 | `server_max_inflight(Count)` | Messages in flight across the server's connections: 1,024 unset. |
 | `max_outbound(Count)` | Queued outgoing messages per connection: 1,024 unset. |
-| `ping_interval(Bound)`, `pong_timeout(Bound)` | The keep-alive: 30 seconds each unset. |
+| `ping_interval(Bound)`, `pong_timeout(Bound)` | The keep-alive: 30 seconds each unset. `pong_timeout` also bounds a stalled write. |
 | `origins(..)` | The pages whose handshakes the gateways admit: the server's own origin unset. See [Gateways](/docs/websocket/gateways#origin). |
 | `broadcast(adapter)` | `WsModule` only: the broadcast adapter in place of the in-memory one. See [Rooms and broadcast](/docs/websocket/rooms). |
 | `challenge(..)`, `shed_retry_after(Duration)` | `ulo_ws_hyper::Server` only, as on the HTTP server: the `WWW-Authenticate` of a refusal that names none (`Bearer` unset), and the `Retry-After` of a 503 (one second unset). On the HTTP port the HTTP server's own are used. |
@@ -66,7 +75,7 @@ Frames Ping, Pong and Close are handled by the protocol layer. A client that off
 
 ## Keep-alive
 
-The server sends a Ping every `ping_interval`. A Pong that misses `pong_timeout`, or a connection closed without a Close frame, ends the connection as `DisconnectReason::Lost`.
+The server sends a Ping every `ping_interval`. A Pong that misses `pong_timeout`, a write of which the peer takes no byte for `pong_timeout`, or a connection closed without a Close frame, ends the connection as `DisconnectReason::Lost`. A client that stops reading therefore does not hold its connection, its slot under `max_connections` or its hooks. `Bound::Unbounded` bounds neither the Pong nor the write.
 
 ## Shutdown
 
@@ -80,4 +89,4 @@ An upgrade request arriving once the drain has begun is refused 503. A connectio
 
 `examples/23-ws-gateway` pins the close frame: a drain delivers `(1001, "the server is shutting down")` to an idle connection, and the journal then reads `disconnected ada: Drain`.
 
-Both servers (the HTTP hand-off and `ulo-ws-hyper`) run the same drain, through the gateway table's `drain` and `close`. On the HTTP port the hand-off's drain and close are driven by the HTTP server's, since an upgraded connection has left the HTTP engine.
+Both servers (the HTTP hand-off and `ulo-ws-hyper`) run the same drain, through the gateway table's `drain` and `close`. Every server of an app shares one broadcast delivery, which runs until the last of the servers that started it has closed, so closing one server leaves broadcasts reaching the gateways of another. On the HTTP port the hand-off's drain and close are driven by the HTTP server's, since an upgraded connection has left the HTTP engine.

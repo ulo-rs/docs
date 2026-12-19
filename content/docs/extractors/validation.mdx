@@ -28,9 +28,9 @@ fn create(&self, Valid(Json(new)): Valid<Json<NewNote>>) -> Created<Json<Note>> 
 
 | Rule | Applies to |
 |------|------------|
-| `length(min = .., max = ..)` | either bound optional; counts characters for text and items for a collection |
+| `length(min = .., max = ..)` | either bound optional; counts characters for text and items for a collection; on an `Option` or `Option<Option<_>>` measures the value inside, and `None` passes |
 | `range(min = .., max = ..)` | numbers |
-| `email` | a shape check, not RFC 5322 |
+| `email` | a shape check, not RFC 5322; Unicode letters and digits pass as written; on an `Option<String>` or `Option<Option<String>>` checks the value inside, and `None` passes |
 
 Several rules may share one attribute. An unknown rule is a compile error naming the three. A violation's `field` is the name serde gives the field, with `rename` and `rename_all` applied. Nested structs and `flatten` are not followed.
 

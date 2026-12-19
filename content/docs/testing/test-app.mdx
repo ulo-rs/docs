@@ -57,7 +57,7 @@ let addr = served.addr();
 served.close().await.unwrap();
 ```
 
-`servers` is one server or a tuple, so a gRPC-only or WebSocket-only application tests itself with no HTTP crate. A broker RPC application binds no address: `addr()` panics for it and `addresses()` is empty. A smol test calls `ulo_runtime_smol::testing::start`, or passes a smol server to `TestServer::start_on(app, servers)` on a `TestApp` that carries a runtime.
+`servers` is one server or a tuple, so a gRPC-only or WebSocket-only application tests itself with no HTTP crate. A broker RPC application binds no address: `addr()` panics for it and `addresses()` is empty. A smol test calls `ulo_runtime_smol::testing::start`, or passes a smol server to `TestServer::start_on(app, servers)` on a `TestApp` that carries a runtime. `start` and `start_on` take anything that converts into a `TestApp`, so an app whose last call was an `override_*` starts as it stands, the override unscoped and so matching exactly one binding.
 
 ## Replacing a value or a factory
 

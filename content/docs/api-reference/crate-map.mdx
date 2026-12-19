@@ -5,7 +5,7 @@ description: Every crate in the workspace, grouped by role, with its features, M
 
 The workspace has 73 member crates besides the examples. 61 are published and 12 are test-only (`publish = false`). Of the published crates, 17 release together as the core under one tag and 44 are leaves. Every published member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.3`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
 
-The minimum supported Rust version is 1.88, set once in `[workspace.package]`. Five crates carry a higher floor because a dependency does: `ulo-http-salvo` 1.92, `ulo-graphql-async-graphql` 1.89, `ulo-db-diesel` 1.89, and `ulo-db-sqlx` and `ulo-db-seaorm` 1.94. Every other crate keeps 1.88.
+The minimum supported Rust version is 1.88, set once in `[workspace.package]`. Six published crates carry a higher floor because a dependency does: `ulo-http-salvo` 1.92, `ulo-graphql-async-graphql` 1.89, `ulo-db-diesel` 1.89, `ulo-http-rocket` 1.89 (rocket 0.5.4), and `ulo-db-sqlx` and `ulo-db-seaorm` 1.94. Every other published crate keeps 1.88. Two test-only crates set their own: `ulo-capability-table` 1.92 and `ulo-db-sqlx-smol-probe` 1.94.
 
 The columns:
 
@@ -96,7 +96,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | `ulo-http-salvo` | Runs an Ulo application inside a salvo server, nested under a path or as the catch-all | none | 1.92 | tokio-bound | `ulo`, `ulo-http` |
 | `ulo-http-poem` | Runs an Ulo application inside a poem server, nested under a path or as the fallback | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
 | `ulo-http-actix` | Runs an Ulo application inside an actix-web server, as a scope or the default service | `conformance-http2` | 1.88 | tokio-bound | `ulo`, `ulo-http` |
-| `ulo-http-rocket` | Runs an Ulo application inside a rocket server, mounted as catch-all routes | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
+| `ulo-http-rocket` | Runs an Ulo application inside a rocket server, mounted as catch-all routes | none | 1.89 | tokio-bound | `ulo`, `ulo-http` |
 
 ### RPC links
 
@@ -141,7 +141,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | --- | --- | --- | --- | --- | --- |
 | `ulo-conformance-support` | The harness pieces the Ulo conformance suites share | `tokio`, `smol` | 1.88 | runtime-free | `ulo`, `ulo-runtime-smol`, `ulo-runtime-tokio` |
 | `ulo-rpc-conformance` | The conformance suite every Ulo RPC link runs | `tokio`, `smol` | 1.88 | runtime-free | `ulo`, `ulo-conformance-support`, `ulo-rpc`, `ulo-transport` |
-| `ulo-http-conformance` | The embedding conformance suite every Ulo HTTP host runs | `tokio`, `smol`, `rocket` | 1.88 | runtime-neutral+http2 | `ulo`, `ulo-conformance-support`, `ulo-http`, `ulo-http-hyper`, `ulo-listener-smol`, `ulo-listener-tokio`, `ulo-runtime-smol`, `ulo-runtime-tokio`, `ulo-server-hyper`, `ulo-transport` |
+| `ulo-http-conformance` | The embedding conformance suite every Ulo HTTP host runs | `tokio`, `smol` | 1.88 | runtime-neutral+http2 | `ulo`, `ulo-conformance-support`, `ulo-http`, `ulo-http-hyper`, `ulo-listener-smol`, `ulo-listener-tokio`, `ulo-runtime-smol`, `ulo-runtime-tokio`, `ulo-server-hyper`, `ulo-transport` |
 | `ulo-ws-conformance` | The conformance suite every Ulo WebSocket server runs, ulo-ws-hyper's standalone server as the reference | none | 1.88 | runtime-free | `ulo`, `ulo-conformance-support`, `ulo-http`, `ulo-transport`, `ulo-ws` |
 | `ulo-db-conformance` | The conformance suite every Ulo database store runs | `tokio` | 1.88 | runtime-free | `ulo`, `ulo-config`, `ulo-conformance-support`, `ulo-db`, `ulo-health` |
 | `ulo-runtime-conformance` | The conformance suite every Ulo runtime runs | none | 1.88 | runtime-free | `ulo`, `ulo-transport` |

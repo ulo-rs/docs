@@ -33,17 +33,17 @@ pub enum StartupError {
     Wiring(WiringErrors),
     Connect { error: Box<ConnectError>, teardown: Vec<ShutdownFailure> },
     Configure(ConfigureErrors),
-    Bind { transport: TypeName, source: Redacted },
+    Bind { transport: TypeName, source: Redacted, teardown: Vec<ShutdownFailure> },
 }
 ```
 
-Returned by `wire`, `connect` and `listen`. `Bind` is a transport's own error, or the core's `RuntimeMissing`. `source.downcast_ref::<RuntimeMissing>()` tells a misconfigured app from a port already taken. `Connect` holds the walk's failure boxed in `error`, and `teardown` holds the failures the destroy hooks recorded while running for what had initialized, empty when they recorded none. A pattern binds `error` and matches `*error`, since stable Rust has no pattern through a `Box`. A bind that fails closes the transports already bound before it returns, so a refused app has no open sockets.
+Returned by `wire`, `connect` and `listen`. `Bind` is a transport's own error, or the core's `RuntimeMissing`; a `bind` that panics is `Bind` too, its `source` the panic's message. `source.downcast_ref::<RuntimeMissing>()` tells a misconfigured app from a port already taken. `Connect` holds the walk's failure boxed in `error`, and `teardown` holds the failures the destroy hooks recorded while running for what had initialized, empty when they recorded none. A pattern binds `error` and matches `*error`, since stable Rust has no pattern through a `Box`. A bind that fails closes the transports already bound before it returns, so a refused app has no open sockets. A failed `listen()`, refused by `RuntimeMissing`, a `prepare` or a `bind`, also runs the `OnModuleDestroy` hooks of what `connect` initialized, each under its bound and all under a `shutdown_timeout` cap, and records their failures in `Bind`'s `teardown` or in `ConfigureErrors::teardown()`. A failing close of an already-bound transport is bounded the same way and recorded there.
 
 ```rust
 pub fn is_permanent(error: &StartupError) -> bool;
 ```
 
-Whether retrying this start, with this configuration on this runtime, cannot succeed. `Wiring` is always permanent. `Connect` (read through `error` alone), `Configure` and `Bind` are permanent when a `Permanent` marker is found under them, and `Bind` carrying `RuntimeMissing` is permanent too. An integration marks a failure with `Err(Permanent::new(e).into())`. A readiness attempt whose error is permanent ends the check at once, with no further attempt and no backoff. A timeout, a refused connection and a port already taken are retryable. `main` uses `is_permanent` to tell a start worth retrying from one that is not.
+Whether retrying this start, with this configuration on this runtime, cannot succeed. `Wiring` is always permanent. `Connect` (read through `error` alone), `Configure` and `Bind` are permanent when a `Permanent` marker is found under them, and `Bind` carrying `RuntimeMissing` and `Connect` holding `ConnectError::TraceSource` are permanent too. An integration marks a failure with `Err(Permanent::new(e).into())`. `Permanent`'s `Display` writes the label `permanent failure` and none of the wrapped error's text, and `source()` answers the wrapped error, so a report that prints the chain still reaches it. A readiness attempt whose error is permanent ends the check at once, with no further attempt and no backoff. A timeout, a refused connection and a port already taken are retryable. `main` uses `is_permanent` to tell a start worth retrying from one that is not.
 
 ## Wiring errors
 
@@ -175,6 +175,8 @@ pub enum ConnectError {
     Readiness { key: KeyName, module: ModuleName, attempts: u32, reason: FailureReason },
     #[non_exhaustive]
     Hook { hook: HookKind, key: KeyName, reason: FailureReason },
+    #[non_exhaustive]
+    TraceSource { module: ModuleName, error: LookupError },
 }
 
 pub enum FailureReason {
@@ -192,7 +194,7 @@ pub enum Limit {
 }
 ```
 
-One `FailureReason` serves every place a hook, a construction, a readiness check or a transport's `close` can fail, so a timeout reads the same on all of them. `Skipped` is reachable at shutdown on `Hook` alone. `FailureReason` implements `Display` and `Debug`, not `Error`.
+One `FailureReason` serves every place a hook, a construction, a readiness check or a transport's `close` can fail, so a timeout reads the same on all of them. `Skipped` is reachable at shutdown on `Hook` alone. `FailureReason` implements `Display` and `Debug`, not `Error`. `TraceSource` is the root module's `dyn TraceSource` failing to read under `TraceMode::On` for a reason other than its construction (two exports answer it, or it is bound per execution); a source whose construction fails is `Construct`. It is permanent.
 
 | `Limit` | Meaning |
 | --- | --- |
@@ -259,14 +261,14 @@ pub enum ServeEnd {
 ```rust
 pub struct ConfigureErrors { /* .. */ }
 pub struct ConfigureError { pub transport: TypeName, pub source: Redacted }
-pub struct RuntimeMissing { pub transport: TypeName }
+pub struct RuntimeMissing { pub transport: TypeName, pub others: Vec<TypeName> }
 pub struct PreparePanicked { pub message: Redacted }
 pub struct PrepareError { /* .. */ }
 ```
 
 `listen()` calls `prepare` on every queued server and collects every failure into one `ConfigureErrors` before any server binds, so a configuration error is always reported before a port conflict. A controller or gateway whose transport has no bound server is refused as one more entry: ``the controller `C` of module M, registered at file:line, has `Http` handlers, and the app binds no `Http` server``. `AppBuilder::unserved::<T>()` passes the controllers of transport `T` for a binary that serves none, as when two binaries share one module set; `unserved::<Ws>()` passes gateways on the HTTP server's port and on their own port alike. An app that never calls `listen()` needs neither. A server whose failure names types answers a `PrepareError`, whose text the report writes with full paths where two names collide. A `PrepareError` lists `PrepareEntry` values, each naming the types involved, the line that declared the item and the route scopes concerned. A refusal of something that would never run carries an `Unreached` reason, read with `PrepareEntry::reason`: `NoRoute`, `HealthOnly { service }`, `EmptyScope`, `RawGateway` or `BackslashSegment`. A `prepare` that panics is caught and becomes that server's entry, with a `PreparePanicked` as its `source` (`` `prepare` panicked: message ``). The other servers still prepare and nothing binds.
 
-`RuntimeMissing` prints ``transport `T` is bound on an app with no `Runtime`; set one with `.runtime(..)`, which supplies the app's clock when none was given``. A `.timer(..)` alone does not satisfy it.
+`RuntimeMissing` prints ``transport `T` is bound on an app with no `Runtime`; set one with `.runtime(..)`, which supplies the app's clock when none was given``. From `listen()` it names every queued server's transport, the first in `transport` and each other once in `others`, and the text reads ``transports `A`, `B` are bound`` for more than one; `others` is empty from `AppHandle::mounted`. A `.timer(..)` alone does not satisfy it.
 
 ## Lookup, execution and construction
 
@@ -346,9 +348,9 @@ pub struct EndStream;
 pub fn is_panic(error: &BoxError) -> bool;
 ```
 
-A guard's `Ok(false)` reaches the error handlers as `GuardRejected` (``guard `G` refused the call``). A panic in a guard, an interceptor, a handler or an error handler is caught at its stage and travels as `PanicRecovered` (``the handler panicked: message``) through the interceptors around the handler and then to the error handlers. Unclaimed, a transport renders its own internal-error status. A panic while the container builds an enhancer or the controller inside a call is `LookupError::Construct { reason: Panicked(..) }`.
+A guard's `Ok(false)` reaches the error handlers as `GuardRejected` (``guard `G` refused the call``). `Display` writes the guard's path cut to its last segment; `{:#}` writes it whole, and the `guard` field always holds the full name. A panic in a guard, an interceptor, a handler or an error handler is caught at its stage and travels as `PanicRecovered` (``the handler panicked: message``) through the interceptors around the handler and then to the error handlers. Unclaimed, a transport renders its own internal-error status. A panic while the container builds an enhancer or the controller inside a call is `LookupError::Construct { reason: Panicked(..) }`.
 
-`is_panic` is true wherever a core error carries a caught panic: a `PanicRecovered`, a `LookupError::Construct` with `Panicked`, a `PreparePanicked`, a `ConnectError` whose reason is `Panicked`, bare or inside `LoadError` or `StartupError`. It follows a wrapper's chain to 32 levels. It takes `&BoxError`, which is what an error handler has. Against a `&dyn Error` it is E0277, and a caller with a bare `&dyn Error` writes `&*err`.
+`is_panic` is true wherever a core error carries a caught panic: a `PanicRecovered`, a `LookupError::Construct` with `Panicked`, a `PreparePanicked`, the panic's message in `StartupError::Bind`'s `source`, a `ConnectError` whose reason is `Panicked`, bare or inside `LoadError` or `StartupError`. It follows a wrapper's chain to 32 levels. It takes `&BoxError`, which is what an error handler has. Against a `&dyn Error` it is E0277, and a caller with a bare `&dyn Error` writes `&*err`.
 
 `EndStream` is the sentinel an error handler returns on the late path, after a stream has started, to end the stream cleanly as if it had returned `None`. An `Ok` from a handler on the late path is ignored and logged: it was written for the pre-stream case, and ending cleanly on it would tell the client the stream completed when it failed.
 
@@ -398,7 +400,7 @@ The macros raise `syn::Error`s spanned on the offending token and emit one asser
 | a field or parameter that is not an injection point | `FromContainer` bound | ``` `String` cannot be obtained from the container ```; write `Dep<String>` |
 | a provider that is not `Construct` | `Construct` bound | ``` `X` is not a type the container can construct ```; add `#[injectable]` or bind it with a factory |
 | `Ext` or `ExecutionRef` in a singleton | `AllowedIn<S>` | ``a `Singleton` type cannot read `Ext<T>` `` |
-| a hook on an execution-scoped or transient type | `Construct<Scope: HookCapable>` | `lifecycle hooks are only allowed on singletons` |
+| a hook on an execution-scoped or transient type | `Construct<Scope: HookCapable>` | ``lifecycle hooks are only allowed on singleton and `Auto` types`` |
 | an enhancer that lacks its role trait | `Guard<T>` and kin | ``` `X` is not a guard for `Rpc` ```; implement `Guard<Rpc>` |
 | `enhancer::<K>()` with a `K` that is not a role key | `Role` bound | ``` `dyn Plugin` is not a role key ```; the role keys are `AnyGuard<T>`, `AnyInterceptor<T>` and `AnyErrorHandler<T>` |
 | `.qualified::<Q>()` on an enhancer contribution | `Contribute<.., Enhancer>` has no `qualified` | E0599: no method named `qualified` found for struct `Contribute<..>` |

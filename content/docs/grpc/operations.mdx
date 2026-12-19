@@ -34,7 +34,7 @@ Over a limit, a call gets `UNAVAILABLE` ("the server is at its in-flight limit")
 ulo_grpc::Server::new("127.0.0.1:0").reflection(false).tls(Tls::from_pem(cert.cert_pem(), cert.key_pem()))
 ```
 
-This is from `crates/ulo-codegen-tests/tests/grpc_tls.rs`. `Tls::from_pem_files(cert, key)` reads files instead. The bound address is marked secure and a plaintext client does not reach a handler. A certificate or key that does not load is a startup error that keeps its `TlsError` cause. `Tls::from_pem` builds a server config that asks no client for a certificate. A config built with `Tls::from_config(Arc<ServerConfig>)` and a client certificate verifier makes the verified chain reach the call: a guard reads it with `cx.tls().and_then(|tls| tls.peer_certificates.as_ref())`, where `GrpcCx::tls()` returns `Option<&TlsInfo>` (ALPN protocol, SNI name and the chain, `None` over plaintext) and `PeerCertificates` has `leaf()` and `iter()`. A pre-dispatch entry reads the same `TlsInfo` in its request's `conn.tls`. The chain is read off the TLS session and never off the call's metadata, which any client can write. A client's side is [`ClientTls`](/docs/grpc/client).
+This is from `crates/ulo-codegen-tests/tests/grpc_tls.rs`. `Tls::from_pem_files(cert, key)` reads files instead. The bound address is marked secure and a plaintext client does not reach a handler. A certificate or key that does not load is a startup error that keeps its `TlsError` cause. An inherited socket is held by one listener at a time and returns to the activation table when that listener drops. `Tls::from_pem` builds a server config that asks no client for a certificate. A config built with `Tls::from_config(Arc<ServerConfig>)` and a client certificate verifier makes the verified chain reach the call: a guard reads it with `cx.tls().and_then(|tls| tls.peer_certificates.as_ref())`, where `GrpcCx::tls()` returns `Option<&TlsInfo>` (ALPN protocol, SNI name and the chain, `None` over plaintext) and `PeerCertificates` has `leaf()` and `iter()`. A pre-dispatch entry reads the same `TlsInfo` in its request's `conn.tls`. The chain is read off the TLS session and never off the call's metadata, which any client can write. A client's side is [`ClientTls`](/docs/grpc/client).
 
 ## Reflection
 
@@ -56,7 +56,7 @@ Reflection lists every service and method. Scoped pre-dispatch entries whose sco
 
 ## Health
 
-`grpc.health.v1` answers without any setup. The server reports `SERVING` for every service its handlers name once it has bound, and `NOT_SERVING` for each of them and for the overall status `""` from the start of the drain, before the GOAWAY, so a client polling health stops sending first. A service no handler names answers `NOT_FOUND` to `Check`.
+`grpc.health.v1` answers without any setup. The overall status `""` reads `SERVING` from the start, and the server never writes it at bind. The server writes `SERVING` for every service its handlers name once it has bound, to a service nothing has written yet, so a status the application set before `listen()` stands. From the start of the drain, before the GOAWAY, the server writes `NOT_SERVING` for each of them and for `""`, so a client polling health stops sending first. A service no handler names and nothing has written answers `NOT_FOUND` to `Check`.
 
 To set a status per service, import `GrpcHealth::module()` and inject `Dep<GrpcHealth>`:
 
@@ -65,16 +65,16 @@ let health = app.handle.get::<GrpcHealth>().await?;
 health.set_named(VAULT, ServingStatus::NotServing).await;
 ```
 
-From `crates/ulo-codegen-tests/tests/builtins.rs`. `set::<S>(status)` takes a tonic service type, `status(name)` reads a status back.
+From `crates/ulo-codegen-tests/tests/builtins.rs`. `set_named` takes the service's fully qualified proto name, `users.v1.UserService`, or `""` for the overall status. A write before `listen()`, from an init hook, stands through bind, so a service can start `NOT_SERVING` and turn `SERVING` when the application says so. After that the last write to a name wins, and the drain's `NOT_SERVING` is written over whatever the application wrote. A write that leaves a status unchanged sends nothing, so a `Watch` subscriber receives one message per change. `status(name)` reads a status back.
 
-`ulo-health-grpc` writes the overall status `""` from the application's readiness: `NOT_SERVING` at shutdown and whenever a health check is down, `SERVING` otherwise.
+`ulo-health-grpc` writes the overall status `""` from the application's readiness: `NOT_SERVING` at shutdown and whenever a health check is down, `SERVING` otherwise. Until its first evaluation answers, `""` reads `SERVING`. The server writes `""` only at the drain, so the bridge's writes are not overwritten at bind.
 
 ```rust
 m.import(ulo_health::HealthModule::new());
 m.import(ulo_health_grpc::HealthGrpc::new());
 ```
 
-It re-evaluates every 5 seconds, since gRPC's `Check` reads a stored status. `HealthGrpc::new().interval(Bound)` changes that. `Bound::Unbounded` leaves statuses changing at lifecycle transitions only. Readiness checks are covered on [Health checks](/docs/techniques/health).
+It re-evaluates every 5 seconds, measured on the app's timer from the end of one evaluation, since gRPC's `Check` reads a stored status. `HealthGrpc::new().interval(Bound)` changes that. `Bound::Unbounded` evaluates once at startup and leaves `""` to the `NOT_SERVING` the bridge writes at shutdown, before the drain. `Bound::After(Duration::ZERO)` fails `wire()` with `ZeroInterval`. An app runs one bridge: `HealthGrpc` imported from several modules is one module, and two imports whose intervals differ fail `wire()` with `WiringError::DifferingSettings`. `Bound::Default` and `Bound::After(Duration::from_secs(5))` are one interval. Readiness checks are covered on [Health checks](/docs/techniques/health).
 
 Health is never subject to a scoped pre-dispatch entry: Kubernetes' gRPC probe and load balancers call it without credentials. `Watch` on a name nothing has written answers `NOT_FOUND` and ends, where the specification streams `SERVICE_UNKNOWN`. This is tonic-health's behaviour. The Kubernetes probe sends `Check`.
 

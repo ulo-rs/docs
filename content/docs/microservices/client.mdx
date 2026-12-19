@@ -33,7 +33,7 @@ pub struct GatewayModule {
 }
 ```
 
-The app must have a runtime: the client spawns its tasks on the app's runtime and times its calls with the app's timer. The module's destroy hook closes the link when the app closes. A link that can never connect, such as a tokio link built outside a tokio runtime, fails `connect` with `UnusableLink` naming `.with_handle(..)`.
+The app must have a runtime: the client spawns its tasks on the app's runtime and times its calls with the app's timer. The module's destroy hook closes the link when the app closes. A link that can never connect, such as a tokio link built outside a tokio runtime or one whose URL does not parse, fails `connect` with `UnusableLink`, which names `.with_handle(..)` for the runtime case.
 
 Module settings:
 
@@ -78,7 +78,7 @@ client.request::<_, usize>("calc.clear", &()).header("x-role", "admin").await
 
 Some headers are the client's:
 
-- `deadline-ms` carries the remaining time. A caller that sets it with `.header` fails the call when it is awaited, before connecting, with `BadRequest` and the reason `reserved_header`.
+- `deadline-ms` carries the remaining time. A caller that sets it with `.header` fails the call when it is awaited, before connecting, with `BadRequest` and the reason `reserved_header`. Reserved names are matched without regard to case, so `Deadline-Ms` is refused the same way, and a server reads `Deadline-Ms` as the call's deadline.
 - On a call made `.within` an execution that carries a trace context, `traceparent` is written from that context and a caller-set `traceparent` is refused the same way. Outside such a call it is an ordinary header.
 
 ## Errors
@@ -90,14 +90,18 @@ Every failure is an `RpcError` with `kind()`, `message()`, `details()` and `reas
 | no one is listening (see [Links](/docs/microservices/links)) | `Unavailable` | `pattern_unhandled` or `no_destination` |
 | connection lost, or a broker refused | `Unavailable` | |
 | the client's timeout passed | `Timeout` | |
+| a zero timeout, deadline or idle timeout on a call | `BadRequest` | `zero_timeout` |
+| a reserved header set with `.header` | `BadRequest` | `reserved_header` |
+| a `deadline-ms` the server cannot read | `BadRequest` | `bad_deadline` |
+| a handler that answered a stream where it declares one reply | `Internal` | `shape_mismatch` |
 | payload over the link's frame limit | `BadRequest` | `payload_too_large` |
-| a reply item over `max_queued_bytes` on its own, or a server's refusal of an item over its own bound or of a TCP frame over its `max_frame` | `BadRequest` | `payload_too_large` |
+| a reply item over `max_queued_bytes` on its own, a server's refusal of an item over its own bound or of a TCP frame over its `max_frame`, or a TCP reply frame over the client's `max_frame` | `BadRequest` | `payload_too_large` |
 | an exchange name, routing key or header name the link cannot carry (RabbitMQ's 255-byte limit), or a Kafka pattern over 249 bytes | `BadRequest` | `name_too_long` |
 | `stream`, `send_stream` or `duplex` on a link whose shapes omit it (UDP) | `Unimplemented` | `shape_unsupported` |
 | a `Bytes` payload on a JSON link: a request, a streamed request item or a reply type | `BadRequest` | `binary_unsupported` |
 | a reply stream the caller read too slowly | `Unavailable` | `overflow` |
 | a link that did not connect within its `connect_within` (NATS, Redis, MQTT, RabbitMQ; a Kafka client's connect is not bounded by it) | `Unavailable` | `connect_timed_out` |
-| a pattern the link cannot carry (Kafka: a character outside ASCII letters, digits, `.`, `_`, `-`, or `.` or `..` alone) | `BadRequest` | `name_invalid` |
+| a pattern the link cannot carry (Kafka: a character outside ASCII letters, digits, `.`, `_`, `-`, or `.` or `..` alone; MQTT: `+` or `#`) | `BadRequest` | `name_invalid` |
 | a call on a client that was closed | `Unavailable` | `client_closed` |
 | a link misconfiguration found at connect, such as `mqtts://` with no usable root certificates | `Internal` | `misconfigured_link` |
 | the app's runtime has shut down | `Unavailable` | `runtime_shut_down` |

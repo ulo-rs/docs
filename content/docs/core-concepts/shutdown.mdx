@@ -29,6 +29,8 @@ The winner's `Signal` is the one `BeforeApplicationShutdown` and `OnApplicationS
 
 Lazily loaded modules are torn down before the base graph, latest load first.
 
+A step counts as done once it has completed. If the future running a shutdown is dropped mid-step, a later `close` resumes from that step: what completed does not run again, and a hook, `drain` or `close` the drop cut runs again, with the same drain token. A destroy hook can therefore run twice after a drop. A call to `drain` on a server whose `drain` future had not completed, or to `close` on one whose `close` had not ended, is repeated the same way.
+
 | Phase | New executions | Singleton lookups | `load` |
 | --- | --- | --- | --- |
 | Running | allowed | allowed | allowed |

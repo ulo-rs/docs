@@ -62,7 +62,7 @@ Mod::<A>::new(|m| {
 
 ### No shadowing
 
-A key a module binds and also sees through an import is ambiguous. One binding reached by two routes is one source. Two different bindings under one key visible to the same module are an `Ambiguous` error that names every source module and the line where each exported it.
+A key a module binds and also sees through an import or a global export is ambiguous: the module's own binding does not shadow it. One binding reached by two routes is one source. Two different bindings under one key visible to the same module are an `Ambiguous` error that names every source module and the line where each exported it.
 
 ### Lookups outside a module
 

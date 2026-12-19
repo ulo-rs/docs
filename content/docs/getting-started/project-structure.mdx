@@ -20,7 +20,7 @@ my-app/
     └── controller.rs   the transport's handlers
 ```
 
-With `--transport ws` the handler file is `src/gateway.rs`. With `--db` the project also has `src/database.rs`, a service that injects the database client. A gRPC project adds `build.rs` and `proto/greeter.proto`.
+With `--transport ws` the handler file is `src/gateway.rs`. With `--db` the project also has `src/database.rs`, a service that injects the database client. `--db` also adds a `[database]` section to `config/app.toml`. `--db diesel-postgres` writes its URL with `?sslmode=disable`, because `ulo-db-diesel` refuses a Postgres URL that does not name it. A gRPC project adds `build.rs` and `proto/greeter.proto`.
 
 Every file with logic carries a test, and the test in `src/app.rs` wires the whole application. `cargo test` therefore checks the module graph without starting a server or a database.
 

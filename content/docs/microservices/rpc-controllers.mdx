@@ -106,7 +106,7 @@ let error = client.request::<_, i64>("calc.divide", &Divide { dividend: 1, divis
 assert_eq!((error.kind(), error.message()), (ErrorKind::Unprocessable, "the divisor is zero"));
 ```
 
-An error that is not `Classify` and is not recognised by the framework is answered `internal` with the message withheld. The kind word in `#[classify(..)]` is the wire name:
+An error that is not `Classify` and is not recognised by the framework, but converts into `BoxError`, is answered `internal` with the message withheld. A handler returning `Result<V, E>` whose `E` converts into neither `CallError` nor `BoxError`, such as a type that is only `Serialize` or an `Error` that is not `Send + Sync`, does not compile: rustc reports ``the `Err` type `E` of this handler's `Result` is not an error a reply can carry``. The kind word in `#[classify(..)]` is the wire name:
 
 | `ErrorKind` | Wire `kind` and `#[classify(..)]` word |
 | --- | --- |

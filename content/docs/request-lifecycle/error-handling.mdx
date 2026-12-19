@@ -33,7 +33,7 @@ fn find(&self, Path(id): Path<u32>) -> Found {
 }
 ```
 
-A handler returns `Result<V, E>` for any `E` that is `Classify` or converts into a `CallError`, and the error reaches the error handlers. The spelling of the return type decides nothing. An alias works the same: the `Found` above is `type Found = Result<Json<Note>, NoteNotFound>`.
+A handler returns `Result<V, E>` for any `E` that converts into a `CallError`, as a `Classify` error does, or into a `BoxError`, as an `Error + Send + Sync + 'static` does, and the error reaches the error handlers. Any other `E`, such as a type that is only `Serialize`, fails to compile on HTTP, RPC and WebSocket, the error naming the `Err` type as "not an error a reply can carry". The spelling of the return type decides nothing. An alias works the same: the `Found` above is `type Found = Result<Json<Note>, NoteNotFound>`.
 
 On an enum the attribute goes on each variant, or on the enum as the default for variants without one. A variant with no kind is a compile error.
 

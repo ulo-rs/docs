@@ -35,7 +35,7 @@ The generated `main` is a plain `fn main` that loads the configuration and calls
 
 | Transport | Serves | Health |
 | --- | --- | --- |
-| `http` | HTTP/1.1 and HTTP/2 on hyper | `/health/live`, `/health/ready`, `/health/started` |
+| `http` | HTTP/1.1 on hyper | `/health/live`, `/health/ready`, `/health/started` |
 | `ws` | A WebSocket gateway on the HTTP server's port | The same HTTP probes |
 | `grpc` | gRPC from `proto/greeter.proto` | `grpc.health.v1` |
 | `rpc-tcp`, `rpc-udp` | RPC over TCP or UDP | None |
@@ -69,7 +69,7 @@ Environment variables named `APP_<SECTION>__<KEY>` override the file: `APP_SERVE
 | `mongodb` | `mongodb::Client` | 1.88 |
 | `redis` | `redis::aio::ConnectionManager` | 1.88 |
 
-The generated manifest states the Rust version the combination needs. Migrations are not generated; each store module takes them through `.migrate(..)`. See [Database](/docs/database).
+`diesel-postgres` writes `?sslmode=disable` into the generated URL: `ulo-db-diesel` negotiates no TLS and refuses a Postgres URL that names another `sslmode` or none. The generated manifest states the Rust version the combination needs. Migrations are not generated; each store module takes them through `.migrate(..)`. See [Database](/docs/database).
 
 ## ulo generate
 

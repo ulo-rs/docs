@@ -35,7 +35,7 @@ Test and conformance flags, which an application leaves off:
 | --- | --- | --- |
 | `ulo-ws`, `ulo-rpc`, `ulo-ws-hyper`, `ulo-rpc-nats`, `ulo-rpc-redis`, `ulo-rpc-rabbitmq`, `ulo-rpc-mqtt`, `ulo-rpc-kafka` | `conformance-probe` | Exposes the counters the conformance suites read. Its items are `#[doc(hidden)]` and outside the crates' semver promise. Enabled by the suites. |
 | `ulo-conformance-support`, `ulo-rpc-conformance` | `tokio`, `smol` | The runtime half of a suite run on tokio (`OnTokio`) or on smol (`OnSmol`). The suite names no runtime until one is chosen. |
-| `ulo-http-conformance` | `tokio`, `smol`, `rocket` | The harness half of the HTTP suite run on tokio or smol, and the rocket host's scenarios. |
+| `ulo-http-conformance` | `tokio`, `smol` | The harness half of the HTTP suite run on tokio or smol. |
 | `ulo-db-conformance` | `tokio` | The tokio harness of the database suite. |
 | `ulo-http-actix` | `conformance-http2` | Turns on `actix-web/http2` for the conformance suite. |
 | `ulo-rpc-*` brokers, `ulo-ws-redis`, `ulo-db-*` | `integration` | Compiles the tests that need a running broker or database. A plain `cargo test` on those crates reports `0 passed`, because the test target compiles to nothing. |

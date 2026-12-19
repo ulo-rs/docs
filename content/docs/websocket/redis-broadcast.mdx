@@ -75,7 +75,8 @@ The frame travels between processes as JSON, `{"event","data"}`, whatever the ga
 
 ## Guarantees
 
-- Delivery is best effort, ordered per sender within one process.
+- Delivery is best effort. The broadcasts one task emits, each awaited before the next, reach each process in the order emitted.
+- A broadcast published while a process's subscription is reconnecting is lost to that process.
 - A broadcast published before another process's subscription is in place is lost. `listen()` returns once Redis has confirmed this process's own subscription, so a broadcast published after `listen()` reaches this process's members as well as the others'.
 - A lost subscription reconnects after one second.
 

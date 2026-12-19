@@ -194,7 +194,7 @@ fn main() -> Result<(), ulo::BoxError> {
 }
 ```
 
-`ServerOn::<SmolListener>` is the hyper server over the smol listener. `ulo_runtime_smol::run` serves on an executor it builds, with the same signal handling as the tokio `run`. An application that writes the phases itself uses `Smol::block_on` and `ulo_runtime_smol::shutdown_signal()`. Nothing in the application runs on tokio's runtime; hyper pulls in only tokio's synchronisation primitives.
+`ServerOn::<SmolListener>` is the hyper server over the smol listener. `ulo_runtime_smol::run` serves on an executor it builds, with the same signal handling as the tokio `run`. An application that writes the phases itself uses `Smol::block_on`, which answers an `io::Result` (an `Err` when the operating system refuses a worker thread), and `ulo_runtime_smol::shutdown_signal()`. Nothing in the application runs on tokio's runtime; hyper pulls in only tokio's synchronisation primitives.
 
 ## Next
 

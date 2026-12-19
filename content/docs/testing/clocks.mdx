@@ -108,6 +108,6 @@ assert_eq!((report.abandoned, report.terminal_skipped), (1, 0));
 assert_eq!(clock.elapsed(), DRAIN);
 ```
 
-`start_on` and `advancing` are helpers in `examples/support`. `start_on` here takes an `AppBuilder` and a clock, and is not `ulo::testing::TestServer::start_on(app, servers)`, which takes a `TestApp` and the servers to bind. A test outside the examples workspace reaches the same result with `ulo_runtime_tokio::testing::start(TestApp::of(AppModule).timer(clock), server)`, which leaves a given clock as the app's clock.
+`start_on` and `advancing` are helpers in `examples/support`. `start_on` here takes an `AppBuilder` and a clock, and is not `ulo::testing::TestServer::start_on(app, servers)`, which takes an `impl Into<TestApp>` and the servers to bind. A test outside the examples workspace reaches the same result with `ulo_runtime_tokio::testing::start(TestApp::of(AppModule).timer(clock), server)`, which leaves a given clock as the app's clock.
 
 When the held request is released inside the window instead, the drain ends with the last request and `clock.elapsed()` is still zero.

@@ -5,7 +5,7 @@ description: The lifecycle a module writes for a client no store module covers, 
 
 The store modules cover five databases. Everything else a service talks to (Stripe, an AWS service, a legacy SOAP endpoint) is a client the application builds. It still needs the same four things: construction that can fail the start, a bounded wait for the peer, a place to close, and no secret in an error. A plain module writes these on the binding it contributes. For an SDK client with the same shape, see [Object storage](/docs/recipes/object-storage).
 
-Versions compiled with: `reqwest` 0.13.5, `quick-xml` 0.42.0, `ulo` 0.1.0-alpha.3.
+Versions compiled with: `reqwest` 0.13.5, `quick-xml` 0.42.0, the `ulo` repository at `536e732f`. The mock-server rows under What ran were run against `ulo` 0.1.0-alpha.3; the row with nothing listening was run again at `536e732f`.
 
 ## The lifecycle you write
 
@@ -20,7 +20,7 @@ A module that needs hooks implements `Module` and calls them on the `ModuleDef`,
 | `.attempt_timeout(d)` | Bounds one attempt. A timed-out attempt is retried like one that returned `Err`. |
 | `.timeout(d)` | Bounds the whole check. |
 | `.on_destroy(hook)` | Runs after the drain, in reverse connect order. |
-| `.on_init`, `.before_shutdown`, `.on_shutdown` | The other hooks on the same handle. |
+| `.on_init`, `.on_bootstrap`, `.before_shutdown`, `.on_shutdown` | The other hooks on the same handle. `.on_bootstrap` runs after every init hook. |
 
 A check that writes no bound takes the app's `construct_timeout` as its attempt bound when a `Timer` exists, so a ping to a host that drops packets reaches its retries.
 
@@ -288,7 +288,7 @@ readiness check of `SoapClient` in SoapModule failed after 3 attempts: the SOAP 
 
 ## Failure modes
 
-**Hooks need a singleton.** `.ready(..)` and the hook methods exist on singleton handles only. On an execution-scoped or transient handle they do not compile.
+**Hooks need a singleton or `Auto` binding.** `.ready(..)` and the hook methods exist on singleton handles and on `Auto` handles (`m.with(..)`, `m.provide::<T>()` of a type with no scope written). On an execution-scoped or transient handle they do not compile. An `Auto` binding that the wiring infers per-execution is refused at `wire()`.
 
 **A check that reads the network blocks the start.** Three attempts a second apart against a dead host cost two seconds here. A client whose peer may be down at start drops `.ready(..)`, and its first call reports the failure.
 

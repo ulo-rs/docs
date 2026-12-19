@@ -13,9 +13,9 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_mqtt::Mqtt::url("mqtt://broker:1883")));
 
 | Method | Effect |
 | --- | --- |
-| `Mqtt::url(url)` | `mqtt://` or `mqtts://` |
-| `qos(QoS)` | `QoS::AtMostOnce`, `QoS::AtLeastOnce` (default) or `QoS::ExactlyOnce` |
-| `group(name)` | the shared-subscription group. Defaults to the application's root module's full type path |
+| `Mqtt::url(url)` | `mqtt://` or `mqtts://`; `tcp://` reads as `mqtt://` and `ssl://` as `mqtts://`. The port defaults to 1883 or 8883 by scheme, and an IPv6 host is bracketed. A user and password before the host, `mqtt://user:password@host`, are sent in the CONNECT percent-decoded, so `/`, `?`, `#`, `:` and `@` in a password are written `%2F`, `%3F`, `%23`, `%3A` and `%40`, and `%` is written `%25`. A path, query or fragment is ignored. A url that does not parse is refused where the link is taken: a server's `listen` fails, and `RpcClient::new` answers `UnusableLink` |
+| `qos(QoS)` | `QoS::AtMostOnce`, `QoS::AtLeastOnce` (default) or `QoS::ExactlyOnce`, used by every publish and subscription on both sides |
+| `group(name)` | the shared-subscription group. Defaults to the application's root module's full type path. A server refuses an empty name or one holding `/`, `+` or `#`; in the default each of those characters and white space is written `_` |
 | `connect_within(Duration)` | how long the link waits for the broker, 30 seconds unset: a server's `listen`, from the connection to the SUBACK of every subscription, and a client's connect, to the SUBACK of its reply topic. A wait that runs out fails `ConnectTimedOut`, which a client's call reports as `unavailable` with the reason `connect_timed_out`. The handshake is abandoned with the wait, so no SUBSCRIBE follows it. A zero bound is refused |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
@@ -25,12 +25,19 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_mqtt::Mqtt::url("mqtt://broker:1883")));
 - **Competing consumers.** A server subscribes through `$share/<group>/<topic>`. A CONNACK that announces no shared-subscription support fails the server's start, naming the setting, when a pattern reaches one instance, as every request and every event left at the default does. A server whose patterns are all events declared `every_instance` starts. The refusal is tested against a scripted broker whose CONNACK announces no shared subscriptions. Mosquitto 2.0.18, the conformance suite's broker, supports them.
 - **Events.** An event left at the default goes through the shared subscription and is handled by one instance. An event declared `#[ulo_rpc::event("pattern", every_instance)]` is subscribed through the plain topic filter and reaches every instance.
 - **Misses.** A PUBACK or PUBREC with reason code 0x10 ("No matching subscribers") maps to `unavailable` with the reason `no_destination`, at QoS 1 and 2. At QoS 0 nothing is acknowledged, so the caller sees its own `Timeout`.
-- **Frame limit.** The maximum packet size from the broker's CONNACK.
+- **Frame limit.** The maximum packet size from the broker's CONNACK. The client refuses a larger request, event or streamed item before publishing it, as `BadRequest` with the reason `payload_too_large`.
+- **Acknowledgement.** rumqttc acknowledges a publish as it reads it, before the handler runs. A server process that dies while handling a request leaves its caller to its own `Timeout`.
+- **Wildcards.** A server routes by the exact topic. A handler pattern holding `+` or `#` subscribes to every topic it matches, and a request on any topic other than the pattern as written is answered `unavailable` with the reason `pattern_unhandled` unless a global error handler claims it. A client call, event or stream on a pattern holding `+` or `#` is refused before it is published, as `BadRequest` with the reason `name_invalid`.
 - **In-flight limit.** Work over `max_inflight` (1,024 unset) is refused `unavailable` with a `RetryAfter` detail, as on TCP, UDP, NATS and Redis, and is not held at the broker. Both sides announce a Receive Maximum of 65,535. Mosquitto applies its own `max_inflight_messages` (20 unset) otherwise.
-- **Lost connection.** A call waiting when the client's connection drops fails `Unavailable`, since a clean session loses what reached the reply topic meanwhile.
+- **Lost connection.** Every connection starts a clean session. A server's connection reconnects with no limit on attempts, half a second after each failure, and subscribes again to the control topic and, unless draining, to its patterns. A call waiting when the client's connection drops fails `Unavailable`, since a clean session loses what reached the reply topic meanwhile, and the next call opens a new connection under a new client id. The first connection is not retried: a server's `listen` fails when the broker refuses or cannot be reached, and a client's call fails `Unavailable`.
 - **TLS.** `mqtts://` trusts the platform's root certificates, read once per link. A store that cannot be read or holds no root fails a server's `bind`, and each client call fails `Internal` with the reason `misconfigured_link`.
 - **Streams.** A streamed request opens with the user property `ulo-t: open` and is answered `ulo-t: opened`. Items, end and `cancel` travel on `ulo/rpc/control`, which every instance subscribes to outside the shared subscription.
 - **Drain.** The server unsubscribes and returns once the broker has acknowledged each UNSUBSCRIBE. A request can still be lost at shutdown if more requests are outstanding to the instance than the broker's flow control allows. Its caller then sees its own `Timeout`.
+- **Close.** A server's `close` answers each call it still holds `unavailable` with the shutdown phrase ahead of its DISCONNECT and drops a reply sent after it. On either side the connection is kept for up to two seconds after `close`, reading until the broker closes it, so the socket does not reset with the broker's packets unread.
+
+## What the broker needs
+
+MQTT 5, and shared subscriptions for a server with any pattern that reaches one instance. A server's connection subscribes to `$share/<group>/<pattern>` or `<pattern>` per handler and to `ulo/rpc/control`, and publishes to the callers' reply topics. A client's connection publishes to the patterns' topics and `ulo/rpc/control` and subscribes to `ulo/rpc/reply/<client-id>`. Each connection's client id is `ulo-` and 16 hexadecimal characters.
 
 ## Mosquitto and held work
 

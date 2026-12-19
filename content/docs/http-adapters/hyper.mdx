@@ -18,7 +18,7 @@ app.bind(Server::new("127.0.0.1:3000"))
 `Server::new` takes text (`"0.0.0.0:8080"`), a `SocketAddr` or an `ulo_net::Endpoint`. Text is parsed when the app listens, so `main` carries no `?` for it. `.endpoint(..)` adds more endpoints to the same server.
 
 - Port 0 binds a port the OS chooses. `app.addresses()` reports it after `listen`.
-- `Endpoint::inherited("http")` and `Endpoint::inherited_index(0)` adopt a socket passed by a supervisor through `LISTEN_FDS`, matched by `LISTEN_FDNAMES` for the named form. The descriptor is accepted only when `LISTEN_PID` equals the process ID, and it must be a listening stream socket.
+- `Endpoint::inherited("http")` and `Endpoint::inherited_index(0)` adopt a socket passed by a supervisor through `LISTEN_FDS`, matched by `LISTEN_FDNAMES` for the named form. The descriptor is accepted only when `LISTEN_PID` equals the process ID, and it must be a listening stream socket. An inherited socket stays in the process's activation table and is held by one listener at a time: a second bind of it is refused while the first listener lives and succeeds once it drops.
 - A server that binds several endpoints is all-or-nothing: if one fails to bind, the ones already open are closed.
 
 ## Settings
@@ -28,7 +28,7 @@ Each setting is a builder method on the server. Defaults are read from `ulo-http
 | Method | Default | Effect |
 | --- | --- | --- |
 | `tls(Tls)` | none | HTTPS on every endpoint. See [TLS](/docs/http-adapters/tls). |
-| `max_body(bytes)` | 2 MiB | Request body cap of a route without `#[meta(MaxBody(..))]`. |
+| `max_body(bytes)` | 2 MiB | Request body cap of a route without `#[meta(MaxBody(..))]`. It holds every read of the body, a guard's `HttpCx::take_body` and a middleware's included. A pre-dispatch entry before routing reads under the largest limit any route declares, or this one when it is larger. |
 | `max_inflight(Count)` | 1,024 requests | Over it a request is answered 503 with `Retry-After`, and the refusal is counted into the shed log below. |
 | `shed_retry_after(Duration)` | 1 second | The `Retry-After` of a shed or draining refusal. |
 | `max_concurrent_streams(Count)` | hyper's own | HTTP/2 `SETTINGS_MAX_CONCURRENT_STREAMS` per connection. |
@@ -81,14 +81,16 @@ A request refused over `max_inflight` opens no span, so it is counted into a log
 
 ## Limits and quirks
 
-`ulo-http-hyper` declares no limits: ports, TLS, h2c, inherited sockets and per-request upgrades all work. Three behaviours are specific to it:
+`ulo-http-hyper` declares no limits: ports, TLS, h2c, inherited sockets and per-request upgrades all work. Five behaviours are specific to it:
 
+- **ALPN decides the protocol on TLS.** `h2` is served as HTTP/2 and `http/1.1`, or no protocol, as HTTP/1.1, whatever the client sends first. A client that then speaks the other protocol has its connection closed with no request reaching the app. A plain connection is HTTP/1.1, or either by its first bytes when `h2c(true)` is set.
 - `header_timeout` is hyper's HTTP/1.1 header-read timeout. An HTTP/2 connection has no head-read clock.
 - `max_concurrent_streams` at `Count::Default` sends hyper's own value, which hyper does not hold stable between releases.
+- HTTP/3, h2c through an HTTP/1.1 `Upgrade: h2c` request and WebSocket over HTTP/2 (RFC 8441) are not served. h2c is prior knowledge only.
 - `Bound::Unbounded` on `header_timeout` or `handshake_timeout` lets a peer hold a connection open until the drain's deadline.
 
 ## Shutdown
 
-At the drain the server stops accepting, sends HTTP/2 GOAWAY, closes idle HTTP/1.1 keep-alive connections and marks busy ones `Connection: close` on their next response. SSE handlers see `draining()` and end their streams. A request that still arrives after the drain began is answered 503 with `Retry-After` and `Connection: close`, and the pre-dispatch stage does not run for it. The window is `AppBuilder::drain_timeout`, ten seconds unset.
+At the drain the server stops accepting, sends HTTP/2 GOAWAY, closes idle HTTP/1.1 keep-alive connections and marks busy ones `Connection: close` on their next response. SSE handlers see `draining()` and end their streams. A request that still arrives after the drain began is answered 503 with `Retry-After` and `Connection: close`, and the pre-dispatch stage does not run for it. The window is `AppBuilder::drain_timeout`, ten seconds unset. At `close`, the connections the drain left are given 500 ms to write the answers of the calls the drain abandoned, then aborted.
 
 A peer that closes the connection or resets the stream cancels the execution with `Disconnected`, before the response's head is produced as well as before its body ends.

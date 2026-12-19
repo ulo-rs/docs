@@ -54,6 +54,7 @@ pub trait FromCall<T: Transport>: Sized + Send + 'static {
     const CONSUMES_BODY: bool = false;
     fn dependencies(_d: &mut Dependencies) {}
     fn notes(_notes: &mut ParamNotes) {}
+    fn from_call_optional(cx: &T::Cx) -> impl Future<Output = Result<Option<Self>, ExtractError>> + Send { /* .. */ }
     fn from_call(cx: &T::Cx) -> impl Future<Output = Result<Self, ExtractError>> + Send;
 }
 ```
@@ -71,7 +72,7 @@ Return the `ExtractError` variant that says what went wrong. The variant decides
 
 Every variant but `Dependency` classifies as `BadRequest`, `Unprocessable`, `Internal`, `Unavailable` or `Cancelled`, so none of them is a 401, 403 or 404. `Dependency` takes the kind of the lookup error it holds. An extractor that must fail with one of those reads a container type whose constructor returns a `CallError` of that kind, bare as the handler's parameter, or through `cx.exec()` inside `from_call` with the type declared in `dependencies`, returning its lookup error as `ExtractError::dependency(param, error)`.
 
-`Option<Caller>` is `None` for `Missing` and `HostMissing` only. A `Malformed` value still fails, since the value is present.
+`Option<Caller>` is `None` for `Missing` and `HostMissing` only. A `Malformed` value still fails, since the value is present. That is the default of `from_call_optional`, which is how `Option<Self>` extracts. An extractor whose bare form reads absent input as a value overrides it to say what absent means, as HTTP's `Bytes` answers `None` for an empty body. An extractor built on another calls the inner one's `from_call_optional`, as `Valid<P>` does.
 
 ## Other parameter types
 

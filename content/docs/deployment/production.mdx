@@ -33,7 +33,7 @@ use ulo_http_hyper::Server;
 .bind(Server::new("0.0.0.0:8080"))
 ```
 
-`listen()` prepares every server first, then acquires the sockets. Every server's configuration problem (a bad address, a TLS key that does not match its certificate) is reported together as one `StartupError`, before any port conflict can be. If any server fails to bind, the ones already bound are closed and the application does not serve.
+`listen()` prepares every server first, then acquires the sockets. Every server's configuration problem (a bad address, a TLS key that does not match its certificate) is reported together as one `StartupError`, before any port conflict can be. If any server fails to bind, the ones already bound are closed, the `OnModuleDestroy` hooks of what `connect` initialised run once, and the application does not serve. Hook failures from that clean-up are in the `teardown` of `StartupError::Bind` or of the configuration report. A `bind` that panics is `StartupError::Bind` carrying the panic's message.
 
 ## Graceful shutdown
 

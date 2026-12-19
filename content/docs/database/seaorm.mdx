@@ -26,7 +26,7 @@ m.import(SeaOrmModule::from_config(&config, "database").migrate(SeaOrmMigrations
 
 SeaORM's `Database::connect` writes the whole URL, password included, into its parse errors. The store therefore validates with SQLx's option parser before SeaORM sees the URL, after the scheme check it shares with `ulo-db-sqlx`. A malformed URL never reaches `Database::connect`.
 
-The pool is lazy on all three engines, so the start waits on the ping unless the module is `.lazy()`. An attempt's bound should exceed `acquire_timeout_secs`. Unset, it is SQLx's 30 second default on Postgres and MySQL and 5 seconds on SQLite.
+The pool is lazy on all three engines, so the start waits on the ping unless the module is `.lazy()`. One attempt against an unreachable server lasts `acquire_timeout_secs`, which is 5 seconds on all three engines when unset. `.retries` then gets the attempts after the first within `connect_within`, and an `acquire_timeout_secs` as long as `connect_within` leaves one attempt the whole bound.
 
 ## SQLite
 

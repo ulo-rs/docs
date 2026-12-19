@@ -5,7 +5,7 @@ description: Give every request an x-request-id and echo it on the response with
 
 Each request carries an `x-request-id`: the caller's when it sent one, a new UUID otherwise. The handler reads it from the request headers and the response returns it, including the answers the framework writes for paths no route matches.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `request-id`, which brings `uuid` with it).
+The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `request-id`, which brings `uuid` with it). The table below was run again against the `ulo` repository at `536e732f`.
 
 ```toml
 tower-http = { version = "0.7", features = ["request-id"] }

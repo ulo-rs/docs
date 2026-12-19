@@ -5,7 +5,7 @@ description: Read, set and sign cookies from a handler with the tower-cookies la
 
 A handler reads and writes cookies through a `Cookies` handle that `CookieManagerLayer` places in the request's extensions. The layer collects the changes and writes the `set-cookie` headers when the handler returns.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-cookies` 0.11.0 with the `signed` feature.
+The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-cookies` 0.11.0 with the `signed` feature. The table below was run again against the `ulo` repository at `536e732f`.
 
 ```toml
 tower-cookies = { version = "0.11", features = ["signed"] }

@@ -16,8 +16,8 @@ use ulo::ExecutionRef;
 use ulo_http::{Event, LastEventId, Sse};
 
 #[ulo_http::get("/events")]
-fn events(&self, last: LastEventId, exec: ExecutionRef) -> Sse<BoxStream<'static, Event>> {
-    let after = last.0.and_then(|id| id.parse().ok()).unwrap_or(0);
+fn events(&self, last: Option<LastEventId>, exec: ExecutionRef) -> Sse<BoxStream<'static, Event>> {
+    let after = last.and_then(|id| id.0.parse().ok()).unwrap_or(0);
     Sse::new(Feed::since(self.feed.clone(), after).take_until(exec.draining()).boxed()).keep_alive(KEEP_ALIVE)
 }
 ```
@@ -33,7 +33,7 @@ Event::default().id(id).data(text)
 
 ### Resuming after a disconnect
 
-A reconnecting client sends the last id it saw in `Last-Event-ID`. The `LastEventId` extractor hands the value to the handler as `Option<String>`, `None` on a first connection. A value that is not UTF-8 fails extraction as `ExtractError::Malformed`. The handler decides where to resume. The example numbers messages from 1 and starts after the id the client names:
+A reconnecting client sends the last id it saw in `Last-Event-ID`. `LastEventId` wraps the header's value as a `String`. The bare extractor fails as `Missing` (400) on a request without the header, so a handler that also serves first connections takes `Option<LastEventId>`, `None` there. A value that is not UTF-8 fails extraction as `ExtractError::Malformed`. The handler decides where to resume. The example numbers messages from 1 and starts after the id the client names:
 
 ```text
 GET /events                       -> id: 1 / data: a, id: 2 / data: b, ...

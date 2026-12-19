@@ -5,7 +5,7 @@ description: One log line per request, with status and duration, from tracing-su
 
 Each HTTP call runs in a `call` span that carries the method, path, route, status and `trace_id`. A `tracing_subscriber::fmt` subscriber that reports `FmtSpan::CLOSE` prints one line when that span closes, at the end of the request. The line carries the status and the busy and idle time. No middleware is involved.
 
-The recipe builds on `examples/38-tracing` and the span table in [Logging and tracing](/docs/techniques/logging). It compiled and ran on port 0 against `tracing-subscriber` 0.3 and `tracing` 0.1.
+The recipe builds on `examples/38-tracing` and the span table in [Logging and tracing](/docs/techniques/logging). It compiled and ran on port 0 against `tracing-subscriber` 0.3, `tracing` 0.1 and the `ulo` repository at `536e732f`.
 
 ```toml
 tracing = "0.1"

@@ -94,9 +94,13 @@ Each adapter declares what the host cannot do, and `listen` checks the app again
 | TLS info in `ConnInfo` | no | no | no | no | no |
 | Request body | streamed | streamed | streamed | buffered up to `max_body` | streamed |
 | Call dropped when the peer closes or resets before the response head | yes | no, it runs to its answer | HTTP/2 reset only | no, it runs to its answer | yes |
-| Abandoned response noticed | at close | at the next failed write | at the next failed write | at the next failed write | at close |
+| Abandoned response noticed | at close | at the next failed write | at the next failed write | at close | at close |
 
 The host reads the wire, so its own rules stand for what it reads: an HTTP/1.1 request with no `Host` reaches the app on every host that admits one, where `ulo-http-hyper` answers it 400 itself. The app refuses two `Host` lines, `Content-Length` beside `Transfer-Encoding`, a WebSocket handshake carrying `Transfer-Encoding`, a path with a dot segment or a `\` and a final 1xx a handler writes on every host, as listed under [Refusals before routing](/docs/http-adapters/hyper#refusals-before-routing). A gateway handshake with no `Host` is refused on every host by the gateway table.
+
+A request whose head the host parsed but the app's `http` types refuse reaches `Service::refuse_head` on rocket and actix, and is answered with the app's 400 problem document, which no pre-dispatch entry or error handler sees. Such a head arises over actix's HTTP/2, from a `:path` with no leading slash, and over rocket from a fairing that adds a header `http` refuses.
+
+For a host that does not strip the prefix, the tower `Service::call` removes the `nested_at` prefix as `respond` does, and answers a path outside it with the app's 404.
 
 An upgrade request outside the `nested_at` prefix is not handed to a gateway: it is routed as any request outside the prefix, which runs no scoped pre-dispatch entry.
 
@@ -108,9 +112,9 @@ Drain behaviour also differs:
 | --- | --- | --- | --- | --- | --- |
 | Request whose head is still arriving at the drain | answered 503 | connection closed, no answer | answered 503 | answered 503 | answered 503 |
 | HTTP/2 connection at the drain | GOAWAY | no GOAWAY, reset at the stop deadline | GOAWAY | GOAWAY | GOAWAY |
-| Client abandons a response during the drain | released when the host drops it | released when the host drops it | released when the host drops it | holds the whole drain window | released when the host drops it |
+| Client abandons a response during the drain | released when the host drops it | released when the host drops it | released when the host drops it | released when the host drops it | released when the host drops it |
 
-The drain rows are the adapters' declared `DrainPending`, `DrainHttp2` and `DrainAbandoned` values. The per-host pages explain each.
+The drain rows are the adapters' declared `DrainPending`, `DrainHttp2` and `DrainAbandoned` values. rocket additionally holds its launch for up to rocket's `linger`, ten seconds by default, bounded by the drain window, while a client keeps an idle keep-alive connection open; see [rocket](/docs/http-adapters/rocket#limits). The per-host pages explain each.
 
 ## `Routing` in the response
 

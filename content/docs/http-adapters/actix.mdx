@@ -37,6 +37,8 @@ ulo_http_actix::run(app, &embedded, host, ulo_runtime_tokio::shutdown_signal()).
 - A dropped response body is observed at the next failed write, so an idle stream is not cancelled until it has something to send.
 - `OriginalPath` is a built-in forward, read from `req.path()`. Of the app's response extensions, only `Routing` is copied into actix's own store.
 - A 1xx, 204, 205 or 304 reaches actix with an empty body, so a pipelined client does not read a body as the start of the next response. A `Connection: close` header on the app's response is mapped onto the response head's connection-type flag.
+- **Response trailers are dropped.** actix's body carries none.
+- A request whose head does not convert to `http` 1's types is answered with the app's 400 problem document, which no pre-dispatch entry or error handler sees. Over HTTP/2, once actix-web's `http2` is enabled, `h2` 0.3 takes a `:path` with no leading slash that `http` 1 refuses, `:path: a:b:c` for one.
 - A `HEAD` request the app answers from its `GET` handler goes out with `content-length: 0`, where the other hosts write the length the `GET` answer would carry. actix replaces it.
 
 ## As the default service

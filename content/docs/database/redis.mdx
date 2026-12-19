@@ -40,4 +40,4 @@ The crate enables redis-rs's `tokio-comp` alone. When another crate in the build
 
 With the `smol-comp` feature on, the crate calls `prefer_tokio()` once per process. A refusal, because another crate set a preference first, is logged at `warn` and the start continues. With the feature off nothing is called, and a dependency that calls `prefer_smol()` is not detected: redis-rs then spawns onto smol's global executor, not the app's runtime.
 
-`ConnectionManager` has no close, so the module's destroy hook drops the handle. No test exercises `rediss://`.
+`ConnectionManager` has no close, so the module's destroy hook drops the module's clone. The connection ends when the last clone drops, so a provider holding a `Dep<ConnectionManager>` or another clone keeps it open and usable past shutdown until that clone drops. No test exercises `rediss://`.

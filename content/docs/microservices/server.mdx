@@ -83,6 +83,8 @@ A link can lose a request that is already on its way when the drain begins, and 
 
 A link that keeps its connection or socket past `close` (TCP, UDP, NATS, MQTT and RabbitMQ) keeps it at most two seconds, the one bound `ulo_transport::CUT_GRACE`, to write what it still has queued. TCP and MQTT also read what the peer still sends in that time, so a peer that is still writing receives a FIN rather than a reset.
 
+A link whose inbound stream ends before the drain, because its connection or session was lost for good, ends `serve` with an error, which shuts the app down. Each call in flight is cancelled and answered `unavailable` with the phrase "the server is shutting down", and `serve` waits for those answers for up to the app's drain window before it returns. A call that has not written its answer by then is aborted unanswered and logged at `warn`, and an event's handler still running is aborted. A request the server refuses without running its handler, over `max_inflight`, during the drain or for a `deadline-ms` that is unreadable or spent, has its delivery acknowledged once the refusal is sent, so a broker does not redeliver it. A refusal that could not be sent leaves its delivery unsettled.
+
 A client built with `RpcClientModule` closes with the app. A client made with `RpcClient::new` closes its link when its last handle drops.
 
 Wiring the shutdown signal itself is covered in [Deployment](/docs/deployment).

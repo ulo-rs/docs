@@ -13,7 +13,7 @@ GraphqlModule::for_root(GraphqlConfig::at("/graphql").playground(false).engine_f
 
 | `GraphqlConfig` method | Effect |
 | --- | --- |
-| `at(path)` | The endpoint's path. |
+| `at(path)` | The endpoint's path, read with one leading `/` and no trailing one: `graphql/` serves `/graphql`. |
 | `engine_from(module)` | The module that binds and exports `dyn Engine`. `GraphqlModule` imports it. |
 | `playground(bool)` | Whether the engine's playground page is served. Defaults to `cfg!(debug_assertions)`. |
 | `subscriptions(path)` | Mounts the WebSocket gateway. See [Subscriptions](/docs/graphql/subscriptions). Behind the default `subscriptions` feature. |
@@ -33,7 +33,7 @@ The statuses follow the GraphQL-over-HTTP working draft, read as a shape rather 
 | Outcome | Status |
 | --- | --- |
 | The request executed, field errors included | 200 |
-| The JSON body does not parse, or the document does not parse | 400 |
+| The JSON body does not parse or is empty, or the document does not parse | 400 |
 | The request is not a well-formed GraphQL request, fails validation, names no single operation, or carries variables that cannot be coerced | 422 |
 | The server could not run the request, such as a context that failed to build | 500 |
 | `Accept` names neither supported media type | 406 |
@@ -61,7 +61,7 @@ A request with no `Accept` header reads as accepting `application/graphql-respon
 
 ## Playground
 
-A GET with `Accept: text/html` and no `query` parameter is answered with the engine's playground page, async-graphql's GraphiQL or juniper's. `playground(false)` serves none. The page connects to the subscription path when one is configured.
+A GET with `Accept: text/html` and no `query` parameter is answered with the engine's playground page, async-graphql's GraphiQL or juniper's. `playground(false)` serves none, and an engine with no page answers such a GET as any other. The page connects to the subscription path when one is configured.
 
 ## A second schema
 

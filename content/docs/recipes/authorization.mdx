@@ -5,7 +5,7 @@ description: "Decide each call with a Cedar policy set in one Guard that serves 
 
 Authentication says who is calling, and authorization says whether they may do this. Cedar keeps the second question in a policy set, away from handler code. One guard reads the principal and the action the handler declares, asks Cedar, and refuses on a deny.
 
-This recipe compiled and ran against `cedar-policy` 4.15.0 with `ulo` `0.1.0-alpha.3`. The HTTP controller was run. The RPC controller was compiled and not run. The test as written here, with `unserved`, ran against the `ulo` repository at `d3f85af8`; without `unserved` its `listen()` fails.
+This recipe compiled and ran against `cedar-policy` 4.16.0 and the `ulo` repository at `536e732f`. The HTTP controller was run. The RPC controller was compiled and not run. The test as written here passes with `unserved`; without it, `listen()` fails.
 
 ```toml
 [dependencies]

@@ -11,7 +11,7 @@ The HTTP server carries its limits as settings on `Server`, and a route can over
 Server::new(endpoint).max_body(SERVER_LIMIT)
 ```
 
-The default is 2 MiB. A body over the limit fails with 413 before it is deserialised. `#[meta(MaxBody(..))]` overrides it for one route (`examples/19-http-uploads`; see [Multipart](/docs/extractors/multipart#limits)).
+The default is 2 MiB. A body over the limit fails with 413 before it is deserialised. The limit holds every read of the body: the extractors, a guard's `HttpCx::take_body`, a middleware's `Request::body` and an upgrade handler's. A read past it ends with `ExtractError::TooLarge`, which answers 413 when returned. An unscoped pre-dispatch entry reads before routing, under the largest limit any route declares or the server's when that is larger. A scoped entry reads under the matched route's limit. `#[meta(MaxBody(..))]` overrides it for one route (`examples/19-http-uploads`; see [Multipart](/docs/extractors/multipart#limits)).
 
 ## Route timeouts
 

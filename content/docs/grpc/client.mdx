@@ -31,7 +31,7 @@ impl Module for FrontModule {
 }
 ```
 
-The URI is parsed when the app wires, and a bad one is reported with the other wiring errors. The channel is built when the app connects and opens its connection on the first call, so the app starts whether or not the callee is up. A callee that is down fails the first call with `UNAVAILABLE`. `examples/30-grpc-client/tests/client.rs` pins this.
+The URI is parsed when the app wires, and a bad one is reported with the other wiring errors. The TLS roots are loaded and the channel is built when the app connects, and a failure there fails `connect()`. The channel opens its connection on the first call, so the app starts whether or not the callee is up. Two imports with the same client type and endpoint are one module, and two endpoints are two. A callee that is down fails the first call with `UNAVAILABLE`. `examples/30-grpc-client/tests/client.rs` pins this.
 
 Two endpoints of one service coexist by keying the module with a marker type, as with RPC clients:
 
@@ -44,7 +44,7 @@ The injected client is then `Dep<KnownGrpc, Primary>`. This form is from `crates
 
 ## TLS
 
-An `https` URI trusts the platform's root certificates. `GrpcEndpoint::tls(ClientTls)` chooses the roots:
+The URI's scheme decides whether the client speaks TLS. An `https` URI does, and trusts the platform's root certificates unless `GrpcEndpoint::tls(ClientTls)` chooses the roots. An `http` URI connects in plaintext, and `tls` set on it fails `wire()`. The server's certificate is checked against the URI's host. The handshake is ulo's rustls connector, with `h2` as the ALPN protocol. `ClientTls` is `ulo_net::ClientTls`, the type the TCP link's `client_tls` takes.
 
 ```rust
 use ulo_grpc::{ClientTls, GrpcEndpoint};
@@ -53,7 +53,7 @@ GrpcEndpoint::new("https://users:443").tls(ClientTls::system_roots())
 ```
 
 
-`ClientTls::ca_pem(pem)` trusts the CA certificates in `pem`, for a service whose certificate a private CA signed.
+`ClientTls::ca_pem(pem)` trusts the CA certificates in `pem`, for a service whose certificate a private CA signed. `ClientTls::from_config(Arc<ClientConfig>)` takes a rustls configuration as built, for a client certificate or a custom verifier. A configuration that names ALPN protocols without `h2` is refused when the app connects.
 
 ## Forwarding the deadline
 

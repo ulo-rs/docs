@@ -34,7 +34,7 @@ impl UploadController {
 }
 ```
 
-`next_field` yields the next part, `None` after the last. A part is `ulo_http::multipart::Field`, with `file_name()`, `bytes()` and the other `multer` accessors; `ulo_http::multipart::Error` is the error type of a failed read. `Created::at(location, body)` answers 201 with a `Location` header.
+A bare `Multipart` reads none of the body before its handler runs. Extraction checks only what the request head decides: the media type must be `multipart/form-data` with a `boundary` (415), and a `Content-Length` over the limit is refused (413). `next_field` yields the next part, `None` after the last. A part is `ulo_http::multipart::Field`, with `file_name()`, `bytes()` and the other `multer` accessors; `ulo_http::multipart::Error` is the error type of a failed read. `Created::at(location, body)` answers 201 with a `Location` header.
 
 ## Limits
 
@@ -70,9 +70,14 @@ async fn avatar(&self, parts: Multipart) -> Result<Created<&'static str>, BoxErr
 | a body that breaks the boundary | 400 |
 | a form with no file | 400, with the handler's message |
 | a body that is not `multipart/form-data` | 415 |
+| an empty body of a `multipart/form-data` type with a boundary | the handler runs, and the first `next_field` fails; returned with `?` it answers 400 `Malformed`, saying the body ended before the first boundary |
 
 A declared `Content-Length` over the limit is refused as 413 before any part is read. A body that turns out longer than the limit while parts are read fails the `next_field` or `bytes` call with a `multer::Error`, and a handler that returns it with `?` answers 413 as well. A caller that went away mid-body, by resetting the stream or closing the connection, ends the read as `ExtractError::Cancelled`, which reaches the error handlers as kind `Cancelled`, status 499. Any other `multer::Error` returned that way, such as a broken boundary, answers 400.
 
+## Optional uploads
+
+`Option<Multipart>` is `None` for an empty body, whatever its `Content-Type`. It reads a body of unknown length up to its first byte to tell, so its handler runs once that byte arrives, the body ends or the read fails, and a client that sends its body only after reading the response head is not answered until it sends. A body with bytes and a type other than `multipart/form-data` answers 415.
+
 ## Where the limit is read
 
-`MaxBody` is HTTP metadata and fails to compile on a handler of another transport. The same limit applies to `Json`, `Form`, `Bytes` and `BodyStream`. See [Limits and timeouts](/docs/techniques/limits) for the other server settings.
+`MaxBody` is HTTP metadata and fails to compile on a handler of another transport. The same limit applies to `Json`, `Form`, `Bytes` and `BodyStream`, and to every other read of the body: a guard's `HttpCx::take_body` and a middleware's `Request::body` end a read past it with `ExtractError::TooLarge`, 413 when returned. A pre-dispatch entry that reads the body before routing is held to the largest limit any route declares, or the server's when that is larger. See [Limits and timeouts](/docs/techniques/limits) for the other server settings.

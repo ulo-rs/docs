@@ -5,9 +5,7 @@ description: "Move an existing axum or actix-web app onto Ulo one route at a tim
 
 An existing axum or actix-web service does not have to be rewritten in one change. The app mounts behind the host router as its fallback service: routes the host still owns keep answering from the host, and everything else reaches Ulo. A route moves by deleting the host handler and adding a controller method with the same path.
 
-This recipe compiled against `ulo` `0.1.0-alpha.3`, `axum` 0.8.9 and `actix-web` 4.20.0. The axum version was run: the contract test below drives real requests over TCP against the old handlers and the new controller, and the host binary was started, queried and stopped with SIGTERM (exit 0). The actix version was compiled, and the same requests were run against it once with a throwaway harness that is not reproduced here.
-
-The `501` answer for a method no route of the app answers, the step 4 `main` on `ulo_runtime_tokio::run` and the actix wrong-method answers were run against the `ulo` repository at `d3f85af8`, the actix answers on actix-web 4.15.0 and 4.20.0.
+This recipe compiled and ran against the `ulo` repository at `536e732f`, with `axum` 0.8.9 and `actix-web` 4.24.2. The contract test below drives real requests over TCP against the old handlers and the new controller. The step 1 and step 4 binaries were started, queried and stopped with SIGTERM (exit 0). The same requests were sent to the step 1 router, the step 4 app and the actix pair with a throwaway harness that is not reproduced here, the actix pair on actix-web 4.20.0 as well.
 
 It builds on `examples/21-http-in-axum`.
 
@@ -503,7 +501,7 @@ pub async fn after() -> Result<std::net::SocketAddr, ulo::BoxError> {
 }
 ```
 
-`before()` is the service as it is, and `after()` mounts the app behind it. Both return the bound address.
+`host_only()` is the service as it is, and `after()` mounts the app behind it. Both return the bound address.
 
 The adapter declares what actix cannot do (`ulo-http-actix/src/lib.rs`, read), and `listen` fails startup when a handler needs one of them:
 
@@ -514,6 +512,7 @@ The adapter declares what actix cannot do (`ulo-http-actix/src/lib.rs`, read), a
 - `web::scope` leaves the path whole, so the app strips the `nested_at` prefix itself. A fallback mount has no prefix.
 - A call whose peer closed the connection before the response head runs to its answer, since actix gives a handler no signal of the close. The app observes the disconnect at the response body's next failed write.
 - A request whose head is still arriving at the drain gets a closed connection, not the app's 503 (from actix-web 4.15, graceful stop reaches every HTTP/1 connection). An HTTP/2 connection is reset at the stop deadline with no GOAWAY.
+- A request head that does not convert to the app's `http` types answers the app's 400 problem document through `Service::refuse_head`, and no pre-dispatch entry or error handler sees it. Over HTTP/2, served once actix-web's `http2` feature is on, `:path: a:b:c` is such a head.
 
 Running the contract requests against the actix pair showed what differs from axum:
 
@@ -522,7 +521,7 @@ Running the contract requests against the actix pair showed what differs from ax
 | Wrong method on a host route (`DELETE /health`) | actix's 405 with `Allow: GET`, empty body; before actix-web 4.18.2, an empty 404 | the app's 404 problem document, no `Allow`: `App::route` makes the method a guard of the resource, and a request the guard rejects falls through to the default service |
 | Bad path value | 404 | 400 |
 | JSON missing a field | 400 | 422 |
-| Wrong content type | 400 | 415 |
+| Wrong content type | 400 before actix-web 4.22.0, 415 from it | 415 |
 | 3 MiB JSON body | 413, text | 413, problem document |
 | Trailing slash, unknown path, missing note, truncated JSON | as for axum | as for axum |
 

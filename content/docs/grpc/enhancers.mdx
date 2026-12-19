@@ -101,6 +101,8 @@ impl ErrorHandler<Grpc> for Mend {
 
 An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent with its code and metadata as built in the trailers-only reply, its message and the text in its details passed through the app's redaction (metadata is not redacted, so a value that must reach the caller verbatim goes there). An `OK` status is sent as `INTERNAL`.
 
+A trailers-only reply that an interceptor, an error handler or a pre-dispatch entry builds by hand, through `tonic::Status::into_http` or header by header, has its `grpc-message` and `grpc-status-details-bin` redacted the same way, so a registered `Secret` in either is sent as `[redacted]`. A `grpc-status-details-bin` that is not base64 and holds a registered secret as text is dropped. A status in the trailers of a body built by hand is sent as built.
+
 ## Pre-dispatch middleware
 
 gRPC is HTTP/2, so `http::Request` and `http::Response` are its types. `ulo_grpc::PreDispatch` takes `apply`, `apply_value`, `apply_for` and `exclude` as HTTP does, scoped by method path such as `/codegen.probe.v1.Known/*`. From `tests/grpc_scope_by_path.rs`:

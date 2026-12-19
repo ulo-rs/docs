@@ -54,8 +54,10 @@ smol.block_on(async {
     let app = app.connect().await?.bind(server).listen().await?;
     app.serve(ulo_runtime_smol::shutdown_signal()).await?;
     Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-})?;
+})??;
 ```
+
+`Smol::block_on` answers `io::Result<F::Output>`: the outer `?` takes the `io::Error` the OS gives when it refuses a worker thread (`with_workers(n)` sets how many start beside the caller; none unset), and the inner one takes the application's own error. `run` wraps the outer one as `RunError::Runtime`.
 
 The example's Cargo manifest turns the tokio feature off:
 

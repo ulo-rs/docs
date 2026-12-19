@@ -5,9 +5,7 @@ description: Register a mockall mock in place of a trait binding with TestApp::o
 
 A handler that depends on `Dep<dyn Mailer>` should be tested without sending mail, and a test often needs to assert how the dependency was called. `mockall` generates the mock and its expectations, and `TestApp::override_value::<dyn Mailer>` binds it where the real implementation was bound.
 
-This recipe builds on `examples/13-testing`. It compiled and ran against `mockall` 0.15.0 with `ulo` `0.1.0-alpha.3`.
-
-The tests as written here, on `ulo_runtime_tokio::testing::start`, ran against the `ulo` repository at `d3f85af8`.
+This recipe builds on `examples/13-testing`. The tests as written here compiled and ran against `mockall` 0.15.0 and the `ulo` repository at `536e732f`.
 
 ```toml
 [dependencies]
@@ -89,7 +87,7 @@ mockall::mock! {
 async fn the_mock_answers_and_its_expectation_holds() {
     let mut mailer = MockFakeMailer::new();
     mailer.expect_send().withf(|to| to == "ada").times(1).returning(|to| format!("mock to {to}"));
-    let app = TestApp::of(AppModule).override_value::<dyn Mailer>(Arc::new(mailer)).in_module::<AppModule>();
+    let app = TestApp::of(AppModule).override_value::<dyn Mailer>(Arc::new(mailer));
     let server = start(app, Server::new("127.0.0.1:0")).await.unwrap();
     assert_eq!(get(server.addr(), "/signup").await.body, "mock to ada");
     server.close().await.unwrap();
@@ -128,7 +126,7 @@ async fn an_unmet_expectation_panics_once_the_app_has_dropped_the_mock() {
 - `mock!` writes `MockFakeMailer` with an `expect_send()` method for `send`. The struct is named `FakeMailer` inside the macro because `Mailer` is the trait's name.
 - `override_value::<dyn Mailer>(Arc::new(mailer))` replaces the binding of `dyn Mailer`. The key is the trait object, the same key `SmtpMailer as dyn Mailer` registered, so `Dep<dyn Mailer>` in `SignupController` receives the mock.
 - `withf` and `times(1)` set what the mock accepts and how often. `returning` supplies the answer.
-- `start` takes a `TestApp` whose last override is settled, and `override_value` leaves its override pending until a scope (`in_module`, `everywhere`) or a setting such as `.timer(..)` follows. `.in_module::<AppModule>()` scopes it to the module that binds `dyn Mailer`; without it the call does not compile.
+- `start` accepts a `TestApp` whose last call was `override_value`. The override stays unscoped and must match exactly one binding when the app is wired. `.in_module::<M>()` or `.everywhere()` names where it applies.
 - `start(app, Server::new("127.0.0.1:0"))` wires and connects the `TestApp`, binds the server on port 0 and serves it in a task. `addr()` is the bound address and `close()` shuts the app down.
 
 ## Failure modes

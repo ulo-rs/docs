@@ -5,7 +5,7 @@ description: Gzip response bodies for every route with the tower-http Compressio
 
 Large text responses leave the server gzipped when the client sends `accept-encoding: gzip`. `CompressionLayer` is a `tower::Layer`, so `PreDispatch::layer` takes it as it is.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 with the `compression-gzip` feature.
+The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 with the `compression-gzip` feature. The table below was run again against the `ulo` repository at `536e732f`.
 
 ```toml
 tower-http = { version = "0.7", features = ["compression-gzip"] }

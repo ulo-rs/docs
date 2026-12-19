@@ -59,6 +59,7 @@ Cache shutdown (done)
 - Construction goes in dependency order. `Link` is built and checked first because `Cache::new` takes `Dep<Link>`.
 - All init hooks run after all singletons exist, then all bootstrap hooks.
 - A module's own hook (`LinkModule init`) runs after the hooks of its providers.
+- A module's own `on_bootstrap` closure runs after every init hook of the graph and after the bootstrap hooks of that module's singletons.
 - Shutdown runs the hooks in the exact reverse of connect order. `Link destroy` follows `Cache destroy` because `Cache` was built later.
 - Init hooks follow dependencies and not the order the providers were written. The example's test registers `Report` before `Store`, and `Store init` still runs first.
 - On one binding, trait hooks run first, then closure hooks in the order written.
@@ -73,7 +74,7 @@ Each hook runs under its own bound and all under `shutdown_timeout`. A before-sh
 
 ## Hooks are for singletons
 
-Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown. A hook trait on a type declared `#[injectable(execution)]` or `#[injectable(transient)]` is a compile error, "lifecycle hooks are only allowed on singletons". On an `Auto` type that inference moved to per-execution, `wire()` reports `HooksOnPerExecution`.
+Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown. A hook trait on a type declared `#[injectable(execution)]` or `#[injectable(transient)]` is a compile error, "lifecycle hooks are only allowed on singleton and `Auto` types". On an `Auto` type that inference moved to per-execution, `wire()` reports `HooksOnPerExecution`.
 
 A factory's output is a plain value, so trait hooks do not run for it, even when the output type implements one. A `Construct` type that needs a custom build is bound with `m.provide_with(..)`, which runs its hooks. Any other factory output uses closure hooks.
 
@@ -108,9 +109,9 @@ impl Module for LinkModule {
 }
 ```
 
-The closure parameters are injection points, read before the closure runs. If a read fails the hook never runs, and the failure is recorded as `FailureReason::Errored` holding the `LookupError`.
+`on_init` and `on_bootstrap` closures return a `Result`. An `Err`, a timeout or a failed read fails `connect()` as `ConnectError::Hook`, naming `HookKind::OnApplicationBootstrap` for a bootstrap closure. The closure parameters are injection points, read before the closure runs. If a read fails the hook never runs, and the failure is recorded as `FailureReason::Errored` holding the `LookupError`.
 
-Closure hooks are `on_init`, `on_destroy`, `before_shutdown` and `on_shutdown`, on a binding handle and on the module itself. A shutdown closure takes the `Signal` as its first parameter. The binding handle is typed: the hook methods and `.ready(..)` do not exist on execution-scoped or transient handles, so misuse is a compile error.
+Closure hooks are `on_init`, `on_bootstrap`, `on_destroy`, `before_shutdown` and `on_shutdown`, on a binding handle and on the module itself. A shutdown closure takes the `Signal` as its first parameter. The binding handle is typed: the hook methods and `.ready(..)` do not exist on execution-scoped or transient handles, so misuse is a compile error.
 
 ### Readiness checks
 

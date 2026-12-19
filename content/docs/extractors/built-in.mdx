@@ -36,22 +36,24 @@ impl NotesController {
 | `Query<T>` | the query string | no |
 | `Json<T>` | a JSON body: `application/json` or any `+json` media type | yes |
 | `Form<T>` | an `application/x-www-form-urlencoded` body | yes |
-| `Bytes` | the whole body | yes |
+| `Bytes` | the whole body, empty included | yes |
 | `BodyStream` | the body as a stream of chunks | yes |
 | `Multipart` | a `multipart/form-data` body, part by part; see [Multipart](/docs/extractors/multipart) | yes |
 | `Header<H>` | one typed header from the `headers` crate, such as `ulo_http::headers::UserAgent` | no |
 | `HeaderMap` | all the request headers | no |
-| `LastEventId` | the `Last-Event-ID` header an SSE client sends on reconnect; see [Streaming](/docs/techniques/sse) | no |
+| `LastEventId` | the `Last-Event-ID` header an SSE client sends on reconnect, as a `String` (`.0`); `Missing` (400) without the header and `Malformed` (400) for a value that is not UTF-8, so a handler for which it is optional takes `Option<LastEventId>`; see [Streaming](/docs/techniques/sse) | no |
 | `HttpCx` | the call's context: head, method, URI, route, client address, and `client_ip()`, the client's address behind a trusted proxy | no |
 | `Host<T>` | a value a [middleware](/docs/request-lifecycle/middleware#handing-a-value-to-a-handler) put in the request | no |
 
 `Path<T>` is checked against its route at startup. A field the route does not name, a tuple of the wrong length, or a scalar on a route with other than one parameter is a startup error, not the first request's. `Option<Path<T>>` and `Valid<Path<T>>` are checked the same way. A map, a `#[serde(flatten)]` struct and a hand-written `Deserialize` that calls `deserialize_any` ask for no names and are not checked.
 
+A path parameter that is not UTF-8 once percent-decoded fails the call with `Malformed` naming `path` (400), after the guards and interceptors admit and whatever the handler reads. A static segment of a route pattern holding such an escape matches it only as written.
+
 A name written more than once in a query string or a form fills a `Vec` field with every value in the order written: `?tag=a&tag=b` reads as `tag: vec!["a", "b"]`. Into a field that is not a sequence a repeated name fails, `Malformed` for `Query` and `Mismatched` for `Form`, naming the field. `Query<Vec<(String, String)>>` takes every pair as written.
 
 ### Reading the body as it arrives
 
-`BodyStream` yields chunks without holding the body whole. This handler counts what arrives (`examples/15-http-requests/src/intake.rs`):
+`BodyStream` yields chunks without holding the body whole. A bare `BodyStream` reads none of the body before its handler runs, so the handler runs before the first byte arrives. This handler counts what arrives (`examples/15-http-requests/src/intake.rs`):
 
 ```rust
 #[ulo_http::post("/count")]
@@ -82,6 +84,8 @@ fn login(&self, Form(login): Form<Login>) -> String { /* .. */ }
 
 JSON sent to a `Form` handler answers 415, and a form missing `pw` answers 422: it decodes, and it does not fit.
 
+An empty body, none, `Content-Length: 0` or a streamed body that ends before its first byte, is decided before the media type. Bare `Json<T>` and `Form<T>` answer `Missing` (400) for it whatever the `Content-Type`. Bare `Bytes` reads it as empty `Bytes` and bare `BodyStream` as a stream that ends at once.
+
 ## When extraction fails
 
 Every extractor fails with the same `ExtractError`, flat, each variant carrying the parameter's name. It is classified into an `ErrorKind` and rendered as [problem details](/docs/request-lifecycle/error-handling#the-http-body-is-problem-details).
@@ -92,7 +96,7 @@ Every extractor fails with the same `ExtractError`, flat, each variant carrying 
 | `Malformed` | could not be decoded: wrong syntax, or cut off | 400 |
 | `Mismatched` | decoded, and does not fit the type | 422 |
 | `UnsupportedMediaType` | wrong `Content-Type` | 415, with `Accept` naming the media type expected |
-| `TooLarge` | over the body limit (`max_body`) | 413 |
+| `TooLarge` | over the body limit: the route's `MaxBody`, else the server's `max_body`. It holds every read of the body, a guard's `take_body` and a middleware's included | 413 |
 | `Invalid` | validation rules failed; see [Validation](/docs/extractors/validation) | 422 |
 | `Dependency` | a parameter read from the container failed; the kind is that of the lookup error it holds | 401, 403, 404 or another status, by that kind |
 | `BodyTaken` | a guard or interceptor took the body first | 500, message withheld |
@@ -118,7 +122,7 @@ An error handler reaches the original failure with `err.downcast_ref::<CallError
 
 ### `Option<T>`
 
-`Option<E>` of an extractor is `None` only for a missing value. A value that is present and wrong still fails. `Caller` here is the extractor written on [Custom Extractors](/docs/extractors/custom):
+`Option<E>` of an extractor is `None` only where the extractor finds its input absent. A value that is present and wrong still fails. For a header, absent is a missing header. For a body extractor, absent is an empty body, decided before the `Content-Type` is read, so `Option<Json<T>>`, `Option<Form<T>>`, `Option<Bytes>`, `Option<BodyStream>` and `Option<Multipart>` are `None` for an empty body whatever its media type. A body with bytes then gets the extractor's own checks, and a wrong `Content-Type` answers 415. `Option<Valid<E>>` is `None` where `Option<E>` is and validates only a value present. `Caller` here is the extractor written on [Custom Extractors](/docs/extractors/custom):
 
 ```rust
 #[ulo_http::get("/whoami-or-guest")]
@@ -128,6 +132,8 @@ fn whoami_or_guest(&self, caller: Option<Caller>) -> String {
 ```
 
 With no `Authorization` header this answers `guest`. With `Basic x` it answers 400: the header is present and does not parse. For `Option<Json<T>>`, `None` is an empty body.
+
+`Option<BodyStream>` and `Option<Multipart>` find out whether the body is empty by reading a body of unknown length up to its first byte, so their handler runs once that byte arrives, the body ends or the read fails. A client that sends its body only after reading the response head is not answered until it sends. A handler serving such a client takes the bare form.
 
 ## One body, checked at compile time
 

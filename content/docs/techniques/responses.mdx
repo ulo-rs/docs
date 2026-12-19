@@ -39,7 +39,7 @@ fn list(&self, Query(page): Query<Page>) -> WithHeaders<Json<Vec<Note>>> {
 
 ## Fallible handlers
 
-A handler returns `Result<V, E>` with `E` a classified domain error, a `CallError` or any `Into<BoxError>`. The return type may be spelled as an alias:
+A handler returns `Result<V, E>` with `E` a classified domain error, a `CallError` or any `Into<BoxError>`. An `E` that converts into neither, a type that is only `Serialize` for instance, fails to compile with the `Err` type named as no error a reply can carry. The return type may be spelled as an alias:
 
 ```rust
 pub type Found = Result<Json<Note>, NoteNotFound>;

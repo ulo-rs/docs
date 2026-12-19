@@ -15,7 +15,7 @@ A source is added with `Config::builder().source(..)`. The order added is the or
 
 ## Defaults
 
-`Defaults::of::<T>()` takes `T: Default + Serialize` and reads `T::default()` into the tree. `.at("http")` places it at a section; with no path it covers the whole configuration. Added first, it is the bottom layer.
+`Defaults::of::<T>()` takes `T: Default + Serialize` and reads `T::default()` into the tree. `.at("http")` places it at a section; with no path it covers the whole configuration. Added first, it is the bottom layer. A `None` field is written as a null leaf, which an `Option` reads as `None`.
 
 `Secret` has no `Serialize`, so a section holding a `Secret` cannot use `Defaults::of`. `examples/33-config` keeps the defaults in a type of their own, with no database URL, and gives the URL no default:
 
@@ -57,7 +57,7 @@ APP_GREETING="hello from .env"
 APP_HTTP__PORT=5000
 ```
 
-Only names beginning with the prefix are read. With no prefix every variable in the process becomes a key, and each that no section reads is reported as unread. Set a prefix.
+Only names beginning with the prefix are read. With no prefix every variable in the process becomes a key, and each that no section reads is reported as unread. Set a prefix. `ConfigModule::deny_unread()` over an `Env::process()` with no prefix, or an empty one, is refused at `wire()`, since a process always holds variables no section reads.
 
 A value from the environment or a `.env` file is text. A typed read parses it as the number or boolean the field asks for. A field read through `#[serde(flatten)]`, `#[serde(untagged)]` or a `serde_json::Value` cannot take a number from the environment.
 
@@ -78,7 +78,7 @@ A key written twice in one file is a problem naming both lines. A later source o
 
 ## Values set in code
 
-`Values::new().set("http.port", 8080)` takes a path and a bool, integer, float or string. It is the layer for what only `main` knows, such as a port read from a flag.
+`Values::new().set("http.port", 8080)` takes a path and a bool, integer, float or string. A path holding `[` or `]` is a failure of the source, reported by every section read, since `Values` sets keys and not array elements. It is the layer for what only `main` knows, such as a port read from a flag.
 
 ## Precedence in `examples/33-config`
 

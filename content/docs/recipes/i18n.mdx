@@ -5,9 +5,7 @@ description: "Negotiate Accept-Language in an extractor, translate with fluent, 
 
 An API that serves several languages needs the caller's preferred language in every handler and in every error the framework renders. An `Accept-Language` extractor gives handlers the preference. A singleton `Translator` holds the Fluent bundles, and a global error handler replaces the `detail` of the problem document with its translation.
 
-This recipe compiled and ran against `fluent-bundle` 0.16.0, `fluent-langneg` 0.13.1 and `unic-langid` 0.9.6 with `ulo` `0.1.0-alpha.3`.
-
-The handler as written here, on `CallError::with_message`, and both tests ran against the `ulo` repository at `d3f85af8`.
+This recipe and both tests compiled and ran against `fluent-bundle` 0.16.0, `fluent-langneg` 0.13.1, `unic-langid` 0.9.6 and the `ulo` repository at `536e732f`.
 
 ```toml
 [dependencies]

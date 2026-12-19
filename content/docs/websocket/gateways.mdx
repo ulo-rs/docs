@@ -48,13 +48,13 @@ The attribute accepts these keys, all optional except `path`:
 
 | Key | Meaning |
 | --- | --- |
-| `path = ".."` | The gateway's path. |
+| `path = ".."` | The gateway's path, matched as written with one trailing slash aside. It takes no `{param}` segment. |
 | `namespace = ".."` | A name rooms can be addressed by: `rooms.namespace("lobby")`. |
-| `event = ".."` | The envelope's event field, `"event"` unset. `"type"` for graphql-ws. |
+| `event = ".."` | The envelope's event field, `"event"` unset. `"type"` for graphql-ws. `"id"` and `"data"` are refused in `prepare`. |
 | `codec = msgpack` | Binary MessagePack frames instead of JSON text. |
-| `subprotocols = [..]` | What the handshake may echo, in preference order: the first one the client offered. |
-| `refuse = handshake` | Refuse a connect with the HTTP status of its error before the 101, instead of a close code after it. |
-| `overflow = drop_oldest` | A full outbound queue drops its oldest message instead of closing the connection. |
+| `subprotocols = [..]` | What the handshake may echo, in preference order: the first one the client offered. A client offering none of them is not refused: the 101 carries no `Sec-WebSocket-Protocol`. |
+| `refuse = close \| handshake` | `close` (unset) refuses a connect with a close code after the 101. `handshake` refuses with the HTTP status of its error before the 101. |
+| `overflow = drop_oldest` | A full outbound queue drops its oldest broadcast, `send` frame or streamed item instead of closing the connection. Answers are never dropped; see [Limits and shutdown](/docs/websocket/limits-and-shutdown#a-full-outbound-queue). |
 | `port = http \| own` | Which server serves the gateway. [Separate port](/docs/websocket/separate-port). |
 | `session = T` / `session_with = ..` | The connection's session. See below. |
 | `connect_guards(..)` | Guards that run on the upgrade. |
@@ -70,7 +70,7 @@ Text frames carry JSON. With `codec = msgpack`, binary frames carry MessagePack 
 ```
 
 - `id` is any JSON scalar. It is echoed back byte for byte and matched by equality.
-- A message without an `id` is fire-and-forget: success sends no reply, and a failure answers the error envelope without an `id`.
+- A message without an `id` is fire-and-forget: success sends no reply, and a failure answers the error envelope without an `id`. A handler that answers with a stream has nothing to carry the frames under, so a message without an `id` to one is refused `bad_request`, without an `id`, before the handler runs.
 - A streamed answer sends one frame per item under the `id` and ends with `{"id":7,"complete":true}`. An error item ends the stream with the error frame instead. A handler returning nothing is answered with that same `complete` frame when the message carried an `id`.
 - A failure of any kind, an extraction error, a guard, a handler error, a panic or an event nothing handles, answers `{"id":7,"error":{"kind":"..","message":"..","details":[]}}`. A frame naming no event answers `bad_request`, an unknown event `unimplemented`.
 - `{"event":"cancel","id":7}` cancels the message with that id. `cancel` is reserved: `#[ulo_ws::message("cancel")]` is a compile error.
@@ -192,17 +192,17 @@ impl OnDisconnect for Chat {
 }
 ```
 
-`on_disconnect` runs once for every connection whose `OnConnect` ran, as a terminal execution without guards. Its failures and panics are logged. The session is still readable. A connection refused or turned away for capacity never connected and gets no `on_disconnect`.
+`on_disconnect` runs once for every connection the connect phase admitted, however it ended, in an execution of its own with no guard, opened with the drain's token once the app drains. It is skipped once the drain has ended. A failure to resolve the gateway is logged at `warn` and a panic at `error`. The session is still readable, and the connection leaves its rooms when the hook returns. A connection refused or turned away for capacity never connected and gets no `on_disconnect`.
 
 `DisconnectReason` (non-exhaustive) says how the connection ended:
 
 | Variant | Cause |
 | --- | --- |
 | `ClientClose { code, reason }` | The client sent a Close frame. A frame without a status reads as 1005. |
-| `ServerClose { code }` | The gateway closed it: `Connection::close`, a slow consumer's 1008, a binary frame on a text-only gateway's 1003. |
+| `ServerClose { code }` | The gateway closed it: `Connection::close`, a slow consumer's 1008, a data frame of the kind the codec does not read as 1003, a panic in a hand-written gateway's `on_message` as 1011. |
 | `ProtocolError` | A protocol, UTF-8 or message-size error. |
-| `Drain` | The server's shutdown, close code 1001. |
-| `Lost` | An I/O error, a connection closed without a Close frame, or a Pong that missed `pong_timeout`. |
+| `Drain` | The server's shutdown, close code 1001, or a `Connection::close` with 1001 once the drain has begun. |
+| `Lost` | An I/O error, a connection closed without a Close frame, a write the peer took nothing of for `pong_timeout`, or a Pong that missed `pong_timeout`. |
 | `RuntimeShutDown` | The runtime timing the keep-alive shut down. |
 
-`AfterInit` runs once per gateway after `listen()` returns, with a `GatewayRef` giving the `path()` and `namespace()`. It is a lifecycle call, not an execution.
+`AfterInit` runs once per registration of the gateway as the server serving it binds, with a `GatewayRef` giving the `path()` and `namespace()`. For a gateway on the HTTP port that is the first HTTP server's bind. It runs on a task the server does not wait for, so `listen()` may return first. It is a lifecycle call, not an execution: the gateway is resolved in a short-lived execution that ends before the hook runs, and a failure to resolve it is logged at `warn`.

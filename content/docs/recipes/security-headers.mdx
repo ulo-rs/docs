@@ -5,7 +5,7 @@ description: A helmet-style header set from SetResponseHeaderLayer, and a Fetch 
 
 Every response carries a fixed set of browser-hardening headers, and a state-changing request a browser marks as cross-site is refused before routing. The headers are `SetResponseHeaderLayer` entries and the CSRF check is a small hand-written `Middleware`, both declared in one `PreDispatch`.
 
-The recipe builds on `examples/17-http-pre-dispatch`, whose `apply_value(TagTenant)` has the same shape as `FetchMetadata`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `set-header`).
+The recipe builds on `examples/17-http-pre-dispatch`, whose `apply_value(TagTenant)` has the same shape as `FetchMetadata`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `set-header`). The table below was run again against the `ulo` repository at `536e732f`.
 
 ```toml
 tower-http = { version = "0.7", features = ["set-header"] }

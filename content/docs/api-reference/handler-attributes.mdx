@@ -16,6 +16,8 @@ The attribute is written by its crate's path, as `#[ulo_http::get("/")]`. The tr
 
 Each handler parameter is either a `FromContainer` type (`Dep`, `Many`, `Ext`, `ModuleRef`, `ExecutionRef`, `Option` of those), which every transport accepts, or a `FromCall<T>` type the transport defines. At most one parameter consumes the body or payload, and the macro checks that at compile time. A handler may return `()`, a value, a stream or any of those inside a `Result`; the error side always reaches the error handlers. The spelling of the return type decides nothing, so a type alias for a `Result` behaves as the `Result`.
 
+A handler returning `Result<V, E>` needs an `E` that converts into `CallError` (a `Classify` error does) or into `BoxError` (an `Error + Send + Sync + 'static` does). Any other `E`, a type that is only `Serialize` for instance, fails to compile with the `Err` type named as no error a reply can carry, on HTTP, RPC and WebSocket alike. A gRPC handler's `E` needs the same conversion and fails to compile without it.
+
 A streaming handler's return type gains `+ use<>` on every opaque type in its return position, so the stream does not capture `&self`. A stream that needs the controller takes `self: Arc<Self>`.
 
 ## HTTP

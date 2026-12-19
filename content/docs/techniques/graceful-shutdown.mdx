@@ -58,4 +58,6 @@ A stream ends the same way with `take_until(exec.draining())`; see [Streaming an
 
 An `AppHandle`, taken before `serve`, can close the app: `handle.close(Signal::new("deploy")).await`. It starts the same sequence and `serve` returns its report. A `close` during a running shutdown starts nothing and returns the same outcome. A background loop holding a handle reads `handle.draining()` to stop pulling work.
 
+A shutdown whose caller drops it mid-step finishes when it is resumed: a hook, drain or close counts as done only once it has completed, so a step the drop cut runs again. A destroy hook can therefore run twice after such a drop.
+
 A transport whose `serve` fails or returns while the app is running starts the shutdown as a signal would. The remaining servers drain, and `serve` returns an `Err` whose first failure names the transport.

@@ -47,6 +47,8 @@ pub fn server(activated: bool, port: &str) -> Server {
 
 `ulo dev` sets `ULO_DEV=1` in every child it starts. Under it, a server written `Server::new("127.0.0.1:3000")` adopts the held socket named after that address when the process has one, and binds the address itself in production. An application that never names an inherited socket needs no change to restart under `ulo dev --listen`.
 
+The process keeps an inherited socket open for its whole life and lends it to one listener at a time. A second server naming a socket that a listener holds is refused as an index or name nobody handed over, until that listener has dropped.
+
 ### Checks
 
 The process id in `LISTEN_PID` must equal this process's. A mismatch fails startup as `PidMismatch`. A descriptor must be a listening stream socket with an IPv4 or IPv6 local address. One that is not (a UDP socket at descriptor 3, for example) is neither adopted nor closed, and fails only the server whose endpoint names it, as `NotListening` naming the descriptor and the endpoint:
@@ -68,6 +70,6 @@ Inherited sockets are Unix only. Elsewhere an inherited endpoint fails startup a
 
 ## Not covered
 
-Handing in an already bound `std::net::TcpListener` without the environment protocol has no public path. The example's README records it as an open item.
+Handing in an already bound `std::net::TcpListener` without the environment protocol has no public path. No server constructor takes one, and `BoundListener` binds only an `Endpoint`.
 
 TLS is configured on the server: see [HTTP Servers](/docs/http-adapters).

@@ -67,7 +67,7 @@ assert_eq!(late.expect_err("refused").kind(), ErrorKind::Timeout);
 assert_eq!(runs.count.load(Ordering::SeqCst), 0);
 ```
 
-A call that reaches a server with a `deadline-ms` of zero, a deadline that was spent when the caller sent the frame, is answered `timeout` before admission and its handler does not run. An event with a spent deadline is rejected and logged at `warn`. A `deadline-ms` that is not a whole number of milliseconds is refused.
+A call that reaches a server with a `deadline-ms` of zero, a deadline that was spent when the caller sent the frame, is answered `timeout` before admission and its handler does not run. An event with a spent deadline is rejected and logged at `warn`. A `deadline-ms` that is not a whole number of milliseconds is refused `BadRequest` with the reason `bad_deadline` before the handler runs. The name is matched without regard to case.
 
 ## When the callee's deadline passes
 
