@@ -31,7 +31,7 @@ CMD ["./my-app"]
 ```
 
 - The builder's Rust version has to meet the highest floor among the crates used: 1.88 for the workspace, more for `ulo-http-salvo` (1.92), sqlx and SeaORM (1.94), diesel, rocket and async-graphql (1.89). See [Installation](/docs/getting-started/installation).
-- `Cargo.lock` is copied so the image builds the versions the project was tested with. A project whose dependencies are git tags needs no extra setup in the builder: cargo fetches them.
+- `Cargo.lock` is copied so the image builds the versions the project was tested with.
 - `APP_SERVER__ADDRESS` overrides `server.address` from `config/app.toml`, which holds `127.0.0.1:3000`. Inside a container the server has to bind `0.0.0.0`.
 - `ulo-rpc-kafka` builds librdkafka and needs a C toolchain in the builder; the `rust` image has one.
 

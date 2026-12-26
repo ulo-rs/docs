@@ -20,6 +20,15 @@ description: Gateways, connection hooks, message handlers, rooms and cross-proce
 | default (`port = http`) | the HTTP server's port, through an upgrade hand-off | `WsModule`, with an HTTP server that supports upgrades |
 | `port = own` | a standalone WebSocket server on its own port | `ulo-ws-hyper` |
 
+A gateway needs `ulo-ws`, and `port = own` also needs `ulo-ws-hyper`, beside the dependencies from [Installation](/docs/getting-started/installation):
+
+```toml title="Cargo.toml"
+ulo-ws = "=0.1.0-alpha.4"
+ulo-ws-hyper = "=0.1.0-alpha.4"
+```
+
+`ulo new <name> --transport ws` writes a runnable project with one gateway; see [CLI commands](/docs/cli/commands).
+
 Both run the same handshake and the same connection driver, so a gateway behaves the same on either. [Separate port](/docs/websocket/separate-port) covers the choice.
 
 ## Pages

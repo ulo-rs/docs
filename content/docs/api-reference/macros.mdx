@@ -77,7 +77,7 @@ Refused:
 | a constructor parameter that is not a plain identifier | `a constructor parameter is named by a plain identifier, which diagnostics print as the parameter's name` |
 | a field or parameter that is not an injection point | rustc E0277 ``` `String` cannot be obtained from the container ```, with the notes ``write `Dep<String>` to share the container's instance`` and `or set it inside the #[construct] fn / mark the field #[construct(default)]` |
 | `Ext<T>` or `ExecutionRef` in a type declared `singleton` | rustc E0277 ``` a `ulo::scope::Singleton` type cannot read `Ext<CurrentUser>` ```, with the note `declare the type #[injectable(execution)] or #[injectable(transient)]` |
-| a lifecycle hook on a type declared `execution` or `transient` | rustc E0277 `lifecycle hooks are only allowed on singletons`, with the note `remove the scope argument from #[injectable], or move the hook to a singleton` |
+| a lifecycle hook on a type declared `execution` or `transient` | rustc E0277 ``lifecycle hooks are only allowed on singleton and `Auto` types``, with the note `remove the scope argument from #[injectable], or move the hook to a singleton` |
 | `Dep<T>` where `T` is not `Send + Sync` | rustc's own `cannot be sent between threads safely` or `cannot be shared between threads safely`, with no Ulo note |
 | a constructor whose future is not `Send` | rustc E0277 `future cannot be sent between threads safely`, pointing at the constructor |
 

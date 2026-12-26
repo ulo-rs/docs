@@ -25,7 +25,7 @@ curl http://127.0.0.1:3000/greetings/Ada
 # {"message":"Hello, Ada!"}
 ```
 
-The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.3"`, which resolves from crates.io.
+The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.4"`, which resolves from crates.io.
 
 The generated `main` is a plain `fn main` that loads the configuration and calls `ulo_runtime_tokio::run` with `AppModule::new(config)` and the transport's server, which wires, connects, binds and serves until Ctrl-C or SIGTERM. `tokio` is a dev-dependency of the project, used by its tests.
 

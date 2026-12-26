@@ -9,14 +9,14 @@ For contract-first services with `.proto` files, see [gRPC](/docs/grpc).
 
 ## A first server
 
-A controller with one message and one event, served over TCP. This is `examples/25-rpc-basics`.
+A controller with one message and one event, served over TCP. This shows the parts of `examples/25-rpc-basics`, which holds the complete listing. `ulo new <name> --transport rpc-tcp` writes a runnable project; see [CLI commands](/docs/cli/commands).
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-rpc = "=0.1.0-alpha.3"
-ulo-rpc-tcp = "=0.1.0-alpha.3"
-ulo-runtime-tokio = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
+ulo-rpc = "=0.1.0-alpha.4"
+ulo-rpc-tcp = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```

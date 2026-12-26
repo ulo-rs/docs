@@ -3,20 +3,20 @@ title: Quick start
 description: A gRPC service from a .proto file to a running server, with a guard and a domain error.
 ---
 
-This page builds `examples/29-grpc-service`: a `Catalog` service with a unary method, a server-streaming method, a guard that reads the call's metadata, and an error that reaches the caller as a status code plus `google.rpc` details.
+This page shows the parts of `examples/29-grpc-service`, which holds the complete listing: a `Catalog` service with a unary method, a server-streaming method, a guard that reads the call's metadata, and an error that reaches the caller as a status code plus `google.rpc` details. `ulo new <name> --transport grpc` writes a project that builds and serves a smaller service; see [CLI commands](/docs/cli/commands).
 
 ## 1. Dependencies
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-grpc = "=0.1.0-alpha.3"
-ulo-runtime-tokio = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
+ulo-grpc = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 futures-util = "0.3"
 
 [build-dependencies]
-ulo-build = "=0.1.0-alpha.3"
+ulo-build = "=0.1.0-alpha.4"
 ```
 
 

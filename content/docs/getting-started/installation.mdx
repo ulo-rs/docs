@@ -5,10 +5,10 @@ description: Dependency lines for a tokio or smol application, Rust versions per
 
 ## Where the crates come from
 
-`0.1.0-alpha.3` is the current release, on crates.io. Every `ulo-*` crate in one application names the same version, since the crates pin each other to an exact version.
+`0.1.0-alpha.4` is the current release, on crates.io. Every `ulo-*` crate in one application names the same version, since the crates pin each other to an exact version.
 
 ```toml
-ulo = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
 ```
 
 ## Rust versions
@@ -25,14 +25,14 @@ Rust 1.88 is the floor for the workspace, and the crates use edition 2024. Six c
 
 ## An HTTP application on tokio
 
-This is the dependency set of `examples/01-hello`, with the release version in place of the example's workspace paths:
+These are the four ulo crates `examples/01-hello` depends on, at the release version, and `serde`, which the typed handlers in the [Quick Start](/docs/getting-started/quick-start) use:
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-http = "=0.1.0-alpha.3"
-ulo-http-hyper = "=0.1.0-alpha.3"
-ulo-runtime-tokio = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 serde = { version = "1", features = ["derive"] }
 ```
 
@@ -53,11 +53,11 @@ To run the application inside axum, actix-web, poem, rocket or salvo, an embeddi
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-http = "=0.1.0-alpha.3"
-ulo-http-hyper = { version = "=0.1.0-alpha.3", default-features = false }
-ulo-listener-smol = "=0.1.0-alpha.3"
-ulo-runtime-smol = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = { version = "=0.1.0-alpha.4", default-features = false }
+ulo-listener-smol = "=0.1.0-alpha.4"
+ulo-runtime-smol = "=0.1.0-alpha.4"
 ```
 
 `ulo-runtime-smol` has `run` and `shutdown_signal`, as `ulo-runtime-tokio` does. The `main` is under [Quick Start](/docs/getting-started/quick-start#the-same-application-on-smol).

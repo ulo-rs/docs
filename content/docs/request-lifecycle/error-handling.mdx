@@ -153,7 +153,7 @@ impl ErrorHandler<Http> for Refusals {
 }
 ```
 
-It is declared with `#[error_handlers(Refusals)]` on the impl, or on a handler, or as an `into AnyErrorHandler<Http>` entry in the module for the global tier.
+It is declared with `#[error_handlers(Refusals)]` on the impl, or on a handler, or as an `into AnyErrorHandler<Http>: [Refusals]` entry in the module's `providers` for the global tier.
 
 ### What a handler receives
 
