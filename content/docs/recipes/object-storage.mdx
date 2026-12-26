@@ -3,14 +3,16 @@ title: Object storage over the AWS SDK
 description: An S3 client built from options, checked against its bucket at startup, and served through upload and download routes.
 ---
 
-An application that keeps files in S3, or in an S3-compatible server, needs one SDK client for the process and a bucket it can reach. This recipe builds `aws-sdk-s3`'s `Client` as a singleton, checks the bucket with `HeadBucket` before the application serves, and wraps the calls in an `Objects` provider. It was compiled and run against MinIO in a container. It was not run against AWS.
+An application that keeps files in S3, or in an S3-compatible server, needs one SDK client for the process and a bucket it can reach. This recipe builds `aws-sdk-s3`'s `Client` as a singleton, checks the bucket with `HeadBucket` before the application serves, and wraps the calls in an `Objects` provider.
 
-Versions compiled with: `aws-sdk-s3` 1.166.0, `aws-config` 1.15.0, the `ulo` repository at `536e732f`. The MinIO run below was made against `ulo` 0.1.0-alpha.3 and has not been repeated.
+Built with `ulo` 0.1.0-alpha.4, `aws-sdk-s3` 1.166.0 and `aws-config` 1.15.0.
 
 ```toml title="Cargo.toml"
 [dependencies]
 ulo = "=0.1.0-alpha.4"
 ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-sdk-s3 = "1"
 ```
@@ -147,7 +149,7 @@ pub fn builder(options: StorageOptions) -> AppBuilder {
 
 ## What each seam does
 
-`connect` loads the SDK's shared configuration with `aws_config::defaults(..)`. With `keys: None` the credentials come from the SDK's default provider chain, which is what a deployment on AWS wants. With `keys` set, a static credentials provider is used. `endpoint` points the SDK at an S3-compatible server and turns on path-style addressing, which the run against MinIO used.
+`connect` loads the SDK's shared configuration with `aws_config::defaults(..)`. With `keys: None` the credentials come from the SDK's default provider chain, which is what a deployment on AWS wants. With `keys` set, a static credentials provider is used. `endpoint` points the SDK at an S3-compatible server and turns on path-style addressing. For AWS, set `endpoint: None`.
 
 `m.try_singleton(..)` takes the factory that calls `connect`. Loading the configuration is async, and an `Err` fails the start. The `Client` is bound as it is, and no `.on_destroy(..)` is written.
 
@@ -155,7 +157,7 @@ pub fn builder(options: StorageOptions) -> AppBuilder {
 
 `Objects` maps the SDK's errors to the error model of [Error handling](/docs/request-lifecycle/error-handling): a missing key is a `NotFound`, which renders as a 404, and any other failure is `Unavailable`. The service error is checked with `is_no_such_key()` on the typed error, not by matching text.
 
-## What ran
+## What it answers
 
 Against MinIO with a bucket created beforehand:
 

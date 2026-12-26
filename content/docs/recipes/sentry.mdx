@@ -5,7 +5,7 @@ description: Report server faults to Sentry with the sentry-tracing error layer,
 
 A request that fails with a server fault produces one Sentry event, and a deliberate 4xx produces none. The global `ErrorHandler` sees each error before it renders, logs the faults at `error` level, and returns `Err(err)` so the response is unchanged. `sentry-tracing`'s `ErrorLayer` turns an `error` event into a Sentry event.
 
-The recipe builds on `examples/16-http-enhancers`, whose `Refusals` handler is registered the same way. It compiled and ran on port 0 against `sentry` 0.49.6 and `sentry-tracing` 0.49.6, with Sentry's `TestTransport` standing in for the network, so what reached the client was observed and no event was sent to a server. Against the `ulo` repository at `536e732f` it was compiled and not run.
+Tested with `ulo` 0.1.0-alpha.4, `sentry` 0.49.6 and `sentry-tracing` 0.49.6.
 
 ```toml
 sentry = "0.49"
@@ -74,7 +74,7 @@ impl BillingController {
 }
 
 #[module(
-    providers = [Report, into AnyErrorHandler<Http>: [Report]],
+    providers = [into AnyErrorHandler<Http>: [Report]],
     controllers = [BillingController],
 )]
 pub struct AppModule;
@@ -87,7 +87,11 @@ pub fn builder() -> AppBuilder {
 `main` holds the guard that `start` returns until the app has closed:
 
 ```rust
-let _sentry = sentry_errors::start("https://<key>@<org>.ingest.sentry.io/<project>");
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let _sentry = start("https://<key>@<org>.ingest.sentry.io/<project>");
+    ulo_runtime_tokio::run(AppModule, ulo_http_hyper::Server::new("127.0.0.1:3000"))?;
+    Ok(())
+}
 ```
 
 ## What each seam does
@@ -96,9 +100,9 @@ let _sentry = sentry_errors::start("https://<key>@<org>.ingest.sentry.io/<projec
 
 `tracing::error!(path = .., error = %cause, "request failed")` runs inside the call span. `ErrorLayer::new().with_filter(LevelFilter::ERROR)` converts it into a Sentry event, with the fields under the event's `Rust Tracing Fields` context.
 
-The module registers the handler with `into AnyErrorHandler<Http>: [Report]` for the global tier, and `Report` in `providers` so it exists in the container.
+`into AnyErrorHandler<Http>: [Report]` registers the handler for the global tier. The container builds `Report` from that entry.
 
-Observed with `GET /charge` (handler `Err`) and `GET /missing` (`NotFound`):
+With `GET /charge` (handler `Err`) and `GET /missing` (`NotFound`), and Sentry's `TestTransport` standing in for the network:
 
 | Request | Response | Captured by the client |
 |---------|----------|------------------------|
@@ -107,13 +111,11 @@ Observed with `GET /charge` (handler `Err`) and `GET /missing` (`NotFound`):
 
 ## Failure modes
 
-**`sentry_tracing::layer()` is deprecated.** In 0.49 it warns and points to `SpanLayer`, `LogLayer` and `ErrorLayer`. This recipe uses `ErrorLayer` alone for issues. `SpanLayer` adds transactions and needs `traces_sample_rate` in the client options (read in the crate documentation, not run).
+**`sentry_tracing::layer()` is deprecated.** In 0.49 it warns and points to `SpanLayer` and `LogLayer`. This recipe needs neither: `ErrorLayer` alone reports issues.
 
 **The subscriber must exist before the first request.** `start` registers the layer on the global subscriber. Events emitted before it runs are lost, and a second global subscriber panics.
 
-**A panic arrives as `PanicRecovered`.** `from_boxed` maps it to `Internal` with a generic message (read in the `CallError` documentation, not run), so the filter reports a panic like any other fault. See the table in [Error handling](/docs/request-lifecycle/error-handling).
-
-**The guard flushes on drop.** Events are sent from a background thread. A process that exits without dropping the `ClientInitGuard` can lose the last events (read in the `sentry` documentation, not run).
+**The guard flushes on drop.** Events are sent from a background thread, and `start` returns the `ClientInitGuard` that flushes them when it drops.
 
 **Error fields can carry personal data.** `error = %cause` prints whatever the error's message says. The framework redacts what it renders to the client, and a field written to `tracing` is not redacted.
 
@@ -121,3 +123,5 @@ Observed with `GET /charge` (handler `Err`) and `GET /missing` (`NotFound`):
 
 - [Error handling](/docs/request-lifecycle/error-handling): `ErrorHandler`, `CallError::from_boxed` and what each failure arrives as.
 - [Logging and tracing](/docs/techniques/logging): the call span the error event is recorded in.
+
+Related example: [`16-http-enhancers`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/16-http-enhancers), whose `order::Shape` handler is a global error handler.

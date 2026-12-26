@@ -5,7 +5,7 @@ description: "Install an OpenFeature provider at startup, inject a flag client, 
 
 A route that ships dark and turns on for some callers needs a flag system, a way to pass the caller to it, and a gate on the route. OpenFeature separates the application from the flag vendor: the application evaluates flags through a client, and a provider crate (flagd, LaunchDarkly and others) answers. Here a `Flags` singleton wraps the client and a `FlagGuard` evaluates the flag a handler declares.
 
-This recipe compiled and ran against `open-feature` 0.3.0 and the `ulo` repository at `536e732f`.
+Tested with `ulo` 0.1.0-alpha.4 and `open-feature` 0.3.0.
 
 ```toml
 [dependencies]
@@ -13,9 +13,11 @@ ulo = "=0.1.0-alpha.4"
 ulo-http = "=0.1.0-alpha.4"
 ulo-http-hyper = "=0.1.0-alpha.4"
 ulo-runtime-tokio = "=0.1.0-alpha.4"
-ulo-transport = "=0.1.0-alpha.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 open-feature = "0.3"
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false }
 ```
 
 ## The code
@@ -177,29 +179,34 @@ pub fn builder() -> AppBuilder {
 
 ## Test
 
-The test uses the example support crate in the repository (`ex_support::start` and `call`); any HTTP client does the same. From published crates, `ulo_runtime_tokio::testing::start(TestApp::of(AppModule), ulo_http_hyper::Server::new("127.0.0.1:0"))` serves a `TestApp` on port 0 and returns a `ulo::testing::TestServer` with `addr()` and `close()`.
+`ulo_runtime_tokio::testing::start` serves a `TestApp` on a port the system chooses and returns a `TestServer` with `addr()`, `url(path)` and `close()`. Any HTTP client calls it. Append to the file above:
 
 ```rust
-use ex_support::http::{Call, call};
-use ex_support::start;
-use r3::flags::builder;
+#[cfg(test)]
+mod tests {
+    use ulo::TestApp;
+    use ulo_http_hyper::Server;
 
-#[tokio::test]
-async fn a_flagged_route_exists_only_for_the_callers_the_flag_admits() {
-    let server = start(builder()).await;
-    let status = async |path: &str, user: Option<&str>| {
-        let mut request = Call::get(path);
-        if let Some(user) = user {
-            request = request.header("x-user", user);
-        }
-        call(server.addr, request).await.status
-    };
-    assert_eq!(status("/cart", None).await, 200);
-    assert_eq!(status("/checkout", None).await, 404);
-    assert_eq!(status("/checkout", Some("bob")).await, 404);
-    assert_eq!(status("/checkout", Some("ada")).await, 200);
-    assert_eq!(status("/typo", Some("ada")).await, 404, "a flag the provider does not know reads as off");
-    server.stop().await.unwrap();
+    use super::*;
+
+    #[tokio::test]
+    async fn a_flagged_route_exists_only_for_the_callers_the_flag_admits() {
+        let server = ulo_runtime_tokio::testing::start(TestApp::of(AppModule), Server::new("127.0.0.1:0")).await.unwrap();
+        let client = reqwest::Client::new();
+        let status = async |path: &str, user: Option<&str>| {
+            let mut request = client.get(server.url(path));
+            if let Some(user) = user {
+                request = request.header("x-user", user);
+            }
+            request.send().await.unwrap().status().as_u16()
+        };
+        assert_eq!(status("/cart", None).await, 200);
+        assert_eq!(status("/checkout", None).await, 404);
+        assert_eq!(status("/checkout", Some("bob")).await, 404);
+        assert_eq!(status("/checkout", Some("ada")).await, 200);
+        assert_eq!(status("/typo", Some("ada")).await, 404, "a flag the provider does not know reads as off");
+        server.close().await.unwrap();
+    }
 }
 ```
 
@@ -208,7 +215,7 @@ async fn a_flagged_route_exists_only_for_the_callers_the_flag_admits() {
 - OpenFeature's provider registry is process-global. Two applications in one process, a test binary running several `TestApp`s included, share the provider that `Flags::new` installed last. Run flag tests in one test per binary, or install the provider once outside the application and have `Flags::new` only create the client.
 - A misspelled flag name never fails startup. It reads as off, so the route stays closed, as `/typo` shows. A test that asserts each flagged route opens for some caller catches it.
 - `Flags::enabled` awaits the provider on every guarded request. A provider that calls a remote service should cache or stream its flags; the guard has no timeout of its own.
-- The guard is written for `Http` because it reads a header. The flag evaluation is transport-neutral, and a guard for another transport reads its own context the way the one-guard-two-transports pattern does.
+- The guard is written for `Http` because it reads a header. The flag evaluation is transport-neutral, and a guard for another transport reads its own context, as [one guard for several transports](/docs/request-lifecycle/guards#one-guard-for-several-transports) shows.
 
 ## Reference
 

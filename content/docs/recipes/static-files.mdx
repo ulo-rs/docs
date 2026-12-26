@@ -5,7 +5,7 @@ description: Serve a directory beside the app's routes with tower-http ServeDir 
 
 A directory of files and the app's own routes answer from one port. `ServeDir` is a tower service rather than a layer, so it enters the pre-dispatch stage through `tower::layer::layer_fn`, with the rest of the stage as its fallback.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `fs`) and `tower` 0.5.3. The table and the traversal answer below were run again against the `ulo` repository at `536e732f`.
+Tested with `ulo` 0.1.0-alpha.4, `tower-http` 0.7.1 and `tower` 0.5.3.
 
 ```toml
 tower = "0.5"
@@ -71,7 +71,7 @@ pub fn builder() -> AppBuilder {
 
 `layer_fn(|inner| ServeDir::new(&dir).fallback(inner))` builds a `Layer` from a closure. The stage calls the closure once for each route stack, with `inner` set to `ulo_http::Service`: the rest of the stage, then routing and dispatch. `ServeDir` answers a request when a file matches the path and calls `inner` when none does, so `/` and `/api/orders` reach the controller.
 
-The layer is unscoped, so it also sees paths no route matches. With `public/hello.txt` and `public/docs/index.html` on disk, the observed answers were:
+The layer is unscoped, so it also sees paths no route matches. With `public/hello.txt` and `public/docs/index.html` on disk, the answers are:
 
 | Request | Answer |
 |---------|--------|
@@ -90,20 +90,22 @@ The layer is unscoped, so it also sees paths no route matches. With `public/hell
 
 ```text
 error[E0277]: the trait bound `ServeDir: Layer<ulo_http::Service>` is not satisfied
-  = note: required by a bound in `ulo_http::PreDispatch::<T>::layer`
+note: required by a bound in `ulo_http::PreDispatch::<T>::layer`
 ```
 
 `layer_fn` is the adapter from `|inner| service_around(inner)` to a `Layer`.
 
 **Without `call_fallback_on_method_not_allowed(true)`, every `POST` route answers 405.** Run without the option, `POST /api/orders` answered `405 Method Not Allowed` with `allow: GET,HEAD` and the handler never ran. A `PUT` to a path no route matches did the same. The 405 is a response the layer built, and the pre-dispatch stage hands such a response on as it is, so error handlers never see it.
 
-**A file shadows a route.** The layer runs first. With `public/index.html` present, `GET /` answered the file (`content-type: text/html`) and the `#[ulo_http::get("/")]` handler did not run.
+**A file shadows a route.** The layer runs first. With `public/index.html` present, `GET /` answers the file (`content-type: text/html`) and the `#[ulo_http::get("/")]` handler is never called.
 
 **The directory resolves against the working directory.** `ServeDir::new("public")` is relative. Started from a directory without `public/`, `GET /hello.txt` answered 404 and `GET /` still reached the route. Give a deployed app an absolute path from [configuration](/docs/configuration).
 
-**A traversal never reaches the layer.** `curl --path-as-is http://host/../Cargo.toml` answered `400` with `the path holds a . or .. segment`, from the server before the stage.
+**A traversal never reaches the layer.** `curl --path-as-is http://host/../Cargo.toml` answered `400` with ``the path holds a `.` or `..` segment``, from the server before the stage.
 
 ## Reference
 
 - [Middleware](/docs/request-lifecycle/middleware): `PreDispatch`, `layer`, `layer_for`, and what a layer's own response skips.
 - [Modules](/docs/core-concepts/modules): `Module` and `ModuleDef`, the hand-written form that carries `m.meta::<PreDispatch>()`.
+
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).

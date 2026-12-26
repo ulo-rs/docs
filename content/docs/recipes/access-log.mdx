@@ -3,9 +3,9 @@ title: Access log
 description: One log line per request, with status and duration, from tracing-subscriber span-close events on the call span.
 ---
 
-Each HTTP call runs in a `call` span that carries the method, path, route, status and `trace_id`. A `tracing_subscriber::fmt` subscriber that reports `FmtSpan::CLOSE` prints one line when that span closes, at the end of the request. The line carries the status and the busy and idle time. No middleware is involved.
+Each HTTP call runs in a `call` span that carries the method, path, route, status and `trace_id`. A `tracing_subscriber::fmt` subscriber that reports `FmtSpan::CLOSE` prints one line when that span closes, at the end of the request. The line carries the status and the busy and idle time. No middleware is involved. The span's fields are listed in [Logging and tracing](/docs/techniques/logging).
 
-The recipe builds on `examples/38-tracing` and the span table in [Logging and tracing](/docs/techniques/logging). It compiled and ran on port 0 against `tracing-subscriber` 0.3, `tracing` 0.1 and the `ulo` repository at `536e732f`.
+Tested with `ulo` 0.1.0-alpha.4, `tracing` 0.1 and `tracing-subscriber` 0.3.
 
 ```toml
 tracing = "0.1"
@@ -53,7 +53,7 @@ pub fn builder() -> AppBuilder {
 
 `with_span_events(FmtSpan::CLOSE)` makes the subscriber emit an event when a span closes, with `time.busy` and `time.idle`. The call span records `http.response.status_code` before it closes, so the closing line carries it. `with_ansi(false)` keeps colour codes out of a log file.
 
-Observed output for `GET /orders/7`, `GET /orders/abc` and `GET /nowhere`, the first line in full and each close line with the fields it shares with the first written `...`:
+Output for `GET /orders/7`, `GET /orders/abc` and `GET /nowhere`, the first line in full and each close line with the fields it shares with the first written `...`:
 
 ```text
 2026-12-04T01:59:36.512403Z  INFO call{otel.name="GET" otel.kind="server" ulo.transport="http" trace_id="2f102c61e901ce21629ca26bd39a4f7d" http.request.method="GET" url.path="/orders/7" url.scheme="http" http.route="/orders/{id}" otel.name=GET /orders/{id} ulo.handler=OrdersController::order}: loading order order=7
@@ -80,3 +80,5 @@ An event inside the handler (`loading order order=7`) is printed with the same s
 
 - [Logging and tracing](/docs/techniques/logging): the call span, its attributes, and OpenTelemetry export.
 - [Interceptors](/docs/request-lifecycle/interceptors): where a per-request field is added from handler context.
+
+Related example: [`38-tracing`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/38-tracing).

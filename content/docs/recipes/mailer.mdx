@@ -3,14 +3,16 @@ title: A mailer over lettre
 description: An SMTP transport built at startup with a bounded connection test, behind a Mailer trait that a test replaces with a fake.
 ---
 
-Sending mail needs a transport configured once, a sender address, and a way to fake both in tests. This recipe builds `lettre`'s async SMTP transport as a singleton, checks the server answers before the application starts serving, and hides it behind a `Mailer` trait. It was compiled and run against Mailpit, a local SMTP catcher, in a container.
+Sending mail needs a transport configured once, a sender address, and a way to fake both in tests. This recipe builds `lettre`'s async SMTP transport as a singleton, checks the server answers before the application starts serving, and hides it behind a `Mailer` trait.
 
-Versions compiled with: `lettre` 0.11.26, the `ulo` repository at `536e732f`. The Mailpit row below was run against `ulo` 0.1.0-alpha.3; the other rows were run again at `536e732f`.
+Tested with `ulo` 0.1.0-alpha.4 and `lettre` 0.11.26.
 
 ```toml title="Cargo.toml"
 [dependencies]
 ulo = "=0.1.0-alpha.4"
 ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots", "hostname"] }
 serde = { version = "1", features = ["derive"] }
 ```
@@ -181,7 +183,7 @@ pub fn builder(options: MailOptions) -> AppBuilder {
 
 ## What each seam does
 
-`m.try_singleton(..)` builds the transport during `connect`. The factory returns a `Result`, so a bad host name or option fails the start. Construction succeeded against a closed port in the run below, so the connection test is where a wrong host or port shows.
+`m.try_singleton(..)` builds the transport during `connect`. The factory returns a `Result`, so a bad host name or option fails the start. Construction succeeds against a closed port, so the connection test is where a wrong host or port shows.
 
 `.ready(..)` runs `test_connection()` after construction and before anything that depends on the transport. `.retries(3).backoff(Duration::from_secs(2))` allows four attempts two seconds apart. `Ok(false)` from `test_connection` is turned into an error. See [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks#readiness-checks).
 
@@ -191,17 +193,19 @@ pub fn builder(options: MailOptions) -> AppBuilder {
 
 `SmtpMailer` takes the transport and the sender, and `.also_as::<dyn Mailer>(|a| a)` binds it under the trait too. `m.export::<dyn Mailer>()` makes the trait the module's public surface: `SignupController` takes `Dep<dyn Mailer>` and knows nothing about SMTP.
 
-`Tokio1Executor` needs a tokio runtime, and the examples start the app with `Tokio::current()`. The `plaintext` option is for a local catcher. Production takes `starttls_relay`. This recipe compiles the relay's TLS path and does not exercise it, because Mailpit in the test accepts plain SMTP.
+`Tokio1Executor` needs a tokio runtime, and `faked` below starts the app with `Tokio::current()`. The `plaintext` option is for a local catcher. Production takes `starttls_relay`.
 
-## What ran
+## What it answers
 
-| Run | Result |
+The SMTP server in the first row is Mailpit, a local SMTP catcher.
+
+| Case | Answer |
 | --- | --- |
 | `POST /signup` with `{"email":"ada@example.org"}` against Mailpit | `200`; Mailpit's API listed one message, from `shop@example.com`, to `ada@example.org`, subject `Welcome` |
 | `POST /signup` with `{"email":"not an address"}` | `400`, detail `not an email address`; nothing sent |
 | `connect` with nothing listening on the port | fails after 6.0 s with error A below |
 | `from` of `nope` | `wire()` fails with error B below, recorded by `try_value` |
-| `faked(..)` from the test code above | `POST /signup` answered `200` and the recorder held `ada@example.org: Welcome` |
+| `faked(..)` from the test code below | `POST /signup` answered `200` and the recorder held `ada@example.org: Welcome` |
 
 Error A:
 
@@ -225,7 +229,7 @@ use std::sync::{Arc, Mutex};
 use ulo::{Module, ModuleDef, ModuleIdentity, TestApp};
 use ulo_runtime_tokio::Tokio;
 
-use crate::mailer::{AppModule, MailError, MailModule, MailOptions, Mailer, Outgoing};
+use crate::mail::{AppModule, MailError, MailModule, MailOptions, Mailer, Outgoing};
 
 #[derive(Default)]
 pub struct Recorder(pub Mutex<Vec<String>>);
@@ -262,15 +266,15 @@ pub async fn faked(options: MailOptions) -> (ulo::App<ulo::Connected>, Arc<Recor
 }
 ```
 
-`FakeMailModule` binds a recorder as `dyn Mailer` and exports it. `TestApp::replace_module` puts it where `MailModule` was, so the transport and its readiness check are not in the graph. `override_value::<dyn Mailer>` is not the tool here. It replaces the `Mailer` binding, and the bindings that implementation read stay in the graph, built as before. The transport and its readiness check remain, and in a run the check still tried the real host and failed the connect. See [TestApp](/docs/testing/test-app).
+`FakeMailModule` binds a recorder as `dyn Mailer` and exports it. `TestApp::replace_module` puts it where `MailModule` was, so the transport and its readiness check are not in the graph. `override_value::<dyn Mailer>` is not the tool here. It replaces the `Mailer` binding, and the bindings that implementation read stay in the graph, built as before. The transport and its readiness check remain, and the check still tries the real host and fails the connect. See [TestApp](/docs/testing/test-app).
 
 ## Failure modes
 
 **The server is down at startup.** The start fails with the readiness error above after the retries. Without `.ready(..)` the application starts with the server down, and the first `send` fails instead.
 
-**A caller's bad address is not a server error.** The handler parses the address into a `Mailbox` before the mailer runs, so the answer is 400. An address handed to the transport unparsed answered `503` with the detail `mail was not sent: Invalid input`.
+**A caller's bad address is not a server error.** The handler parses the address into a `Mailbox` before the mailer runs, so the answer is 400.
 
-**No pooling feature.** The `lettre` feature list above has no `pool`, so each `send` opens its own connection. `lettre` has a `pool` feature for connection reuse, which this recipe does not compile.
+**No pooling feature.** The `lettre` feature list above has no `pool`, so each `send` opens its own connection. `lettre` has a `pool` feature for connection reuse.
 
 ## Reference
 

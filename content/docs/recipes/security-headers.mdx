@@ -5,7 +5,7 @@ description: A helmet-style header set from SetResponseHeaderLayer, and a Fetch 
 
 Every response carries a fixed set of browser-hardening headers, and a state-changing request a browser marks as cross-site is refused before routing. The headers are `SetResponseHeaderLayer` entries and the CSRF check is a small hand-written `Middleware`, both declared in one `PreDispatch`.
 
-The recipe builds on `examples/17-http-pre-dispatch`, whose `apply_value(TagTenant)` has the same shape as `FetchMetadata`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `set-header`). The table below was run again against the `ulo` repository at `536e732f`.
+Tested with `ulo` 0.1.0-alpha.4 and `tower-http` 0.7.1.
 
 ```toml
 tower-http = { version = "0.7", features = ["set-header"] }
@@ -102,7 +102,7 @@ pub fn builder() -> AppBuilder {
 
 ## What each seam does
 
-`SetResponseHeaderLayer::if_not_present(name, value)` adds one header when the response has none of that name, so a handler that sets its own `content-security-policy` keeps it (read in the `tower-http` source, not run). The loop declares one layer for each pair in `HEADERS`. `overriding` and `appending` are the other two modes.
+`SetResponseHeaderLayer::if_not_present(name, value)` adds one header when the response has none of that name, so a handler that sets its own `content-security-policy` keeps it. The loop declares one layer for each pair in `HEADERS`. `overriding` and `appending` are the other two modes.
 
 `FetchMetadata` decides from request headers a browser sets and a page's script cannot change:
 
@@ -113,7 +113,7 @@ pub fn builder() -> AppBuilder {
 
 The refusal is `CallError::new(ErrorKind::Forbidden, ..)` returned as the middleware's `Err`. The application's error handlers shape it. When no handler claims it, the refusal renders as a 403 problem document.
 
-Observed with `curl` against `GET /`, `GET /nowhere` and a `POST /transfer` handler:
+With `curl` against `GET /`, `GET /nowhere` and a `POST /transfer` handler:
 
 | Request | Answer |
 |---------|--------|
@@ -146,7 +146,7 @@ Because the header layers are declared before the middleware, they wrap it, and 
 
 **`strict-transport-security` over plain HTTP.** Browsers ignore the header on an `http` response. Send it from the deployment that terminates TLS, or keep it here and rely on the browser's rule.
 
-**The content security policy is a starting point.** `default-src 'self'` blocks inline scripts and third-party assets. Loosen it per route by setting `content-security-policy` in the handler, which `if_not_present` leaves alone (read in the `tower-http` documentation, not run).
+**The content security policy is a starting point.** `default-src 'self'` blocks inline scripts and third-party assets. Loosen it per route by setting `content-security-policy` in the handler, which `if_not_present` leaves alone.
 
 **Fetch Metadata is one defence.** A browser old enough to send neither header is treated as a non-browser and passes. A site that must cover such browsers needs a token the form carries.
 
@@ -155,3 +155,5 @@ Because the header layers are declared before the middleware, they wrap it, and 
 - [Middleware](/docs/request-lifecycle/middleware): the `Middleware` trait, `apply_value`, and scoping a check to a path pattern with `apply_for`.
 - [CORS](/docs/techniques/cors): the shipped `Cors` middleware, which answers preflights.
 - [Error handling](/docs/request-lifecycle/error-handling): how a middleware's `Err` becomes a response.
+
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).

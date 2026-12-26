@@ -3,7 +3,7 @@ title: Quick Start
 description: One module, one controller and one route, served on tokio and hyper.
 ---
 
-This page builds `examples/01-hello` in one file. It needs Rust 1.88 or later.
+This page serves one route, then adds a service and typed requests. It needs Rust 1.88 or later.
 
 ## Create the project
 
@@ -25,6 +25,7 @@ ulo = "=0.1.0-alpha.4"
 ulo-http = "=0.1.0-alpha.4"
 ulo-http-hyper = "=0.1.0-alpha.4"
 ulo-runtime-tokio = "=0.1.0-alpha.4"
+serde = { version = "1", features = ["derive"] }
 ```
 
 ## Write the application
@@ -53,8 +54,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The example splits this across `src/lib.rs` (the controller, the module and a `builder()` function) and `src/main.rs`, so its tests can start the same application on another port. `main` there also installs a `tracing` subscriber and reads the port from `PORT`.
-
 ## Run it
 
 ```bash
@@ -68,7 +67,7 @@ curl http://127.0.0.1:3000/
 
 `run` writes `listening on 127.0.0.1:3000 (http)` to stderr once the socket is bound. When a `tracing` subscriber is installed it logs that address at `info` instead, as `ulo.transport` and `address`.
 
-Ctrl-C ends the process: SIGINT or SIGTERM starts a shutdown that drains in-flight requests, and `run` returns. A second signal during the drain ends the process at once with status 130 (SIGINT) or 143 (SIGTERM). A signal that arrives while `connect` runs hooks is held, and the application shuts down as soon as it has started.
+Ctrl-C drains in-flight requests and ends the process. See [Shutdown](/docs/core-concepts/shutdown).
 
 ## What each part does
 
@@ -78,45 +77,28 @@ Ctrl-C ends the process: SIGINT or SIGTERM starts a shutdown that drains in-flig
 - `ulo_runtime_tokio::run(AppModule, server)` starts a tokio runtime and serves the application until SIGINT or SIGTERM. `server` is one server or a tuple of two to eight, bound in the order written. It returns `Err(RunError)` when startup is refused or the shutdown recorded failures.
 - `Server::new("127.0.0.1:0")` binds a port the operating system chooses, and the `listening` line reports it.
 
-## The phases `run` performs
-
-`run` is the startup chain with no setting changed. An application that sets a builder option (`drain_timeout`, `shutdown_timeout`, `unserved`, a test clock), reads the application between two phases, ends on a future of its own or configures its runtime writes the chain itself. This needs `tokio` with the `macros` and `rt-multi-thread` features in `Cargo.toml`:
-
-```rust
-use ulo::App;
-use ulo_http_hyper::Server;
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let app = App::builder(AppModule)
-        .runtime(Tokio::current())
-        .wire()?
-        .connect()
-        .await?
-        .bind(Server::new("127.0.0.1:3000"))
-        .listen()
-        .await?;
-    for bound in app.addresses() {
-        println!("listening on http://{}", bound.addr);
-    }
-    app.serve(shutdown_signal()).await?;
-    Ok(())
-}
-```
-
-`wire()` checks the module graph and reports every problem at once. `connect()` builds the providers and runs their hooks. `bind(..)` registers a server, `listen()` acquires its sockets, and `serve(..)` runs until the signal future resolves. `app.addresses()` returns the addresses bound. `shutdown_signal()` installs its handlers when `serve` first polls it. A signal that arrives during `connect` therefore takes its default action and ends the process with no hook run, and a second signal during the drain does not end the process.
-
 ## Add a service and typed requests
 
-A handler names what it needs in its signature. A provider is injected as `Dep<T>`, and extractors read and validate the request. This is `examples/15-http-requests` trimmed to two routes; it also needs `serde` with the `derive` feature in `Cargo.toml`.
+A handler names what it needs in its signature. A provider is injected as `Dep<T>`, and extractors read and validate the request. This is the complete `src/main.rs`: the hello route, a `Notes` service and a controller that uses it.
 
-```rust
+```rust title="src/main.rs"
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use ulo::{Dep, controller, handlers, injectable, module};
 use ulo_http::{Created, Json, Query, Valid, Validate};
+use ulo_http_hyper::Server;
+
+#[controller]
+pub struct HelloController;
+
+#[handlers]
+impl HelloController {
+    #[ulo_http::get("/")]
+    fn hello(&self) -> &'static str {
+        "Hello, ulo!"
+    }
+}
 
 #[derive(Clone, Serialize)]
 pub struct Note {
@@ -163,41 +145,45 @@ impl NotesController {
     }
 }
 
-#[module(providers = [Notes], controllers = [NotesController])]
-pub struct NotesModule;
-```
-
-`#[construct(default)]` on a field gives the service its own state instead of an injected dependency. `Created::at` answers `201` with a `Location` header. A title outside 1 to 20 characters is refused with `422` before the handler runs. `Validate` is the derive that reads the `#[validate(..)]` attributes, and `Valid<..>` is the extractor wrapper that runs it; both come from `ulo_http`.
-
-To serve it, import `NotesModule` from `AppModule`:
-
-```rust
-#[module(imports = [NotesModule], controllers = [HelloController])]
+#[module(providers = [Notes], controllers = [HelloController, NotesController])]
 pub struct AppModule;
-```
 
-A module lists the modules it imports under `imports`, as `examples/03-traits-and-qualifiers` does with `imports = [DbModule]`.
-
-The extractors, validation and typed errors are covered in [Extractors](/docs/extractors).
-
-## The same application on smol
-
-`examples/22-http-on-smol` is example 01 with the runtime and listener swapped. The module and controller are unchanged, and `Cargo.toml` takes the smol dependencies from [Installation](/docs/getting-started/installation). `main` differs in the runtime and the server type:
-
-```rust title="src/main.rs"
-use ulo_http_hyper::ServerOn;
-use ulo_listener_smol::SmolListener;
-
-fn main() -> Result<(), ulo::BoxError> {
-    ulo_runtime_smol::run(AppModule, ServerOn::<SmolListener>::new("127.0.0.1:3000"))?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(AppModule, Server::new("127.0.0.1:3000"))?;
     Ok(())
 }
 ```
 
-`ServerOn::<SmolListener>` is the hyper server over the smol listener. `ulo_runtime_smol::run` serves on an executor it builds, with the same signal handling as the tokio `run`. An application that writes the phases itself uses `Smol::block_on`, which answers an `io::Result` (an `Err` when the operating system refuses a worker thread), and `ulo_runtime_smol::shutdown_signal()`. Nothing in the application runs on tokio's runtime; hyper pulls in only tokio's synchronisation primitives.
+`#[construct(default)]` on a field gives the service its own state instead of an injected dependency. `Created::at` answers `201` with a `Location` header. A title outside 1 to 20 characters is refused with `422` before the handler runs. `Validate` is the derive that reads the `#[validate(..)]` attributes, and `Valid<..>` is the extractor wrapper that runs it; both come from `ulo_http`.
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/notes -H 'content-type: application/json' -d '{"title":"first"}'
+```
+
+```text
+HTTP/1.1 201 Created
+content-type: application/json
+location: /notes/1
+
+{"id":1,"title":"first"}
+```
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/notes -H 'content-type: application/json' -d '{"title":""}'
+```
+
+```text
+HTTP/1.1 422 Unprocessable Entity
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"`Json` failed 1 validation rule","details":[{"type":"field_violations","violations":[{"field":"title","description":"length must be between 1 and 20"}]}]}
+```
+
+A module that lives in its own file is imported by the module that uses it: `#[module(imports = [NotesModule], ..)]`. The extractors, validation and typed errors are covered in [Extractors](/docs/extractors).
 
 ## Next
 
+- [Controllers and Routing](/docs/getting-started/controllers-and-routing): a complete CRUD controller and the routing rules.
+- [Providers](/docs/core-concepts/providers), then [Core Concepts](/docs/core-concepts): modules, providers, scopes.
 - [Project Structure](/docs/getting-started/project-structure): the larger starting point `ulo new` writes.
-- [Core Concepts](/docs/core-concepts): modules, providers, scopes.
 - [Request Lifecycle](/docs/request-lifecycle): guards, interceptors and error handlers.

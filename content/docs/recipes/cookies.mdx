@@ -5,7 +5,7 @@ description: Read, set and sign cookies from a handler with the tower-cookies la
 
 A handler reads and writes cookies through a `Cookies` handle that `CookieManagerLayer` places in the request's extensions. The layer collects the changes and writes the `set-cookie` headers when the handler returns.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-cookies` 0.11.0 with the `signed` feature. The table below was run again against the `ulo` repository at `536e732f`.
+Tested with `ulo` 0.1.0-alpha.4 and `tower-cookies` 0.11.0.
 
 ```toml
 tower-cookies = { version = "0.11", features = ["signed"] }
@@ -81,7 +81,7 @@ pub fn builder() -> AppBuilder {
 
 The signing `Key` is a singleton the module registers with `m.value(..)` and exports. `PrefsController` injects it as `Dep<Key>`, and `cookies.signed(&key)` returns a jar whose `add` signs and whose `get` verifies.
 
-Observed with `curl -c jar -b jar`:
+With `curl -c jar -b jar`:
 
 | Request | Answer |
 |---------|--------|
@@ -93,11 +93,9 @@ Observed with `curl -c jar -b jar`:
 
 ## Failure modes
 
-**`Key::generate()` changes on every start.** Cookies signed before a restart no longer verify and read as absent. Build the key from a configured secret with `Key::from(&bytes)` and register that. `Key::from` panics on fewer than 64 bytes (read in the `cookie` source, not run). See [secrets](/docs/configuration/secrets).
+**`Key::generate()` changes on every start.** Cookies signed before a restart no longer verify and read as absent. Build the key from a configured secret with `Key::from(&bytes)` and register that. `Key::from` panics on fewer than 64 bytes. See [secrets](/docs/configuration/secrets).
 
 **A cookie without `Path` is scoped to the request's directory.** The signed cookie above carries no `Path`, so browsers send it back only to paths under `/`. For a request to `/signed` that is `/`, but a handler at `/a/b/c` would scope it to `/a/b`. Set `Path=/`, as `/theme` does.
-
-**`Host<Cookies>` without the layer is a 500.** `Host<T>` answers `HostMissing` when nothing put a `T` in the request's extensions, which renders 500 with the message withheld (read in the `Host` documentation, not run).
 
 **Set the attributes explicitly.** `Cookie::new` sets none of `HttpOnly`, `Secure` or `SameSite`. The `/theme` handler sets `HttpOnly` and `SameSite=Lax`, and the cookie it produced carried exactly those and `Path=/`.
 
@@ -106,3 +104,5 @@ Observed with `curl -c jar -b jar`:
 - [Middleware](/docs/request-lifecycle/middleware): `layer`, `adopt` and handing a value to a handler as `Host<T>`.
 - [Built-in extractors](/docs/extractors/built-in): `Host`, `Header` and the typed `headers` crate extractors.
 - [Secrets](/docs/configuration/secrets): where a signing key comes from.
+
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).

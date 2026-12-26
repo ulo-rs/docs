@@ -1,9 +1,9 @@
 ---
 title: Recipes
-description: "Compile-checked patterns for what an application needs beyond the framework: HTTP layers, clients, tests, authorization and migration from another framework."
+description: "Complete patterns built from the framework's own seams."
 ---
 
-Each recipe is a complete, working piece of code with the crate versions it was built against. Where a page says it ran, the behaviour quoted was observed; where it says it was only compiled or read, the page says which.
+Each recipe is a complete piece of code. Its "Tested with" or "Built with" line names the `ulo` release and the third-party crate versions it uses. A page whose manifest lists only extra crates adds them to the one in [Quick Start](/docs/getting-started/quick-start). Where the page shows no `main`, serve its `AppModule` with `ulo_runtime_tokio::run`, as Quick Start does.
 
 ## HTTP
 

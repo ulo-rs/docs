@@ -5,7 +5,7 @@ description: Give every request an x-request-id and echo it on the response with
 
 Each request carries an `x-request-id`: the caller's when it sent one, a new UUID otherwise. The handler reads it from the request headers and the response returns it, including the answers the framework writes for paths no route matches.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 (feature `request-id`, which brings `uuid` with it). The table below was run again against the `ulo` repository at `536e732f`.
+Tested with `ulo` 0.1.0-alpha.4 and `tower-http` 0.7.1.
 
 ```toml
 tower-http = { version = "0.7", features = ["request-id"] }
@@ -58,7 +58,7 @@ pub fn builder() -> AppBuilder {
 
 Declaration order is nesting order: the first layer declared is outermost. `Set` is declared first so it runs before `Propagate` reads the request header.
 
-Observed with `curl`:
+With `curl`:
 
 | Request | Answer |
 |---------|--------|
@@ -80,3 +80,5 @@ Observed with `curl`:
 
 - [Middleware](/docs/request-lifecycle/middleware): `layer` and the order entries run in.
 - [Logging and tracing](/docs/techniques/logging): trace context across transports.
+
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).

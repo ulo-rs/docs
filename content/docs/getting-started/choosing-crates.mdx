@@ -1,0 +1,53 @@
+---
+title: Choosing Crates
+description: Which ulo crates an application adds, by what it needs to do and which runtime it runs on.
+---
+
+An application that serves adds `ulo`, one runtime crate, and a transport crate with a server crate for each protocol. All `ulo-*` crates in one application carry the same version, pinned with `=`:
+
+```toml
+ulo = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+```
+
+The runtime is `ulo-runtime-tokio` or `ulo-runtime-smol`. A server crate opens a socket or joins a broker for one transport. The transport crate, such as `ulo-http`, holds the attributes and types handlers name, so it is a dependency of its own. On smol, `ulo-http-hyper` takes `default-features = false` and `ulo-listener-smol` is added: see [Installation](/docs/getting-started/installation#an-http-application-on-smol). [Installation](/docs/getting-started/installation) lists the Rust version each crate needs.
+
+## I want to ...
+
+| I want to | Add | Read |
+| --- | --- | --- |
+| Serve HTTP | `ulo-http` and `ulo-http-hyper` | [Quick Start](/docs/getting-started/quick-start) |
+| Mount an application inside an existing axum, actix-web, poem, rocket or salvo server | `ulo-http` and `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket` or `ulo-http-salvo` | [HTTP Servers](/docs/http-adapters) |
+| Serve WebSocket gateways on the HTTP port | `ulo-ws` beside the HTTP server crate (any but `ulo-http-actix`) | [WebSocket](/docs/websocket) |
+| Serve gateways on a port of their own | `ulo-ws` and `ulo-ws-hyper` in place of the HTTP server | [Separate port](/docs/websocket/separate-port) |
+| Broadcast to clients across processes | `ulo-ws-redis` | [Redis broadcast](/docs/websocket/redis-broadcast) |
+| Answer RPC calls and events | `ulo-rpc` and one link: `ulo-rpc-tcp`, `ulo-rpc-tcp-smol`, `ulo-rpc-udp`, `ulo-rpc-nats`, `ulo-rpc-redis`, `ulo-rpc-mqtt`, `ulo-rpc-rabbitmq` or `ulo-rpc-kafka` | [Microservices](/docs/microservices) |
+| Serve gRPC | `ulo-grpc`, and `ulo-build` as a build dependency | [gRPC](/docs/grpc) |
+| Serve GraphQL | `ulo-graphql`, `ulo-graphql-http` and an HTTP server crate, with `ulo-graphql-async-graphql` or `ulo-graphql-juniper` | [GraphQL](/docs/graphql) |
+| Use a database | `ulo-db-sqlx`, `ulo-db-seaorm`, `ulo-db-diesel`, `ulo-db-mongodb` or `ulo-db-redis` | [Database](/docs/database) |
+| Read configuration from files and the environment | `ulo-config` | [Configuration](/docs/configuration) |
+| Answer liveness, readiness and startup probes | `ulo-health` with `ulo-health-http` or `ulo-health-grpc` | [Health Checks](/docs/techniques/health) |
+| Adopt a socket from systemd or another supervisor | `ulo-net` | [Socket activation](/docs/deployment/socket-activation) |
+| Export traces over OpenTelemetry | `ulo-otel` and `ulo-otel-otlp` | [Logging and Tracing](/docs/techniques/logging) |
+| Create and run projects | `ulo-cli`, installed as a binary | [CLI](/docs/cli) |
+
+A chapter's own dependency block is the authority for its crates.
+
+## Runtimes
+
+The core owns no async runtime and no socket. HTTP, WebSocket and GraphQL run on tokio or smol. Other parts need tokio:
+
+| Part | Runtime |
+| --- | --- |
+| Core, HTTP and WebSocket on hyper, GraphQL, configuration, health over HTTP | tokio or smol |
+| RPC over TCP with `ulo-rpc-tcp-smol` | smol |
+| The other RPC links, `ulo-ws-redis` | tokio-bound: each is built and served with tokio |
+| gRPC, `ulo-health-grpc`, every `ulo-db-*` store, the axum, actix-web, poem, rocket and salvo hosts | the application runs on tokio |
+
+An application on another runtime fails `listen` for gRPC and `connect` for a store. See [Runtimes](/docs/http-adapters/runtimes).
+
+## Crates that arrive transitively
+
+An application does not name these: `ulo-macros`, `ulo-http-macros`, `ulo-ws-macros`, `ulo-rpc-macros`, `ulo-grpc-macros`, `ulo-transport-macros`, `ulo-handler-codegen`, `ulo-transport`, `ulo-server-hyper`, `ulo-listener-tokio` and `ulo-rpc-tcp-core`. The [Crate Map](/docs/api-reference/crate-map) lists every published crate.

@@ -3,7 +3,7 @@ title: Project Structure
 description: The files ulo new writes, how its main wires an application, and where new modules go.
 ---
 
-`ulo new` writes a project from templates compiled into the binary. It fetches nothing, and the tests it writes run offline. Created below a Cargo workspace, the project is added to that workspace's `members` (as `cargo new` does) and the command prints one line naming the manifest. When that manifest cannot take it, the project carries an empty `[workspace]` table of its own and the command says so. The default project serves HTTP; `--transport` and `--db` change the transport and add a database layer (see [CLI Commands](/docs/cli/commands#ulo-new)).
+`ulo new` writes a project from templates compiled into the binary. It fetches nothing, and the tests it writes run offline. Created below a Cargo workspace, the project is added to that workspace's `members` (as `cargo new` does) and the command prints one line naming the manifest. When that manifest cannot take it, the project carries an empty `[workspace]` table of its own and the command says so. The default project serves HTTP; `--transport` and `--db` change the transport and add a database layer (see [CLI Commands](/docs/cli/commands#ulo-new)). An `rpc-*` project builds and passes its tests, and `cargo run` refuses it until its `main` is changed: the fix is in [CLI Commands](/docs/cli/commands#transports).
 
 ## What `ulo new my-app` writes
 
@@ -34,7 +34,18 @@ curl http://127.0.0.1:3000/greetings/Ada
 
 ## The root module
 
-`src/app.rs` implements `Module` by hand rather than with `#[module]`, because the root module holds the loaded `Config`: modules that read their own configuration section take it while they register.
+Most modules are written with the attribute:
+
+```rust
+#[module(
+    imports = [HealthModule::new(), HealthHttp::new()],
+    providers = [Greeter],
+    controllers = [GreetingController],
+)]
+pub struct AppModule;
+```
+
+The generated root holds the loaded `Config`, so it implements `Module` by hand. Modules that read their own configuration section take the `Config` while they register.
 
 ```rust title="src/app.rs"
 use serde::Deserialize;
@@ -81,7 +92,7 @@ impl Module for AppModule {
 }
 ```
 
-This is `crates/ulo-cli/src/templates/new/common/app.rs` with the HTTP transport's imports filled in. `HealthModule` and `HealthHttp` serve `/health/live`, `/health/ready` and `/health/started`. A module written with `#[module]` and one written against `ModuleDef` bind the same things; example `14-without-macros` shows the equivalence.
+`HealthModule` and `HealthHttp` serve `/health/live`, `/health/ready` and `/health/started`. A module written with `#[module]` and one written against `ModuleDef` bind the same things; [Without macros](/docs/core-concepts/without-macros#what-the-macros-lower-to) lists the equivalents.
 
 ## The entry point
 
@@ -120,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The configuration is layered: `config/app.toml` first, then environment variables named `APP_<SECTION>__<KEY>`. `APP_SERVER__ADDRESS=0.0.0.0:8080 cargo run` overrides `server.address`. The address is read from the loaded configuration before the application starts. A configuration that does not read leaves it empty, and `run` stops at `wire`, which reads `AppConfig` again through `ConfigModule` and reports the failure before any server is prepared. `run` serves until SIGINT or SIGTERM. A project that sets a builder option writes the phases `run` performs; see [Quick Start](/docs/getting-started/quick-start#the-phases-run-performs). See [Configuration](/docs/configuration).
+The configuration is layered: `config/app.toml` first, then environment variables named `APP_<SECTION>__<KEY>`. `APP_SERVER__ADDRESS=0.0.0.0:8080 cargo run` overrides `server.address`. The address is read from the loaded configuration before the application starts. A configuration that does not read leaves it empty, and `run` stops at `wire`, which reads `AppConfig` again through `ConfigModule` and reports the failure before any server is prepared. `run` serves until SIGINT or SIGTERM. A project that sets a builder option writes the phases `run` performs; see [Application Phases](/docs/core-concepts/application-phases#the-phases-run-performs). See [Configuration](/docs/configuration).
 
 ## The manifest
 
@@ -130,4 +141,4 @@ These resolve from crates.io, where every published `ulo-*` crate is at that ver
 
 ## Growing the project
 
-Each feature is a module: it binds its providers and controllers and exports what other modules may read. A binding another module does not export is invisible to it, and `wire()` reports a read of one with the key, the reader and the reader's module (example `06-modules`). `ulo generate` writes the file for a module, provider, controller, gateway or resolver and prints the lines that register it; see [CLI Commands](/docs/cli/commands#ulo-generate).
+Each feature is a module: it binds its providers and controllers and exports what other modules may read. A binding another module does not export is invisible to it, and `wire()` reports a read of one with the key, the reader and the reader's module (see [Modules](/docs/core-concepts/modules#what-is-refused)). `ulo generate` writes the file for a module, provider, controller, gateway or resolver and prints the lines that register it. A new feature module is imported by the module that uses it: in a `#[module]` root that is one entry in `imports`, as in `imports = [HealthModule::new(), NotesModule]`, and in the generated root it is one `m.import(NotesModule);` line; see [CLI Commands](/docs/cli/commands#ulo-generate).

@@ -2,8 +2,10 @@
   "title": "Getting Started",
   "pages": [
     "index",
-    "installation",
     "quick-start",
+    "controllers-and-routing",
+    "installation",
+    "choosing-crates",
     "project-structure",
     "development-workflow"
   ]

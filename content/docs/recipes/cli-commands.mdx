@@ -5,7 +5,9 @@ description: "Run a one-shot command with the application's providers and no ser
 
 A migration, a report or an admin task needs the application's providers and none of its sockets. `clap` parses the command line. `App::execute` opens one execution per command, and the command is resolved from the container in that execution like any other provider.
 
-This recipe builds on `examples/12-standalone` and compiled against `clap` 4.6.10 and the `ulo` repository at `536e732f`. The binary and the tests were run.
+The package is named `ledger`: the code below is its `src/lib.rs`, and the binary is `src/main.rs`.
+
+Tested with `ulo` 0.1.0-alpha.4 and `clap` 4.6.10.
 
 ```toml
 [dependencies]
@@ -17,7 +19,7 @@ clap = { version = "4.6", features = ["derive"] }
 
 ## The code
 
-```rust
+```rust title="src/lib.rs"
 use clap::{Parser, Subcommand};
 use ulo::{App, AppBuilder, Closed, Connected, Dep, ExecOptions, Ext, LookupError, injectable, module};
 
@@ -80,9 +82,9 @@ pub async fn dispatch(app: &App<Connected>, cli: Cli) -> Result<Result<String, L
 
 The binary parses first, builds the application second:
 
-```rust
+```rust title="src/main.rs"
 use clap::Parser;
-use r3::cli::{Cli, builder, dispatch};
+use ledger::{Cli, builder, dispatch};
 use ulo::Signal;
 use ulo_runtime_tokio::Tokio;
 
@@ -99,9 +101,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 Running it:
 
 ```text
-$ ledger report acme
+$ cargo run -- report acme
 acme: 4 rows
-$ ledger report
+$ cargo run -- report
 error: the following required arguments were not provided:
   <TENANT>
 
@@ -123,32 +125,34 @@ $ echo $?
 
 ## A test
 
-`Cli::try_parse_from` takes the argument list a shell would have produced, so the whole path runs in a test without a process:
+`Cli::try_parse_from` takes the argument list a shell would have produced, so the whole path runs in a test without a process. Append to `src/lib.rs`:
 
-```rust
-use clap::Parser;
-use r3::cli::{Cli, builder, dispatch};
-use ulo::Signal;
-use ulo_runtime_tokio::Tokio;
+```rust title="src/lib.rs"
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ulo::Signal;
+    use ulo_runtime_tokio::Tokio;
 
-#[tokio::test]
-async fn report_prints_the_row_count() {
-    let app = builder().runtime(Tokio::current()).wire().unwrap().connect().await.unwrap();
-    let cli = Cli::try_parse_from(["ledger", "report", "acme"]).unwrap();
-    assert_eq!(dispatch(&app, cli).await.unwrap().unwrap(), "acme: 4 rows");
-    app.close(Signal::new("done")).await.unwrap();
-}
+    #[tokio::test]
+    async fn report_prints_the_row_count() {
+        let app = builder().runtime(Tokio::current()).wire().unwrap().connect().await.unwrap();
+        let cli = Cli::try_parse_from(["ledger", "report", "acme"]).unwrap();
+        assert_eq!(dispatch(&app, cli).await.unwrap().unwrap(), "acme: 4 rows");
+        app.close(Signal::new("done")).await.unwrap();
+    }
 
-#[test]
-fn a_missing_argument_is_refused_before_any_app_exists() {
-    let refused = Cli::try_parse_from(["ledger", "report"]).err().unwrap();
-    assert_eq!(refused.exit_code(), 2);
+    #[test]
+    fn a_missing_argument_is_refused_before_any_app_exists() {
+        let refused = Cli::try_parse_from(["ledger", "report"]).err().unwrap();
+        assert_eq!(refused.exit_code(), 2);
+    }
 }
 ```
 
 ## Failure modes
 
-- A command that `exec.get::<T>()` cannot resolve returns a `LookupError` in the inner `Result`. Observed messages: "no binding for `Unbound` is visible from this module" for a type nothing binds, and "the extension `Tenant` was not written in this execution" for a command whose `Ext<Tenant>` the caller did not insert. `main` above returns the error, and the process exits with status 1. Map it to a message and a code of your own when a script reads the result.
+- A command that `exec.get::<T>()` cannot resolve returns a `LookupError` in the inner `Result`. The messages: "no binding for `Unbound` is visible from this module" for a type nothing binds, and "the extension `Tenant` was not written in this execution" for a command whose `Ext<Tenant>` the caller did not insert. `main` above returns the error, which prints its `Debug` form (`Error: NotFound { key: Tenant, kind: Extension }`) and exits with status 1. Map it to a message and a code of your own when a script reads the result.
 - Wiring errors and a failing init hook come out of `wire()` and `connect()`, before any command runs.
 
 ## Reference
@@ -157,3 +161,5 @@ fn a_missing_argument_is_refused_before_any_app_exists() {
 - [Scopes](/docs/core-concepts/scopes): what `#[injectable(execution)]` builds and when.
 - [Application phases](/docs/core-concepts/application-phases): `wire`, `connect` and `close`.
 - [Testing](/docs/testing/test-app): `TestApp`, for a command whose dependencies are replaced.
+
+Related example: [`12-standalone`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/12-standalone).

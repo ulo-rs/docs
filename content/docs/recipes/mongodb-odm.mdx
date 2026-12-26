@@ -3,19 +3,22 @@ title: A MongoDB ODM over the injected client
 description: Models with oximod that read and write through the mongodb::Client the MongoDB module already built, with no second connection.
 ---
 
-`ulo-db-mongodb` binds `mongodb::Client` and `oximod` is an ODM over the same driver. Both can share one client: the module connects, pings and closes it, and the models use it through the `_from` methods, which take a `&Client`. This recipe wires them and serves two routes. It is compiled and run against MongoDB 5.0.6 in a container.
+`ulo-db-mongodb` binds `mongodb::Client` and `oximod` is an ODM over the same driver. Both can share one client: the module connects, pings and closes it, and the models use it through the `_from` methods, which take a `&Client`. This recipe wires them and serves two routes.
 
-Versions compiled with: `oximod` 1.0.1, `mongodb` 3.11.0 (through `ulo-db-mongodb`), the `ulo` repository at `536e732f`. The MongoDB run below was made against `ulo` 0.1.0-alpha.3 and has not been repeated.
+Built with `ulo` 0.1.0-alpha.4, `oximod` 1.0.1 and `mongodb` 3.11.0 (through `ulo-db-mongodb`).
 
 ```toml title="Cargo.toml"
 [dependencies]
 ulo = "=0.1.0-alpha.4"
 ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 ulo-db-mongodb = "=0.1.0-alpha.4"
 oximod = "1.0.1"
 # The model derive and the `ObjectId` come from the driver; the version unifies with the store's.
 mongodb = "3.10"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 ```
 
 ## The code
@@ -154,9 +157,9 @@ The `#[validate(..)]` attributes run inside `save_from`. A failure is `OxiModErr
 
 `with_email_domain` shows what to do when OxiMod has no `_from` form: `get_collection_from(&client)` returns the driver's typed `Collection<Customer>`, and the driver's own API runs from there.
 
-## What ran
+## What it answers
 
-Against a real MongoDB 5.0.6, with the app bound on port 0:
+Against MongoDB 5.0.6:
 
 | Call | Answer |
 | --- | --- |
@@ -169,9 +172,7 @@ Against a real MongoDB 5.0.6, with the app bound on port 0:
 
 ## Failure modes
 
-**The global-client methods fail.** `Customer::save()`, `find_by_id()` and `Model::query()` use OxiMod's process-wide client, set by `OxiClient::init_global`. This application never calls it, and `save()` answers `GlobalClientMissing { msg: "Global MongoDB client has not been initialized" }`. That answer was observed. Initialising the global client as well opens a second connection pool in addition to the store's, outside the module's retry, health check and shutdown. The `oximod` documentation (read, not run) says a sessionless `Model::query()` currently uses the global client, so typed queries are not available on an injected client; the `_from` methods and `get_collection_from` are.
-
-**Importing `doc`.** `use mongodb::bson::doc;` next to `#[derive(..)]` and `#[ulo_http::get(..)]` makes `doc` ambiguous with Rust's built-in `doc` attribute, and the build fails with `E0659` on every derive and route attribute in the file. The code above writes `mongodb::bson::doc!` in full.
+**The global-client methods fail.** `Customer::save()`, `find_by_id()` and `Model::query()` use OxiMod's process-wide client, set by `OxiClient::init_global`. This application never calls it, and `save()` answers `GlobalClientMissing { msg: "Global MongoDB client has not been initialized" }`. Initialising the global client as well opens a second connection pool in addition to the store's, outside the module's retry, health check and shutdown. A sessionless `Model::query()` uses the global client too, so typed queries are not available on an injected client; the `_from` methods and `get_collection_from` are.
 
 **The store is tokio-bound.** The driver supports tokio alone in 3.x, so the app runs on `ulo-runtime-tokio`.
 

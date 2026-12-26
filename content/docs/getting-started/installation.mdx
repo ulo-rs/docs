@@ -25,7 +25,7 @@ Rust 1.88 is the floor for the workspace, and the crates use edition 2024. Six c
 
 ## An HTTP application on tokio
 
-These are the four ulo crates `examples/01-hello` depends on, at the release version, and `serde`, which the typed handlers in the [Quick Start](/docs/getting-started/quick-start) use:
+These are the four ulo crates a minimal HTTP application depends on, at the release version, and `serde`, which the typed handlers in the [Quick Start](/docs/getting-started/quick-start) use:
 
 ```toml title="Cargo.toml"
 [dependencies]
@@ -43,13 +43,13 @@ serde = { version = "1", features = ["derive"] }
 | `ulo-http-hyper` | The reference HTTP server, on hyper |
 | `ulo-runtime-tokio` | The tokio runtime, `run` to serve an application on it, and `shutdown_signal` for SIGINT and SIGTERM |
 
-`serde` is needed once a handler takes or returns a typed body. `tokio` is needed only by code that names it: `#[tokio::main]` for a startup chain written out, or `#[tokio::test]` (`tokio = { version = "1", features = ["macros", "rt-multi-thread"] }`). `ulo_runtime_tokio::run` builds its own runtime. `ulo-http-hyper` has one feature, `tokio`, on by default: it brings `ulo-listener-tokio` and the `Server` alias over it.
+`serde` is needed once a handler takes or returns a typed body. `tokio` is needed only by code that names it: `#[tokio::main]` for a startup chain written out, or [`#[tokio::test]`](/docs/testing) (`tokio = { version = "1", features = ["macros", "rt-multi-thread"] }`). `ulo_runtime_tokio::run` builds its own runtime. `ulo-http-hyper` has one feature, `tokio`, on by default: it brings `ulo-listener-tokio` and the `Server` alias over it.
 
 To run the application inside axum, actix-web, poem, rocket or salvo, an embedding crate replaces `ulo-http-hyper`: `ulo-http-axum`, `ulo-http-actix`, `ulo-http-poem`, `ulo-http-rocket` or `ulo-http-salvo`. See [HTTP Servers](/docs/http-adapters).
 
 ## An HTTP application on smol
 
-`examples/22-http-on-smol` turns the `tokio` feature off and adds the smol listener and runtime:
+A smol application turns the `tokio` feature off and adds the smol listener and runtime:
 
 ```toml title="Cargo.toml"
 [dependencies]
@@ -60,11 +60,23 @@ ulo-listener-smol = "=0.1.0-alpha.4"
 ulo-runtime-smol = "=0.1.0-alpha.4"
 ```
 
-`ulo-runtime-smol` has `run` and `shutdown_signal`, as `ulo-runtime-tokio` does. The `main` is under [Quick Start](/docs/getting-started/quick-start#the-same-application-on-smol).
+The Quick Start's `HelloController` and `AppModule` run unchanged with the runtime and the server type swapped. `main` differs from the tokio one in those two lines:
+
+```rust title="src/main.rs"
+use ulo_http_hyper::ServerOn;
+use ulo_listener_smol::SmolListener;
+
+fn main() -> Result<(), ulo::BoxError> {
+    ulo_runtime_smol::run(AppModule, ServerOn::<SmolListener>::new("127.0.0.1:3000"))?;
+    Ok(())
+}
+```
+
+`ServerOn::<SmolListener>` is the hyper server over the smol listener. `ulo-runtime-smol` has `run` and `shutdown_signal`, as `ulo-runtime-tokio` does, and `ulo_runtime_smol::run` serves on an executor it builds with the same signal handling as the tokio `run`. An application that writes the phases itself uses `Smol::block_on`, which answers an `io::Result` (an `Err` when the operating system refuses a worker thread), and `ulo_runtime_smol::shutdown_signal()`. Nothing in the application runs on tokio's runtime; hyper pulls in only tokio's synchronisation primitives.
 
 ## Other transports and integrations
 
-Each is a crate added beside `ulo`, and its page lists the crates:
+Each is a crate added beside `ulo`, and its page lists the crates. [Choosing Crates](/docs/getting-started/choosing-crates) lists every pairing by need:
 
 | Transport or integration | Start at |
 | --- | --- |
@@ -81,10 +93,4 @@ Each is a crate added beside `ulo`, and its page lists the crates:
 
 ## The examples
 
-The repository holds 41 packages under `examples/`, named `ex-NN-name`. Each is a library with its application in `src/lib.rs`, a `src/main.rs` that runs it, and tests.
-
-```bash
-git clone https://github.com/ulo-rs/ulo
-cd ulo
-cargo run -p ex-01-hello
-```
+The [repository](https://github.com/ulo-rs/ulo) holds 41 example applications under `examples/`; each directory's `README.md` says what it shows and what it needs.

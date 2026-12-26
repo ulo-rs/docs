@@ -1,0 +1,66 @@
+---
+title: Troubleshooting
+description: Find the message or the symptom, then the fix.
+---
+
+Each section is a stage of an application's life, in the order a problem shows up. Search the page for the message text. The texts are what the compiler or the application prints.
+
+## Does not compile
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `` `String` cannot be obtained from the container `` | A field or parameter that is not an injection point | Write `Dep<String>` to share the container's instance, or mark the field `#[construct(default)]`. See [Controllers and Routing](/docs/getting-started/controllers-and-routing#injecting-services) |
+| `` `Svc` is not a type the container can construct `` | A type in `providers` that no macro declared | Add `#[injectable]` to the type, or bind it with a factory. See [Providers](/docs/core-concepts/providers) |
+| `` a `ulo::scope::Singleton` type cannot read `Ext<U>` `` | A singleton reads data that belongs to one request | Declare the type `#[injectable(execution)]` or `#[injectable(transient)]`. See [Scopes](/docs/core-concepts/scopes) |
+| `lifecycle hooks are only allowed on singleton and `Auto` types` | A hook on an `execution` or `transient` type | Remove the scope argument, or move the hook to a singleton. See [Lifecycle Hooks](/docs/core-concepts/lifecycle-hooks) |
+| `` `_a` and `_b` both consume the body; a handler reads the body once `` | Two body extractors in one handler | Keep one body extractor. The message names both parameters. See [Extractors](/docs/extractors) |
+| `` `G` is not a guard for `Http` `` | The guard implements `Guard<T>` for another transport | Implement `Guard<Http>` for it, or scope the entry to the transport it serves |
+| `` invalid route pattern: `:id` is matched as literal text, not as a parameter; write `{id}` `` | `:id` or `*rest` in a route | Write `{id}` and `{*rest}`. See [Routes](/docs/getting-started/controllers-and-routing#routes) |
+| `` `TasksController` is a controller, listed under `providers` `` | A controller in the wrong list | Move it to `controllers` |
+
+Cargo reports ``failed to select a version for `ulo` `` when two `ulo-*` crates are pinned to different versions. Pin every crate to one version: see [Status and Stability](/docs/status#pinning).
+
+## Refused at `wire`
+
+`wire` collects every problem and reports them together. The full report format is in the [Wiring Report](/docs/core-concepts/wiring-report).
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `` missing dependency `Other` `` with `needed by Needs (field `_m`) in Missing` | The type is not in `providers`, its module does not list it in `exports`, or the consumer's module does not import that module | Provide it in the module, or import a module that exports it |
+| `` ambiguous dependency `dyn Repo` in BrokenModule `` | Two bindings answer one key; the report lists each as `exported by X (file:line)` | Remove one source, or qualify one. See [Traits and Qualifiers](/docs/core-concepts/traits-and-qualifiers) |
+| `dependency cycle: X → Y → X` | Two providers read each other at construction | Remove one read, or read one through `ModuleRef` when it is used |
+| `` scope violation: `Shared` in Scope is a provider, so a singleton, and depends on per-execution data `` | A singleton reaches an `execution` type through a field | Declare the reader `#[injectable(execution)]` |
+
+## Refused at `connect`
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `` failed to construct `Tokens` in AppModule: JWT_SECRET is not set `` | A constructor or factory returned `Err`, panicked or timed out. The text after the colon is its reason | Fix the reason named |
+| `` readiness check of `K` in M failed after N attempts `` | A readiness check never passed within its attempts. The text after the colon is the last attempt's reason | Check the service it probes. See [Lifecycle Hooks](/docs/core-concepts/lifecycle-hooks) |
+| `timed out after` | A construction, hook or readiness check passed its bound | Raise `construct_timeout` or `hook_timeout`, or find what blocks. See [Application Phases](/docs/core-concepts/application-phases#builder-the-runtime-and-the-clock) |
+| `` ... needs the tokio runtime, and the app was given ... `` | A `ulo-db-*` store on an application that does not run on tokio | Run the application on tokio. See [Choosing Crates](/docs/getting-started/choosing-crates#runtimes) |
+
+## Refused at `listen`
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `` has `Http` handlers, and the app binds no `Http` server, so they would never run `` | A controller of a transport with no server bound | Bind the server, or write `AppBuilder::unserved::<Http>()` for a binary that serves none of it |
+| `` transport `Http` failed to bind: cannot listen on 127.0.0.1:3102: Address already in use `` | Another process listens on the port | Choose another port, or stop the other process. `Can't assign requested address` in its place means the address is not one of this machine's |
+| `` `A::a` in Two and `B::b` in Two both answer `GET /` `` | Two handlers with one method and path | Change one route |
+| `` the TCP link has no tokio runtime `` | An RPC link on tokio was built before a runtime started, as an argument of `ulo_runtime_tokio::run` | Write the startup chain under `#[tokio::main]`. See [CLI Commands](/docs/cli/commands#transports) |
+
+## Runs, but
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| No log output beyond `listening on ...` | No `tracing` subscriber is installed | Install one in `main`, for example `tracing_subscriber::fmt().init()`. See [Logging and Tracing](/docs/techniques/logging) |
+| `run` panics with `Cannot start a runtime from within a runtime` | `run` was called inside a tokio runtime | Write the startup chain under `#[tokio::main]`. See [Application Phases](/docs/core-concepts/application-phases#the-phases-run-performs) |
+| Unreachable from outside a container | The server is bound to `127.0.0.1` | Bind `0.0.0.0`. See [Docker](/docs/deployment/docker) |
+| `500` with `internal error`, and a `nothing wrote the extension this handler parameter reads` warning in the log | A handler reads `Ext<T>` and the guard or middleware that inserts `T` did not run for this route | Add the guard to the route, or check that it writes the value. See [Guards](/docs/request-lifecycle/guards) |
+| `404` on a route that exists | The module mounts the controller under a prefix with `.at(..)`, or the module is not imported | Request the prefixed path, and check `imports` |
+| `405` | The path exists and the method does not | Read the `allow` header |
+| `501` | No route in the application uses the method | Add a route with that verb |
+| `400`, `413`, `415`, `422` from an extractor | The request failed to decode, was too large, had the wrong media type or failed validation | The table in [Built-in Extractors](/docs/extractors/built-in) names each cause |
+| `503` with `the server is at its limit of requests in flight` | `max_inflight` is reached | Raise the limit or add capacity. See [Limits and Timeouts](/docs/techniques/limits) |
+| `503` with `the server is shutting down` | The drain has begun | Retry elsewhere. See [Shutdown](/docs/core-concepts/shutdown) |
+| The process ends with status 130 or 143 | A second signal arrived during the drain | See [`run` and a second signal](/docs/core-concepts/shutdown#run-and-a-second-signal) |

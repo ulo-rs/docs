@@ -1,0 +1,400 @@
+---
+title: Authentication
+description: A login route, a bearer guard, roles and tests in one application.
+---
+
+This page builds one application with a login route that issues a signed token, a guard that admits only callers who present it, a role check on one route and three tests. Everything is in one `src/main.rs`: the Rust blocks below, tests included, in the order shown.
+
+The facts the application relies on:
+
+- `Err(CallError::unauthorized("Bearer"))` from a guard answers `401` with a `WWW-Authenticate` header. `Ok(false)` answers `403`.
+- Guards run in the order written, so `Authenticate` precedes `Roles` in `#[guards(..)]`.
+- A guard named by type in `#[guards(..)]` is also listed in `providers`.
+- A role read from the token stays in force until the token expires. `Validation::default()` accepts a token for 60 seconds past its `exp`.
+- Password hashing is CPU-bound and runs on the blocking pool.
+
+```toml title="Cargo.toml"
+[package]
+name = "auth"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
+argon2 = "0.6"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde_json = "1"
+```
+
+## Tokens, users and the login route
+
+`Tokens` signs and checks the token, `Users` holds the password hashes, and `LoginController` exchanges a name and a password for a token. A name that does not exist is checked against a stored hash all the same, so both refusals cost one hash and answer alike.
+
+```rust title="src/main.rs"
+use std::collections::HashMap;
+
+use argon2::Argon2;
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode, get_current_timestamp};
+use serde::{Deserialize, Serialize};
+use ulo::{BoxError, Dep, Ext, Guard, controller, handlers, injectable, module};
+use ulo_http::headers::authorization::Bearer;
+use ulo_http::headers::{Authorization, HeaderMapExt};
+use ulo_http::{CallError, Http, HttpCx, Json, Valid, Validate};
+use ulo_http_hyper::Server;
+
+const TOKEN_LIFETIME_SECS: u64 = 15 * 60;
+
+#[derive(Serialize, Deserialize)]
+struct Claims {
+    sub: String,
+    role: String,
+    exp: u64,
+}
+
+/// The authenticated caller, written by `Authenticate` and read by handlers as `Ext<Principal>`.
+#[derive(Clone, Debug, Serialize)]
+pub struct Principal {
+    pub name: String,
+    pub role: String,
+}
+
+pub struct Tokens {
+    encoding: EncodingKey,
+    decoding: DecodingKey,
+}
+
+impl Tokens {
+    pub fn new(secret: &[u8]) -> Result<Self, BoxError> {
+        if secret.len() < 32 {
+            return Err("the token secret needs at least 32 bytes".into());
+        }
+        Ok(Tokens { encoding: EncodingKey::from_secret(secret)?, decoding: DecodingKey::from_secret(secret)? })
+    }
+
+    fn from_env() -> Result<Self, BoxError> {
+        let secret = std::env::var("JWT_SECRET").map_err(|_| "JWT_SECRET is not set")?;
+        Tokens::new(secret.as_bytes())
+    }
+
+    fn issue(&self, who: &Principal) -> Result<String, BoxError> {
+        let claims = Claims {
+            sub: who.name.clone(),
+            role: who.role.clone(),
+            exp: get_current_timestamp() + TOKEN_LIFETIME_SECS,
+        };
+        Ok(encode(&Header::default(), &claims, &self.encoding)?)
+    }
+
+    fn verify(&self, token: &str) -> Option<Principal> {
+        let claims = decode::<Claims>(token, &self.decoding, &Validation::default()).ok()?.claims;
+        Some(Principal { name: claims.sub, role: claims.role })
+    }
+}
+```
+
+`Users` is a map filled at startup, and `LoginController` checks a password against it.
+
+```rust title="src/main.rs"
+struct User {
+    hash: String,
+    role: String,
+}
+
+pub struct Users {
+    by_name: HashMap<String, User>,
+    /// Checked when the name is unknown, so both refusals cost one hash.
+    absent: String,
+}
+
+impl Users {
+    fn seeded() -> Result<Self, BoxError> {
+        let mut by_name = HashMap::new();
+        for (name, password, role) in [("ada", "correct horse", "admin"), ("bob", "battery staple", "clerk")] {
+            by_name.insert(name.to_owned(), User { hash: hash(password)?, role: role.to_owned() });
+        }
+        Ok(Users { by_name, absent: hash("no such user")? })
+    }
+
+    fn check(&self, name: &str, password: &str) -> Option<Principal> {
+        let user = self.by_name.get(name);
+        let expected = user.map_or(self.absent.as_str(), |user| user.hash.as_str());
+        let matches = Argon2::default().verify_password(password.as_bytes(), expected).is_ok();
+        user.filter(|_| matches).map(|user| Principal { name: name.to_owned(), role: user.role.clone() })
+    }
+}
+
+fn hash(password: &str) -> Result<String, BoxError> {
+    Ok(Argon2::default().hash_password(password.as_bytes()).map_err(|e| e.to_string())?.to_string())
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Login {
+    #[validate(length(min = 1, max = 64))]
+    pub name: String,
+    #[validate(length(min = 1, max = 128))]
+    pub password: String,
+}
+
+#[derive(Serialize)]
+pub struct Token {
+    pub access_token: String,
+    pub expires_in: u64,
+}
+
+#[controller]
+pub struct LoginController {
+    users: Dep<Users>,
+    tokens: Dep<Tokens>,
+}
+
+#[handlers]
+impl LoginController {
+    #[ulo_http::post("/login")]
+    async fn login(&self, Valid(Json(login)): Valid<Json<Login>>) -> Result<Json<Token>, BoxError> {
+        let users = self.users.clone();
+        let who = tokio::task::spawn_blocking(move || users.check(&login.name, &login.password)).await?;
+        let who = who.ok_or_else(|| CallError::unauthorized("Bearer"))?;
+        Ok(Json(Token { access_token: self.tokens.issue(&who)?, expires_in: TOKEN_LIFETIME_SECS }))
+    }
+}
+```
+
+## The guards
+
+`Authenticate` reads the bearer token and writes the caller into the execution's extensions, where a handler reads it as `Ext<Principal>`. `Roles` reads the role a handler declares with `#[meta(..)]` and compares it with the caller's.
+
+```rust title="src/main.rs"
+#[injectable]
+pub struct Authenticate {
+    tokens: Dep<Tokens>,
+}
+
+impl Guard<Http> for Authenticate {
+    async fn can_activate(&self, cx: &HttpCx) -> Result<bool, BoxError> {
+        let who = cx
+            .headers()
+            .typed_get::<Authorization<Bearer>>()
+            .and_then(|header| self.tokens.verify(header.token()))
+            .ok_or_else(|| CallError::unauthorized("Bearer"))?;
+        cx.extensions().insert(who);
+        Ok(true)
+    }
+}
+
+/// Declared on a handler with `#[meta(..)]`. A handler without it admits any authenticated caller.
+pub struct RequiresRole(pub &'static str);
+
+#[injectable]
+pub struct Roles;
+
+impl Guard<Http> for Roles {
+    async fn can_activate(&self, cx: &HttpCx) -> Result<bool, BoxError> {
+        let Some(needed) = cx.exec().handler().and_then(|handler| handler.meta::<RequiresRole>()).map(|role| role.0) else {
+            return Ok(true);
+        };
+        Ok(cx.extensions().get::<Principal>().is_some_and(|who| who.role == needed))
+    }
+}
+```
+
+## The protected routes
+
+`AccountController` names both guards once, on its handler impl. `/me` admits any authenticated caller. `/admin/report` also declares the role it needs.
+
+```rust title="src/main.rs"
+#[controller]
+pub struct AccountController;
+
+#[handlers]
+#[guards(Authenticate, Roles)]
+impl AccountController {
+    #[ulo_http::get("/me")]
+    fn me(&self, who: Ext<Principal>) -> Json<Principal> {
+        Json((*who).clone())
+    }
+
+    #[ulo_http::get("/admin/report")]
+    #[meta(RequiresRole("admin"))]
+    fn report(&self) -> &'static str {
+        "the report"
+    }
+}
+```
+
+## The module and `main`
+
+Both guards are listed in `providers` because `#[guards(..)]` names them by type. The token secret is read from `JWT_SECRET` when the container builds `Tokens`.
+
+```rust title="src/main.rs"
+#[module(
+    providers = [
+        with = || Tokens::from_env(),
+        with = || Users::seeded(),
+        Authenticate,
+        Roles,
+    ],
+    controllers = [LoginController, AccountController],
+)]
+pub struct AppModule;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(AppModule, Server::new("127.0.0.1:3000"))?;
+    Ok(())
+}
+```
+
+## Run it
+
+Without the secret, or with one shorter than 32 bytes, startup is refused before a socket opens:
+
+```text
+$ cargo run
+Error: failed to construct `Tokens` in AppModule: JWT_SECRET is not set
+$ JWT_SECRET=short cargo run
+Error: failed to construct `Tokens` in AppModule: the token secret needs at least 32 bytes
+```
+
+With a secret set:
+
+```bash
+JWT_SECRET=0123456789abcdef0123456789abcdef cargo run
+```
+
+The answers below leave out the `date` and `content-length` headers.
+
+```bash
+curl -i -X POST 127.0.0.1:3000/login -H 'content-type: application/json' \
+  -d '{"name":"ada","password":"correct horse"}'
+```
+
+```text
+HTTP/1.1 200 OK
+content-type: application/json
+
+{"access_token":"eyJ0eXAi...","expires_in":900}
+```
+
+A wrong password and an unknown name answer identically:
+
+```text
+HTTP/1.1 401 Unauthorized
+content-type: application/problem+json
+www-authenticate: Bearer
+
+{"type":"about:blank","title":"Unauthorized","status":401,"detail":"unauthorized"}
+```
+
+`GET /me` without a token answers the same `401`. With `bob`'s token, `GET /me` answers `{"name":"bob","role":"clerk"}` and `GET /admin/report` answers `403`:
+
+```text
+HTTP/1.1 403 Forbidden
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Forbidden","status":403,"detail":"forbidden"}
+```
+
+With `ada`'s token, `GET /admin/report` answers `200` and `the report`. Written as `#[guards(Roles, Authenticate)]`, `Roles` runs before the caller is known, so every caller of `/admin/report` is refused with `403`, `ada` included.
+
+## Tests
+
+The tests replace the `Tokens` binding with one built from a fixed secret, start the application on a port the system chooses and call it with `reqwest`. `ulo_runtime_tokio::testing::start` returns a `TestServer` with `addr()` and `close()`. See [Testing](/docs/testing).
+
+```rust title="src/main.rs"
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::{Value, json};
+    use ulo::TestApp;
+    use ulo::testing::TestServer;
+
+    use super::*;
+
+    async fn serve() -> TestServer {
+        let tokens = Tokens::new(b"a test secret of at least 32 bytes").unwrap();
+        let app = TestApp::of(AppModule).override_value::<Tokens>(Arc::new(tokens));
+        ulo_runtime_tokio::testing::start(app, Server::new("127.0.0.1:0")).await.unwrap()
+    }
+
+    async fn login(base: &str, name: &str, password: &str) -> reqwest::Response {
+        let body = json!({ "name": name, "password": password });
+        reqwest::Client::new().post(format!("{base}/login")).json(&body).send().await.unwrap()
+    }
+
+    async fn token(base: &str, name: &str, password: &str) -> String {
+        let answer: Value = login(base, name, password).await.json().await.unwrap();
+        answer["access_token"].as_str().unwrap().to_owned()
+    }
+
+    async fn get(base: &str, path: &str, token: &str) -> reqwest::Response {
+        reqwest::Client::new().get(format!("{base}{path}")).bearer_auth(token).send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_call_without_a_valid_token_is_401_with_a_challenge() {
+        let served = serve().await;
+        let base = format!("http://{}", served.addr());
+        let bare = reqwest::get(format!("{base}/me")).await.unwrap();
+        assert_eq!(bare.status(), 401);
+        assert_eq!(bare.headers()["www-authenticate"], "Bearer");
+        assert_eq!(get(&base, "/me", "not-a-token").await.status(), 401);
+        served.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_wrong_password_and_an_unknown_name_answer_alike() {
+        let served = serve().await;
+        let base = format!("http://{}", served.addr());
+        let wrong = login(&base, "ada", "guess").await;
+        let unknown = login(&base, "eve", "guess").await;
+        assert_eq!((wrong.status().as_u16(), unknown.status().as_u16()), (401, 401));
+        assert_eq!(wrong.text().await.unwrap(), unknown.text().await.unwrap());
+        served.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_role_decides_who_reads_the_report() {
+        let served = serve().await;
+        let base = format!("http://{}", served.addr());
+        let ada = token(&base, "ada", "correct horse").await;
+        let bob = token(&base, "bob", "battery staple").await;
+        let me: Value = get(&base, "/me", &bob).await.json().await.unwrap();
+        assert_eq!(me, json!({ "name": "bob", "role": "clerk" }));
+        assert_eq!(get(&base, "/admin/report", &bob).await.status(), 403);
+        assert_eq!(get(&base, "/admin/report", &ada).await.text().await.unwrap(), "the report");
+        served.close().await.unwrap();
+    }
+}
+```
+
+```text
+running 3 tests
+test tests::a_call_without_a_valid_token_is_401_with_a_challenge ... ok
+test tests::a_wrong_password_and_an_unknown_name_answer_alike ... ok
+test tests::a_role_decides_who_reads_the_report ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+```
+
+## Changing the scheme
+
+- Sessions held by the server: [Sessions](/docs/recipes/sessions).
+- Cookies in place of a bearer header: [Cookies](/docs/recipes/cookies).
+- Rules over the caller, the action and the resource: [Authorization](/docs/recipes/authorization).
+
+For what a guard may return and where its answer goes, see [Guards](/docs/request-lifecycle/guards) and [Error Handling](/docs/request-lifecycle/error-handling).
+
+## What this example leaves out
+
+- Rate limiting on `/login`.
+- Revoking a token before it expires, and refresh tokens.
+- Users in a database.

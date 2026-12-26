@@ -1,0 +1,37 @@
+---
+title: Status and Stability
+description: The release, what an alpha promises, how to pin it, and where the limits are listed.
+---
+
+## The release
+
+The current release is `0.1.0-alpha.4`. An alpha may break source compatibility in any release: a name, a signature or a behaviour documented here can change between two alphas.
+
+## Pinning
+
+Pin every ulo crate with `=`:
+
+```toml
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+```
+
+A caret requirement on a pre-release also accepts a later alpha, so `ulo = "0.1.0-alpha.4"` can move to `0.1.0-alpha.5` on the next `cargo update`. Every `ulo-*` crate carries one version, and the crates pin each other exactly. An application upgrades all of them together. A crate left at another version does not resolve: Cargo reports ``failed to select a version for `ulo` `` and names the crate that requires the other version.
+
+## Rust version
+
+The floor is Rust 1.88. Six crates need more, and [Installation](/docs/getting-started/installation#rust-versions) lists them.
+
+## Outside any promise
+
+Items marked `#[doc(hidden)]` are not part of the public surface, including the `__private` modules the macros expand to. Code that names them can break in any release, whatever the version.
+
+## Where the limits are listed
+
+- [NestJS topics, mapped](/docs/coming-from-nestjs-coverage) states, for each NestJS topic, whether Ulo supports it, differs by design, covers it in part or does not cover it yet.
+- Each chapter states its own limits under a heading such as Limits or What it does not do: [HTTP server limits](/docs/http-adapters/hyper#limits-and-quirks), [RPC server limits](/docs/microservices/server#limits), [WebSocket limits](/docs/websocket/limits-and-shutdown#limits), [what the middleware stage lacks](/docs/request-lifecycle/middleware#what-is-not-here) and [what UDP does not do](/docs/microservices/udp#what-it-does-not-do).
+- [Errors](/docs/api-reference/errors) lists the refusals a startup can report and what each means.
+
+## Reporting a problem
+
+Open an issue in the [repository](https://github.com/ulo-rs/ulo/issues) with the version, the smallest module that shows the problem and the output.
