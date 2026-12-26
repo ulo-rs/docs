@@ -13,19 +13,22 @@ A server crate does not pick a runtime. The app has one, set with `AppBuilder::r
 | Listener type | `TokioListener` | `SmolListener` |
 | Sockets and TLS | tokio sockets, `tokio-rustls` | `async-net` sockets, `futures-rustls` |
 | hyper server type | `ulo_http_hyper::Server` | `ulo_http_hyper::ServerOn::<SmolListener>` |
-| Shutdown signal | `shutdown_signal()` | written by the application |
+| Serves a plain app | `ulo_runtime_tokio::run(root, servers)` | `ulo_runtime_smol::run(root, servers)` |
+| Shutdown signal | `ulo_runtime_tokio::shutdown_signal()` | `ulo_runtime_smol::shutdown_signal()` |
 
 `ulo-http-hyper`'s default `tokio` feature builds the tokio listener and the `Server` alias over it. A smol application sets `default-features = false` so no tokio runtime crate is built.
 
 ## tokio
 
-Every example except `examples/22-http-on-smol` runs here. The runtime is `Tokio::current()`, taken inside `#[tokio::main]`, and `shutdown_signal()` resolves on SIGINT or SIGTERM.
+A plain `fn main` calls `ulo_runtime_tokio::run(AppModule, server)`: `run` starts a multi-threaded runtime with its I/O and time drivers, performs the startup chain with no builder setting changed and serves until the first SIGINT or SIGTERM. It panics when called inside a tokio runtime. An application that sets a builder knob, reads the app between two phases or ends on a future of its own writes the chain itself. The runtime is then `Tokio::current()`, taken inside `#[tokio::main]`, and `shutdown_signal()` resolves on SIGINT or SIGTERM (Ctrl-C or Ctrl-Close on Windows).
+
+`run` holds the signals it handles; see [Shutdown](/docs/core-concepts/shutdown#run-and-a-second-signal).
 
 A tokio listener adopts its sockets into tokio's reactor, so a tokio runtime must be running when the server binds. An app whose runtime is not `ulo_runtime_tokio::Tokio` and that binds a tokio-listener server is refused at `bind`, with an error naming the listener.
 
 ## smol
 
-`examples/22-http-on-smol` is the same controller as example 01 on smol. `ulo-runtime-smol` takes an `async-executor` `Executor` that the caller owns and runs, and `Smol::block_on` drives the app on it. No tokio runtime is in the dependency tree.
+The same controller runs on smol. `ulo-runtime-smol` provides `run(root, servers)`, which builds an `async-executor` `Executor`, runs it on the calling thread and on one worker for each further thread `available_parallelism` reports, and serves until the first SIGINT or SIGTERM. No tokio runtime is in the dependency tree.
 
 ```rust
 pub fn server(endpoint: &str) -> ulo_http_hyper::ServerOn<ulo_listener_smol::SmolListener> {
@@ -34,44 +37,39 @@ pub fn server(endpoint: &str) -> ulo_http_hyper::ServerOn<ulo_listener_smol::Smo
 ```
 
 ```rust
-use std::sync::Arc;
-
-use ulo_runtime_smol::{Executor, Smol};
-
 fn main() -> Result<(), ulo::BoxError> {
+    tracing_subscriber::fmt().init();
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
-    let smol = Smol::new(Arc::new(Executor::new()));
-    smol.block_on(async {
-        let app = ex_22_http_on_smol::builder()
-            .runtime(smol.clone())
-            .wire()?
-            .connect()
-            .await?
-            .bind(ex_22_http_on_smol::server(&format!("127.0.0.1:{port}")))
-            .listen()
-            .await?;
-        for bound in app.addresses() {
-            println!("listening on http://{}", bound.addr);
-        }
-        app.serve(shutdown_signal()).await?;
-        Ok(())
-    })
+    ulo_runtime_smol::run(ex_22_http_on_smol::AppModule, ex_22_http_on_smol::server(&format!("127.0.0.1:{port}")))?;
+    Ok(())
 }
 ```
 
-`shutdown_signal` here is the function the example defines, described below.
+`ex_22_http_on_smol` is the name of the application's library crate. An application that sets a builder knob, reads the app between two phases or sizes its own executor writes the chain inside `Smol::block_on`, on an executor it owns and runs:
 
-The example's Cargo manifest turns the tokio feature off:
-
-```toml
-ulo-http-hyper = { path = "../../crates/ulo-http-hyper", default-features = false }
-ulo-listener-smol = { path = "../../crates/ulo-listener-smol" }
-ulo-runtime-smol = { path = "../../crates/ulo-runtime-smol" }
+```rust
+let smol = Smol::new(Arc::new(Executor::new()));
+let app = App::builder(AppModule).runtime(smol.clone()).wire()?;
+smol.block_on(async {
+    let app = app.connect().await?.bind(server).listen().await?;
+    app.serve(ulo_runtime_smol::shutdown_signal()).await?;
+    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+})??;
 ```
 
-Only the tokio runtime crate ships a shutdown future. The smol example writes its own over `async-signal`, resolving on the first SIGINT or SIGTERM and returning a `ulo::Signal`.
+`Smol::block_on` answers `io::Result<F::Output>`: the outer `?` takes the `io::Error` the OS gives when it refuses a worker thread (`with_workers(n)` sets how many start beside the caller; none unset), and the inner one takes the application's own error. `run` wraps the outer one as `RunError::Runtime`.
 
-The smol runtime never refuses to spawn or sleep. Its executor is the caller's: a spawned task makes progress only while some thread runs the executor.
+The manifest turns the tokio feature off:
+
+```toml
+ulo-http-hyper = { version = "=0.1.0-alpha.4", default-features = false }
+ulo-listener-smol = "=0.1.0-alpha.4"
+ulo-runtime-smol = "=0.1.0-alpha.4"
+```
+
+`ulo_runtime_smol::shutdown_signal()` resolves on the first SIGINT or SIGTERM (Ctrl-C on Windows) as a `ulo::Signal`, through `async-signal` on the `async-io` reactor, so it runs on any executor.
+
+The smol runtime never refuses to spawn or sleep. With the chain written by hand its executor is the caller's: a spawned task makes progress only while some thread runs the executor.
 
 ## The hyper dependency
 

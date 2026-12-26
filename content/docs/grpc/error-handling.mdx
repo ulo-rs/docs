@@ -21,17 +21,37 @@ A handler fails with an error implementing `Classify`, with a `CallError`, or wi
 | `Timeout` | `DEADLINE_EXCEEDED` |
 | `Unavailable` | `UNAVAILABLE` |
 | `Unimplemented` | `UNIMPLEMENTED` |
+| `Cancelled` | `CANCELLED` |
 | `Internal`, and any error not recognised | `INTERNAL`, with the message withheld |
 
-A guard that returns `Ok(false)` is `Forbidden` and answers `PERMISSION_DENIED`. A framework event maps too: a panic is `Internal`, a payload that does not decode is `BadRequest`, a draining server is `Unavailable`.
+A guard that returns `Ok(false)` is `Forbidden` and answers `PERMISSION_DENIED`. A framework event maps too: a panic is `Internal`, a draining server is `Unavailable`. Two extraction failures have a wire code of their own while error handlers still read their kind as `BadRequest`: a request message over the 4 MiB limit, as it arrives or once decompressed, is `RESOURCE_EXHAUSTED`, and a request body that does not decode (broken message framing, a message prost cannot decode, a compressed flag on a call naming no compression) is `INTERNAL`.
 
 ## A domain error
 
-`examples/29-grpc-service` classifies an error and attaches details:
+This section adds to the crate from [Quick start](/docs/grpc/quick-start). The quick start's handler fails with a `CallError`. A domain error type classifies itself and attaches details. Create `src/error.rs`:
 
-```rust
+```rust title="src/error.rs"
 use std::collections::BTreeMap;
+use std::fmt;
+
 use ulo_grpc::{Classify, Detail, Details, ErrorKind, FieldViolation};
+
+#[derive(Debug)]
+pub enum ItemError {
+    EmptyId,
+    Missing(String),
+}
+
+impl fmt::Display for ItemError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ItemError::EmptyId => f.write_str("an item id is required"),
+            ItemError::Missing(id) => write!(f, "no item `{id}`"),
+        }
+    }
+}
+
+impl std::error::Error for ItemError {}
 
 impl Classify for ItemError {
     fn classify(&self) -> ErrorKind {
@@ -43,28 +63,76 @@ impl Classify for ItemError {
 
     fn details(&self) -> Details {
         match self {
-            ItemError::EmptyId => Details::new().with(Detail::FieldViolations(vec![FieldViolation::new("id", "must not be empty")])),
-            ItemError::Missing(id) => Details::new().with(Detail::ErrorInfo {
-                reason: "ITEM_NOT_FOUND".to_owned(),
-                domain: "catalog.example".to_owned(),
-                metadata: BTreeMap::from([("id".to_owned(), id.clone())]),
-            }),
+            ItemError::EmptyId => {
+                Details::new().with(Detail::FieldViolations(vec![FieldViolation::new("id", "must not be empty")]))
+            }
+            ItemError::Missing(id) => {
+                let metadata = BTreeMap::from([("id".to_owned(), id.clone())]);
+                Details::new().with(Detail::error_info("ITEM_NOT_FOUND", "catalog.example", metadata))
+            }
         }
     }
 }
 ```
 
-`#[derive(Classify)]` with `#[classify(not_found)]` on the type or on each variant writes the `classify` method alone. An error that carries details or a public message different from its `Display` implements the trait by hand, as above.
+In `src/lib.rs`, add `mod error;` and `use error::ItemError;` below the imports, drop `ErrorKind` from the `ulo_grpc` import (nothing else in the file uses it), and replace `find` and `get_item`:
 
-The caller receives `NOT_FOUND` with the message "no item `zz`" and an `ErrorInfo` detail. From `examples/29-grpc-service/tests/service.rs`:
+```rust title="src/lib.rs"
+fn find(id: &str) -> Result<pb::Item, ItemError> {
+    if id.is_empty() {
+        return Err(ItemError::EmptyId);
+    }
+    items().find(|item| item.id == id).ok_or_else(|| ItemError::Missing(id.to_owned()))
+}
+
+    #[ulo_grpc::method(pb::catalog::GetItem)]
+    async fn get_item(&self, req: Message<pb::GetItemRequest>) -> Result<pb::Item, ItemError> {
+        find(&req.0.id)
+    }
+```
+
+`list_items`, and `find_items` from [Call shapes](/docs/grpc/streaming), compile unchanged: the closure's `?` converts an `ItemError` into a `CallError`.
+
+To read the details in the client, add `tonic-types` to `[dev-dependencies]`:
+
+```toml title="Cargo.toml"
+tonic-types = "0.14"
+```
+
+In `examples/client.rs`, add the import at the top and replace the block that prints `GetItem zz`:
+
+```rust title="examples/client.rs"
+use tonic_types::StatusExt;
+
+    if let Err(status) = client.get_item(authorized(GetItemRequest { id: "zz".into() })).await {
+        let details = status.get_error_details();
+        println!("{:?}, reason {:?}", status.code(), details.error_info().map(|info| &info.reason));
+    }
+```
+
+The line it prints:
+
+```text
+NotFound, reason Some("ITEM_NOT_FOUND")
+```
+
+The caller receives `NOT_FOUND` with the message "no item `zz`" and an `ErrorInfo` detail. An empty id answers `INVALID_ARGUMENT` with a `BadRequest` detail naming the field `id`.
+
+`#[derive(Classify)]` writes the `classify` method alone, from a `#[classify(..)]` attribute on the type or on each variant. The type still needs `Display` and `Error`, written as above or derived with thiserror. An error that carries details or a public message different from its `Display` implements the trait by hand, as above.
 
 ```rust
-let status = client.get_item(authorized(GetItemRequest { id: "zz".into() })).await.expect_err("fails");
-assert_eq!((status.code(), status.message()), (Code::NotFound, "no item `zz`"));
-let details = status.get_error_details();
-let info = details.error_info().expect("an ErrorInfo detail");
-assert_eq!((info.reason.as_str(), info.domain.as_str()), ("ITEM_NOT_FOUND", "catalog.example"));
+use ulo_grpc::Classify;
+
+#[derive(Debug, Classify)]
+pub enum ItemError {
+    #[classify(bad_request)]
+    EmptyId,
+    #[classify(not_found)]
+    Missing(String),
+}
 ```
+
+This page and [Enhancers](/docs/grpc/enhancers) are independent extensions of the quick start. An error handler that answers with `cx.reply_status(..)` sends the status it is given, so the details above are not sent for an error that handler claims.
 
 ## Details
 
@@ -73,25 +141,25 @@ assert_eq!((info.reason.as_str(), info.domain.as_str()), ("ITEM_NOT_FOUND", "cat
 | `Detail` | Packed as |
 | --- | --- |
 | `FieldViolations(Vec<FieldViolation>)` | `google.rpc.BadRequest` |
-| `ErrorInfo { reason, domain, metadata }` | `google.rpc.ErrorInfo` |
+| `ErrorInfo { reason, domain, metadata }`, built with `Detail::error_info(reason, domain, metadata)` | `google.rpc.ErrorInfo` |
 | `RetryAfter(Duration)` | `google.rpc.RetryInfo` |
 | `Help(Vec<Link>)` | `google.rpc.Help` |
-| `Json(Value)` | a `google.protobuf.Struct` for an object, otherwise a `google.protobuf.Value`, in an `Any` |
+| `Json(Value)` | `google.protobuf.Value` |
 
-An error with no details sends no `grpc-status-details-bin`. tonic-types holds one `BadRequest`, one `ErrorInfo`, one `RetryInfo` and one `Help`, so every `FieldViolations` detail's violations are merged into one `BadRequest`, every `Help` detail's links into one `Help`, and the first `ErrorInfo` and first `RetryAfter` are kept.
+`Detail` and its `ErrorInfo` variant are `#[non_exhaustive]`, so a `match` on `Detail` carries a wildcard arm, a pattern on `ErrorInfo` ends in `..`, and an `ErrorInfo` is built with `Detail::error_info`. An error with no details sends no `grpc-status-details-bin`. tonic-types holds one `BadRequest`, one `ErrorInfo`, one `RetryInfo` and one `Help`, so every `FieldViolations` detail's violations are merged into one `BadRequest`, every `Help` detail's links into one `Help`, and the first `ErrorInfo` and first `RetryAfter` are kept.
 
 ## Choosing the code yourself
 
-- `WithGrpcCode::with_grpc_code(Code)` names a canonical code in place of the kind's, beside `WithHttpStatus` for HTTP and `WithCloseCode` for WebSocket. A resource that already exists writes `CallError::new(ErrorKind::Conflict, ..).with_grpc_code(Code::AlreadyExists)`, where `Conflict` maps to `ABORTED`. The kind still decides the rendering on other transports. `Code::Ok` is not an error's code: it is ignored and logged at warn when the error is rendered.
-- A `tonic::Status` returned as the error reaches the wire as it stands, with its code, message, details and metadata as built, less any name gRPC reserves. No kind is consulted. It is the one way to name a code outside the eleven kinds without a `CallError`. Error handlers see it first. An `OK` status is not an error's and is sent as `INTERNAL`.
+- `WithGrpcCode::with_grpc_code(Code)` names a canonical code in place of the kind's, beside `WithHttpStatus` for HTTP and `WithCloseCode` for WebSocket. The trait is sealed: `CallError` is its one implementor, and `grpc_code()` reads the code back, `None` when none was set. A resource that already exists writes `CallError::new(ErrorKind::Conflict, ..).with_grpc_code(Code::AlreadyExists)`, where `Conflict` maps to `ABORTED`. The kind still decides the rendering on other transports. `Code::Ok` is not an error's code: it is ignored and logged at warn when the error is rendered.
+- A `tonic::Status` returned as the error reaches the wire with its code and metadata as built, less any name gRPC reserves, and its message and the text in its details passed through the app's redaction, so a registered `Secret` reaches the caller as `[redacted]`. Metadata is sent as written, so a value that must reach the caller verbatim goes there and never in a message. No kind is consulted. It is the one way to name a code outside the twelve kinds without a `CallError`. Error handlers see it first. An `OK` status is not an error's and is sent as `INTERNAL`.
 - `ulo_grpc::to_status(&CallError)` renders an error as a `tonic::Status`, for a service that answers outside Ulo's dispatch.
 
 ## Errors in streams
 
-An `Err` item in a reply stream goes through the error handlers and is written as the trailers `grpc-status`, `grpc-message` and `grpc-status-details-bin`. Once data frames have been sent, the trailers are gRPC's only error form. An item that ends the stream with a status of its own, `ulo_grpc::from_status(status)`, writes the status's metadata in those trailers with the trailers the reply set. A name gRPC reserves is dropped.
+An error handler that rebuilds a boxed error calls `ulo_grpc::call_error(err)` rather than `CallError::from_boxed`, which answers a boxed `tonic::Status` as `Internal`. An `Err` item in a reply stream goes through the error handlers and is written as the trailers `grpc-status`, `grpc-message` and `grpc-status-details-bin`. Once data frames have been sent, the trailers are gRPC's only error form. An item that ends the stream with a status of its own, `ulo_grpc::from_status(status)`, writes the status's metadata in those trailers with the trailers the reply set. A name gRPC reserves is dropped.
 
-## Deadlines and shutdown
+## Deadlines
 
-A passed `grpc-timeout` cancels the call with the reason `Deadline`. Error handlers receive a `Timeout` and may reshape it, up to `Server::timeout_grace` (one second). An unclaimed `Timeout` is `DEADLINE_EXCEEDED`. A call over the server's in-flight limit gets `UNAVAILABLE`, "the server is at its in-flight limit". A call during the drain gets `UNAVAILABLE`, "the server is shutting down". Each is refused before an execution opens. Clients treat both as retryable. The in-flight refusal carries `grpc-retry-pushback-ms`, the server's `shed_retry_after` in whole milliseconds rounded up, which a client whose retry policy retries `UNAVAILABLE` waits instead of its own backoff. The drain refusal carries none.
+A passed `grpc-timeout` cancels the call with the reason `Deadline`. Error handlers receive a `Timeout` and may reshape it, up to `Server::timeout_grace` (one second). An unclaimed `Timeout` is `DEADLINE_EXCEEDED`. The refusals for a server over its limits or draining are on [Operations](/docs/grpc/operations#settings).
 
 A caller going through tonic's `Channel` enforces its own deadline and reads `CANCELLED` at the same instant, so it never sees what the handlers answered for a timeout.

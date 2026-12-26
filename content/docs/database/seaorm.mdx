@@ -7,14 +7,14 @@ description: SeaORM's DatabaseConnection as a store, with the SQLite pool and mi
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo-db-seaorm = { version = "=0.1.0-alpha.3", features = ["postgres"] }
+ulo-db-seaorm = { version = "=0.1.0-alpha.4", features = ["postgres"] }
 sea-orm = "2.0"
 ```
 
 The features are `postgres`, `mysql`, `sqlite` and `tls`, the last on by default and shared with `ulo-db-sqlx`. With no engine feature the crate accepts no URL. The application depends on `sea-orm` itself for entities and queries, with the SQLx the build already holds.
 
 
-```rust title="crates/ulo-db-seaorm/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_db_seaorm::{SeaOrmMigrations, SeaOrmModule};
 
 m.import(SeaOrmModule::from_config(&config, "database").migrate(SeaOrmMigrations::<Migrator>::new()));
@@ -26,7 +26,7 @@ m.import(SeaOrmModule::from_config(&config, "database").migrate(SeaOrmMigrations
 
 SeaORM's `Database::connect` writes the whole URL, password included, into its parse errors. The store therefore validates with SQLx's option parser before SeaORM sees the URL, after the scheme check it shares with `ulo-db-sqlx`. A malformed URL never reaches `Database::connect`.
 
-The pool is lazy on all three engines, so the start waits on the ping unless the module is `.lazy()`. An attempt's bound should exceed `acquire_timeout_secs`, which SQLx's 30 second default applies on Postgres and MySQL when unset.
+The pool is lazy on all three engines, so the start waits on the ping unless the module is `.lazy()`. One attempt against an unreachable server lasts `acquire_timeout_secs`, which is 5 seconds on all three engines when unset. `.retries` then gets the attempts after the first within `connect_within`, and an `acquire_timeout_secs` as long as `connect_within` leaves one attempt the whole bound.
 
 ## SQLite
 

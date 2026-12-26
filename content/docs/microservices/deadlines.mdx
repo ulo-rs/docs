@@ -3,56 +3,110 @@ title: Deadlines
 description: How a caller's remaining time travels with an RPC call, and what the callee does when it runs out.
 ---
 
-A deadline is the instant by which a caller stops waiting. A call made `.within` an execution sends what is left of that execution's deadline to the callee as the reserved header `deadline-ms`. The callee opens its own execution with that much time and stops when its caller gives up. This page follows `examples/27-rpc-deadlines`: a gateway calls a pricing service.
+A deadline is the instant by which a caller stops waiting. A call made `.within` an execution sends what is left of that execution's deadline to the callee as the reserved header `deadline-ms`. The callee opens its own execution with that much time and stops when its caller gives up.
+
+This page adds to the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client): a relay service calls the calculator and forwards its own deadline.
 
 ## Forwarding a deadline
 
-A handler reads its execution through an `ExecutionRef` parameter. The gateway passes it to the outgoing call with `.within`:
+A handler reads its execution through an `ExecutionRef` parameter. The relay passes it to the outgoing call with `.within`. The callee reads the deadline it was given from its own `ExecutionRef`. Add a handler to `impl Calculator` in `src/lib.rs`, and extend the first import line to `use ulo::{Dep, ExecutionRef, Timer, controller, handlers, injectable, module};`:
 
-```rust title="src/lib.rs"
-use ulo::{ExecutionRef, Timer, handlers};
-use ulo_rpc::{Payload, RpcError};
-
-impl Gateway {
-    /// The call carries what is left of `exec`'s deadline to the callee, and does not leave while
-    /// `exec` has none left.
-    pub async fn quote(&self, exec: &ExecutionRef, sku: &str) -> Result<Quote, RpcError> {
-        self.pricing.request::<_, Quote>("price.quote", sku).within(exec).await
+```rust
+    /// The milliseconds this call has left, `None` where its caller set no deadline.
+    #[ulo_rpc::message("calc.left")]
+    async fn left(&self, exec: ExecutionRef, timer: Dep<dyn Timer>) -> Option<u64> {
+        exec.deadline().map(|at| at.saturating_duration_since(timer.now()).as_millis() as u64)
     }
+```
+
+The relay is a second server on port 7071 that answers `relay.left` by asking the calculator:
+
+```rust title="src/bin/relay.rs"
+use calc::link;
+use ulo::{App, Dep, ExecutionRef, controller, handlers, module};
+use ulo_rpc::{RpcClient, RpcClientModule, RpcError, Server};
+use ulo_rpc_tcp::Tcp;
+use ulo_runtime_tokio::{Tokio, shutdown_signal};
+
+pub struct Calc;
+
+#[controller]
+pub struct Relay {
+    calc: Dep<RpcClient, Calc>,
 }
 
 #[handlers]
-impl Gateway {
-    #[ulo_rpc::message("gateway.quote")]
-    async fn relay(&self, sku: Payload<String>, exec: ExecutionRef) -> Result<Relayed, RpcError> {
-        Ok(Relayed { gateway_left_ms: left_ms(&exec, &*self.timer), quote: self.quote(&exec, &sku.0).await? })
+impl Relay {
+    #[ulo_rpc::message("relay.left")]
+    async fn left(&self, exec: ExecutionRef) -> Result<Option<u64>, RpcError> {
+        self.calc.request("calc.left", &()).within(&exec).await
     }
 }
-```
 
-The callee reads the deadline it was given from its own `ExecutionRef`:
+#[module(imports = [RpcClientModule::for_root(link()).keyed::<Calc>()], controllers = [Relay])]
+pub struct RelayModule;
 
-```rust
-fn left_ms(exec: &ExecutionRef, timer: &dyn Timer) -> u64 {
-    exec.deadline().map_or(u64::MAX, |at| at.saturating_duration_since(timer.now()).as_millis() as u64)
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let app = App::builder(RelayModule)
+        .runtime(Tokio::current())
+        .wire()?
+        .connect()
+        .await?
+        .bind(Server::new(Tcp::new("127.0.0.1:7071")))
+        .listen()
+        .await?;
+    println!("serving relay.left");
+    app.serve(shutdown_signal()).await?;
+    Ok(())
 }
 ```
+
+`src/bin/relay_client.rs` calls the relay with a three-second timeout:
+
+```rust title="src/bin/relay_client.rs"
+use std::sync::Arc;
+use std::time::Duration;
+
+use ulo_rpc::RpcClient;
+use ulo_rpc_tcp::Tcp;
+use ulo_runtime_tokio::Tokio;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let client = RpcClient::new(Tcp::new("127.0.0.1:7071"), Arc::new(Tokio::current()))?;
+    let left: Option<u64> = client.request("relay.left", &()).timeout(Duration::from_secs(3)).await?;
+    println!("calc had {left:?} ms");
+    client.close().await?;
+    Ok(())
+}
+```
+
+Start the calculator with `cargo run`, then the relay with `cargo run --bin relay`, then run the client:
+
+```bash
+cargo run --bin relay_client
+# calc had Some(2997) ms
+```
+
+The number is a little under 3000. Without `.timeout(..)` on the client's call it is a little under 5000, the client's default.
 
 No call is forwarded on its own. There is no ambient execution, so a call made without `.within` carries only its own timeout.
 
 ## How the callee's time is chosen
 
-The deadline sent is the shortest of:
+The deadline sent is the shorter of:
 
 - the execution's remaining time, when the call is `.within` one,
-- the call's `timeout(..)` or `deadline(..)`,
-- the client's `timeout`, five seconds at `Bound::Default`, for `request` and `send_stream`.
+- the call's `timeout(..)` or `deadline(..)`, or for a `request` or `send_stream` that sets none, the client's `timeout`, five seconds at `Bound::Default`.
 
-A caller with thirty seconds left reaches the callee with about five on a default client, because the client stops waiting then and the callee is not to outlive its caller. A longer bound on the call lifts the cap: with thirty seconds left and `.timeout(Duration::from_secs(20))`, the callee gets about twenty. The tests in `examples/27-rpc-deadlines/tests/deadlines.rs` pin both cases.
+A caller with thirty seconds left reaches the callee with about five on a default client, because the client stops waiting then and the callee is not to outlive its caller. A longer bound on the call lifts the cap: with thirty seconds left and `.timeout(Duration::from_secs(20))`, the callee gets about twenty.
 
 ```rust
-pricing.request::<_, Quote>("price.quote", "tea").timeout(Duration::from_secs(20)).within(&exec.handle()).await
+self.calc.request::<_, Option<u64>>("calc.left", &()).timeout(Duration::from_secs(20)).within(&exec).await
 ```
+
+In the relay, with that change and `use std::time::Duration;`, a client calling with a 30-second timeout sees `calc had Some(19998) ms`, and `Some(4998)` with the call as written.
 
 A `stream` or `duplex` sends the shorter of its own `.deadline(d)`, where it sets one, and the execution's remaining time. Its `idle_timeout` is not sent. An `emit` sends no `deadline-ms`: nobody waits on it and its handler commonly runs after the emitter has ended.
 
@@ -60,24 +114,10 @@ A `stream` or `duplex` sends the shorter of its own `.deadline(d)`, where it set
 
 A call made `.within` an execution whose deadline has passed fails when it is awaited, with `Timeout`, before the client connects. Nothing reaches the callee and its handler does not run. A cancelled execution fails the call with `Unavailable` the same way.
 
-```rust
-let spent = ExecOptions::new().deadline(Instant::now());
-let late = gateway.handle.execute(spent, async |exec| service.quote(&exec.handle(), "tea").await).await?;
-assert_eq!(late.expect_err("refused").kind(), ErrorKind::Timeout);
-assert_eq!(runs.count.load(Ordering::SeqCst), 0);
-```
+A call that reaches a server with a `deadline-ms` of zero, a deadline that was spent when the caller sent the frame, is answered `timeout` before admission and its handler does not run. An event with a spent deadline is rejected and logged at `warn`. A `deadline-ms` that is not a whole number of milliseconds is refused `BadRequest` with the reason `bad_deadline` before the handler runs. The name is matched without regard to case.
 
 ## When the callee's deadline passes
 
 The server drops the handler at its current await, cancels the execution with the reason `Deadline`, and offers a `Timeout` error to the error handlers for up to `Server::timeout_grace` (one second by default). An error handler may reshape the answer. If none claims it, or the grace passes, the caller receives `err` with the kind `timeout`. A streamed answer from an error handler is ended at the deadline instead of delivered.
-
-## Running the example
-
-```
-cargo test -p ex-27-rpc-deadlines
-PORT=7000 cargo run -p ex-27-rpc-deadlines
-```
-
-The binary runs both services in one process: the pricing service on a port of its own, the gateway on `PORT`.
 
 gRPC carries deadlines the same way in the `grpc-timeout` header; see [gRPC client](/docs/grpc/client).

@@ -5,8 +5,6 @@ description: Modules built at runtime from a value, module handles, and modules 
 
 A module can have a shape that depends on a value known only at runtime, so there is no struct to write. A module can also be built only when something asks for it.
 
-This page follows `examples/08-dynamic-and-lazy`.
-
 ## A module built at runtime
 
 `DynamicModule::new::<Owner, _>(config, closure)` builds a module from a value. Its identity is the owner type plus the configuration value. The closure receives a `ModuleDef` and registers bindings and exports with the [value API](/docs/core-concepts/without-macros). It runs once, after identities are deduplicated.
@@ -82,7 +80,7 @@ assert_eq!(log.entries(), ["Reports"], "an equal identity loads once");
 
 Take the handle before `serve` consumes the app: `let handle = app.handle();`. An `AppHandle` is `Clone + Send + Sync`.
 
-A loaded module is wired against the graph the application already froze, with every error reported at once. Its own readiness checks and init hooks run during the load. Loading the same identity twice returns the existing handle. If the second load carries different settings, it fails with `LoadError::Wiring` holding `DifferingSettings`.
+A loaded module is wired against the graph the application already froze, with every error reported at once. Its own readiness checks and init hooks run during the load. Loading the same identity twice returns the existing handle. If the second load carries different settings, it fails with `LoadError::Wiring` holding `DifferingSettings`. A module declared `#[module(identity = type)]` that has fields is registered once, and a second `load` of its type fails with `LoadError::Wiring` holding `RegisteredTwice`, since its fields are not its identity.
 
 At shutdown, lazily loaded modules are torn down before the base graph, latest load first.
 
@@ -102,7 +100,7 @@ The graph has already been handed to the transports, so some changes cannot be m
 #[module(controllers = [FeatureController])]
 struct RoutesModule;
 
-let Err(LoadError::Refused(LoadRefusal::Controllers { module })) = server.handle.load(RoutesModule).await else {
+let Err(LoadError::Refused(LoadRefusal::Controllers { module, .. })) = server.handle.load(RoutesModule).await else {
     panic!("the load should be refused");
 };
 assert_eq!(module.to_string(), "RoutesModule");
@@ -110,12 +108,4 @@ assert_eq!(module.to_string(), "RoutesModule");
 
 Printed: ``cannot load RoutesModule: it declares controllers, and routes are already bound``.
 
-Other `load` failures: `LoadError::Wiring` for the module's wiring errors, `LoadError::Connect` when a construction, readiness check or init hook fails, and `LoadError::Closed` once shutdown has begun. A failed load restores the previous graph and removes the singletons it built, so a retry wires again. Loads are serialised.
-
-## Running the example
-
-```
-cargo run -p ex-08-dynamic-and-lazy
-```
-
-`GET /feature` answers the value of `FEATURE`, default `alpha`.
+Other `load` failures: `LoadError::Wiring` for the module's wiring errors, `LoadError::Connect` when a construction, readiness check or init hook fails, and `LoadError::Closed` once shutdown has begun. A failed load first runs the `OnModuleDestroy` hooks of what it had initialized, in reverse, and records a failing one in the `teardown` field of `LoadError::Connect`; it then restores the previous graph and removes the singletons it built, so a retry wires again from the start. See [A failed start](/docs/core-concepts/lifecycle-hooks#a-failed-start). Loads are serialised.

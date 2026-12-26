@@ -5,42 +5,28 @@ description: The same handlers over TCP, UDP, NATS, Redis, MQTT, RabbitMQ and Ka
 
 A link is the crate that carries RPC frames: `Tcp`, `Udp`, `Nats`, `Redis`, `Mqtt`, `RabbitMq` or `Kafka`. A link goes into `Server::new(link)` on the server and into `RpcClient::new(link, runtime)` or `RpcClientModule::for_root(link)` on the client. Controllers do not name a link.
 
-`examples/28-rpc-links` serves the handlers of `examples/25-rpc-basics` over any of the six wire links, chosen by a URL scheme:
+The overview's `link()` is the only code that names a link. Moving `calc` to another one changes its dependency and that function. For NATS:
 
 ```rust title="src/lib.rs"
-pub fn bind(app: App<Connected>, url: &str) -> Result<App<Connected>, Box<dyn Error + Send + Sync>> {
-    let (scheme, address) = split(url)?;
-    Ok(match scheme {
-        "tcp" => app.bind(Server::new(Tcp::new(address))),
-        "nats" => app.bind(Server::new(Nats::url(url))),
-        "redis" => app.bind(Server::new(Redis::url(url))),
-        "mqtt" => app.bind(Server::new(Mqtt::url(url))),
-        "amqp" => app.bind(Server::new(RabbitMq::url(url))),
-        "kafka" => app.bind(Server::new(Kafka::brokers(address))),
-        other => return Err(unknown(other)),
-    })
+use ulo_rpc_nats::Nats;
+
+pub fn link() -> Nats {
+    Nats::url("nats://127.0.0.1:4222")
 }
 ```
 
-```
-cargo test -p ex-28-rpc-links
-RPC_LINK=nats://127.0.0.1:4222 cargo run -p ex-28-rpc-links
-```
+`use ulo_rpc_tcp::Tcp;` goes, and `ulo-rpc-tcp` in `Cargo.toml` becomes `ulo-rpc-nats`. `src/bin/relay.rs` from [Deadlines](/docs/microservices/deadlines), if added, still names `Tcp` and keeps that dependency. Each link's page gives its dependency, its `link()` and the command that starts its broker.
 
-Without `RPC_LINK` the handlers listen on TCP at `PORT`. The broker tests start each broker in a container and need Docker:
-
-```
-cargo test -p ex-28-rpc-links --features integration --test brokers
-```
-
-Each link crate runs the same conformance suite from [`ulo-rpc-conformance`](https://docs.rs/ulo-rpc-conformance), which is published. A behaviour listed on this page as common to all links is held by a test per link, and a link written elsewhere can run the same suite.
+`ulo-rpc-conformance` is the test suite for a link written outside the framework.
 
 ## What every link does alike
 
 - Replies, handler errors with their kind and message, and events behave as in [RPC controllers](/docs/microservices/rpc-controllers).
 - Failures a link can signal reach the caller as the same `RpcError` kinds (see [Client](/docs/microservices/client)).
 - Calls carry `deadline-ms` and streams carry `cancel` (see [Deadlines](/docs/microservices/deadlines)).
-- A call refused because the server is draining is `unavailable` with the phrase "the server is shutting down".
+- A call refused because the server is draining is `unavailable` with the phrase "the server is shutting down". A call still in flight when a link's inbound stream ends before the drain is answered `unavailable` with the same phrase before `serve` returns its error.
+- A link whose settings cannot work is refused where a client takes it: `RpcClient::new` answers `UnusableLink`, and `RpcClientModule` fails the app's `connect`. A server's `prepare` refuses it as a configuration error. The check covers a url the link cannot parse (NATS, MQTT, Redis), a zero `connect_within` (NATS, Redis, MQTT, RabbitMQ; Kafka's only at a server's `prepare`), and a Kafka `topic_partitions` or `replication_factor` below 1 and a malformed address list.
+- The frame limit is checked at the client: a request, event or streamed item over the link's largest frame fails `BadRequest` with the reason `payload_too_large` before it is sent.
 - The default codec is JSON. `.codec(Codec::Cbor)` selects CBOR and binary payloads on every link.
 
 The frames are one grammar on every link. A request is `req`, an event `evt`, a reply `res` or `err`, a reply stream `item` then `end`, and a streamed request opens with `open` and continues with `in` and `in_end`. TCP, UDP and Redis carry whole frames. On NATS, RabbitMQ, MQTT and Kafka the payload is the message body, headers are the broker's headers, and the correlation is the broker's own. A request published by hand with a reply address therefore reaches a handler: `nats req invoices.create '{..}'`.
@@ -58,8 +44,8 @@ The frames are one grammar on every link. A request is `req`, an event `evt`, a 
 | Order | per connection | none | per publisher and subject | per channel | per topic and QoS | per queue | per partition |
 | Request guarantee | connection | none | at most once | at most once | by QoS (1 by default) | at least once, ack after the handler | offset stored after the handler |
 | Largest frame | 1 MiB, `max_frame` | 65,507 bytes | the server's max payload | none declared | CONNACK max packet | none declared | 1,000,000 bytes |
-| TLS | `.tls(Tls)` on the server | none | `tls://` | `rediss://`, feature `tls` | `mqtts://` | `amqps://` | `ssl://`, feature `tls` |
-| Unhandled pattern | `unavailable`, `pattern_unhandled` | `unavailable`, `pattern_unhandled` | `unavailable`, `no_destination` | `unavailable`, `no_destination` | `unavailable`, `no_destination` at QoS 1 and 2 | `unavailable`, `no_destination` unless the queue exists | caller `Timeout` |
+| TLS | `.tls(Tls)` on the server, `.client_tls(ClientTls)` on the client | none | `tls://` | `rediss://`, feature `tls` | `mqtts://` | `amqps://` | `ssl://`, feature `tls`; SASL through `sasl(..)`, SCRAM needs `tls` |
+| Unhandled pattern | `unavailable`, `pattern_unhandled` | `unavailable`, `pattern_unhandled` | `unavailable`, `no_destination` | `unavailable`, `no_destination` | `unavailable`, `no_destination` at QoS 1 and 2 | `unavailable`, `no_destination` unless the queue exists | caller `Timeout`, or `unavailable`, `no_destination` on a broker that creates no topics |
 | Drain is confirmed | yes | no | no | yes | yes | yes | nothing to confirm |
 
 ### A pattern nothing handles
@@ -67,12 +53,12 @@ The frames are one grammar on every link. A request is `req`, an event `evt`, a 
 The caller's error depends on whether the link can tell. TCP and UDP answer from the server. A broker routes by subscription. A request for an unhandled pattern never reaches this server, and the client maps the broker's "no destination" signal to the same kind:
 
 - NATS: a no-responders status.
-- Redis: a `PUBLISH` receiver count of zero.
+- Redis: a `PUBLISH` receiver count of zero. The same count on a reply means the caller left: the reply fails with `CallerGone` and the server cancels the caller's calls with the reason `Disconnected`. Both readings assume the server and the client reach one Redis node (see [Redis](/docs/microservices/redis)).
 - MQTT: a PUBACK or PUBREC with reason code 0x10 at QoS 1 and 2. At QoS 0 nothing is acknowledged, so the caller sees its own `Timeout`.
 - RabbitMQ: a returned `mandatory` publish, for a pattern whose queue no server ever declared. A queue outlives its server, so a request for a pattern that was once served waits in the queue for the next instance and the caller sees its own `Timeout`.
-- Kafka: nothing signals the miss. With the broker's `auto.create.topics.enable` on, the default, a publish to an unhandled pattern creates the topic and the caller waits out its `Timeout`.
+- Kafka: with the broker's `auto.create.topics.enable` on, the default, a publish to an unhandled pattern creates the topic and the caller waits out its `Timeout`. On a broker that creates no topics, librdkafka fails the record as an unknown topic after up to 30 seconds, which the client maps to `unavailable` with the reason `no_destination`, and a call whose timeout ends first sees its own `Timeout`.
 
-Where the miss is the caller's own `Timeout`, only the link's declaration shows the difference: RabbitMQ and Kafka hold requests that arrive while no instance is consuming (the `unserved_hold` capability), and the next instance runs them.
+Where the miss is the caller's own `Timeout`, only the link's declaration shows the difference: RabbitMQ and Kafka hold requests that arrive while no instance is consuming, and the next instance runs them.
 
 ### Delivery to two instances
 

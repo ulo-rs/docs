@@ -3,26 +3,109 @@ title: Rooms and broadcast
 description: Joining rooms, broadcasting to rooms, clients and everyone, and pushing to WebSocket clients from an HTTP route.
 ---
 
-A room is a named set of connections. `examples/24-ws-rooms` joins connections to rooms from a message and broadcasts to them from both a WebSocket handler and an HTTP route.
+A room is a named set of connections. This page adds a gateway that joins connections to rooms from a message, and an HTTP route that broadcasts to them, to the program from [Gateways](/docs/websocket/gateways).
 
-## Joining and leaving
+## A rooms gateway and a notifier
 
-A connection joins a room through its `Connection` handle:
+Add `ulo-http` to `[dependencies]` in `Cargo.toml`, for the HTTP route:
 
-```rust
-use ulo_ws::{Payload, WsCx};
+```toml
+ulo-http = "=0.1.0-alpha.4"
+```
 
-#[ulo_ws::message("join")]
-async fn join(&self, room: Payload<String>, cx: WsCx) {
-    cx.conn().join(room.0).await;
+Add `src/rooms.rs`:
+
+```rust title="src/rooms.rs"
+use serde::Deserialize;
+use ulo::{Dep, controller, handlers};
+use ulo_http::{Json, Path};
+use ulo_ws::{BroadcastError, Payload, Rooms, WsCx};
+
+#[derive(Deserialize)]
+struct Shout {
+    room: String,
+    text: String,
+}
+
+#[controller]
+pub struct Lobby;
+
+#[handlers]
+#[ulo_ws::gateway(path = "/rooms")]
+impl Lobby {
+    #[ulo_ws::message("join")]
+    async fn join(&self, room: Payload<String>, cx: WsCx) {
+        cx.conn().join(room.0).await;
+    }
+
+    /// Reaches every member of the room, the sender included.
+    #[ulo_ws::message("shout")]
+    async fn shout(&self, shout: Payload<Shout>, rooms: Dep<Rooms>) -> Result<(), BroadcastError> {
+        let Shout { room, text } = shout.0;
+        rooms.to_room(room).emit("shouted", &text).await
+    }
+}
+
+#[derive(Deserialize)]
+struct Notice {
+    text: String,
+}
+
+#[controller]
+pub struct Notifier {
+    rooms: Dep<Rooms>,
+}
+
+#[handlers]
+impl Notifier {
+    #[ulo_http::post("/notify/{room}")]
+    async fn notify(&self, Path(room): Path<String>, Json(notice): Json<Notice>) -> Result<&'static str, BroadcastError> {
+        self.rooms.to_room(room).emit("notice", &notice.text).await?;
+        Ok("sent")
+    }
 }
 ```
 
-`conn.leave(room)` leaves. `OnConnect` can join a room at connect with `cx.conn().join("lobby").await`. A connection leaves every room when it ends, after `on_disconnect` has run, so the hook still sees the connection's rooms through `conn.rooms()`.
+Register both controllers by replacing the `#[module]` line of `src/main.rs` with these lines (a program that also has `Counter` from [Message handlers with DI](/docs/websocket/with-di) keeps it in the list):
+
+```rust
+mod rooms;
+use rooms::{Lobby, Notifier};
+
+#[module(imports = [WsModule::for_root()], controllers = [Chat, Lobby, Notifier])]
+pub struct AppModule;
+```
+
+Run `cargo run`, then start two terminals with `cargo run --example client -- ws://127.0.0.1:3000/rooms`. In each, type:
+
+```text
+→ {"event":"join","id":1,"data":"lobby"}
+← {"id":1,"complete":true}
+```
+
+In the first, type:
+
+```text
+→ {"event":"shout","id":2,"data":{"room":"lobby","text":"hello"}}
+```
+
+Both terminals print `{"event":"shouted","data":"hello"}`, and the first also prints `{"id":2,"complete":true}`, before or after it. A shout reaches the sender too.
+
+A third terminal pushes from HTTP:
+
+```bash
+curl -X POST -H 'content-type: application/json' -d '{"text":"hello"}' http://127.0.0.1:3000/notify/lobby
+```
+
+It prints `sent`, and both clients print `{"event":"notice","data":"hello"}`. The gateway shares the HTTP server's port (no `port = own`), so one port serves both.
+
+## Joining and leaving
+
+A connection joins a room through its `Connection` handle, as `join` does above. `conn.leave(room).await` leaves. `OnConnect` can join a room at connect with `cx.conn().join("lobby").await`. A connection leaves every room when it ends, after `on_disconnect` has run, so the hook still sees the connection's rooms through `conn.rooms()`.
 
 ## Broadcasting
 
-`Rooms` is one binding, from `WsModule`. Inject it with `Dep<Rooms>` anywhere:
+`Rooms` is one binding, from `WsModule`. Inject it with `Dep<Rooms>` anywhere, from a gateway or an HTTP controller alike:
 
 ```rust
 rooms.to_room(room).emit("shouted", &text).await
@@ -37,46 +120,17 @@ rooms.to_room(room).emit("shouted", &text).await
 
 `emit(event, &data)` answers `Result<(), BroadcastError>`. Members receive the frame as a message with that event name: `{"event":"shouted","data":"<text>"}`. A broadcast frame carries no `id`.
 
-To limit a broadcast to one gateway, address it first. `rooms.gateway::<Lobby>()` or `rooms.namespace("lobby")` answers a `RoomsIn` with the same `to_all`, `to_room`, `to_client` and `except` methods.
+To limit a broadcast to one gateway, address it first. `rooms.gateway::<Lobby>()` or `rooms.namespace("lobby")` answers a `RoomsIn` with the same `to_all`, `to_room` and `to_client` methods. To reach everyone in the room but the sender, inside `shout` with a `cx: WsCx` parameter:
 
 ```rust
-rooms.gateway::<ChatGateway>().to_room("lobby").except([me]).emit("chat.message", &m).await?;
-```
-
-## Pushing from HTTP
-
-`Rooms` is an ordinary injectable, so any controller on any transport can broadcast through the adapter the gateways use. `POST /notify/{room}` in example 24:
-
-```rust
-use ulo::{Dep, controller, handlers};
-use ulo_http::{Json, Path};
-use ulo_ws::{BroadcastError, Rooms};
-
-#[controller]
-pub struct Notifier {
-    rooms: Dep<Rooms>,
-}
-
-#[handlers]
-impl Notifier {
-    /// Delivers `text` to the members of `room` as a `notice` event.
-    #[ulo_http::post("/notify/{room}")]
-    async fn notify(&self, Path(room): Path<String>, Json(notice): Json<Notice>) -> Result<&'static str, BroadcastError> {
-        self.rooms.to_room(room).emit("notice", &notice.text).await?;
-        Ok("sent")
-    }
-}
-```
-
-The gateway in that example shares the HTTP server's port (no `port = own`), so one port serves both:
-
-```
-curl -X POST -H 'content-type: application/json' -d '{"text":"hello"}' http://127.0.0.1:3000/notify/lobby
+rooms.gateway::<Lobby>().to_room("lobby").except([cx.conn().id()]).emit("shouted", &text).await
 ```
 
 ## The adapter
 
 Delivery goes through a `BroadcastAdapter`. `WsModule::for_root()` binds the in-memory adapter, which reaches this process's connections only. It is a 1,024-deep broadcast channel: the sender never waits, and a subscriber that falls behind loses the oldest broadcasts, logged at `warn`.
+
+A connection whose outbound queue is full meets its gateway's `overflow`. Under `overflow = drop_oldest` a broadcast is lossy: it can be dropped from a slow connection's queue to make room for a later frame, and that connection is told nothing of it. See [Limits and shutdown](/docs/websocket/limits-and-shutdown#a-full-outbound-queue).
 
 To reach connections held by other processes, give the module the Redis adapter: [Redis broadcast](/docs/websocket/redis-broadcast).
 

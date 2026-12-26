@@ -11,9 +11,9 @@ Features are read from each crate's `Cargo.toml`. A crate not listed declares no
 | --- | --- | --- | --- |
 | `ulo` | `serde` | off | Implements `Deserialize` for `Secret<T>`. `ulo-config` turns it on. |
 | `ulo-transport` | `validator` | off | Exposes `validator_bridge::violations(&ValidationErrors) -> Vec<FieldViolation>`, which a type that already derives `validator::Validate` calls from a three-line `Validate` impl. No blanket impl is written, because a blanket impl behind a feature changes coherence for every downstream crate when it turns on. |
-| `ulo-http` | `tokio-io` | off | Implements tokio's I/O traits for the upgraded connection. The crate is otherwise runtime-free and carries its I/O on `futures-io`. |
 | `ulo-http-hyper` | `tokio` | on | Brings in `ulo-listener-tokio`, which names the `Server` alias on the tokio listener. Without it, `ServerOn<L>` takes any listener. |
 | `ulo-ws-hyper` | `tokio` | on | The same, for the standalone WebSocket server. |
+| `ulo-graphql-http` | `subscriptions` | on | Brings in `ulo-graphql-ws`, the graphql-transport-ws gateway behind `GraphqlConfig::subscriptions`. With `default-features = false` the crate serves GraphQL over HTTP alone and no WebSocket crate is in the tree. |
 | `ulo-build` | `vendored-protoc` | on | Builds against a vendored `protoc`, so no system `protoc` is needed. A `PROTOC` environment variable wins over it. |
 | `ulo-config` | `yaml` | off | Reads YAML files. |
 | `ulo-db-sqlx` | `postgres`, `mysql`, `sqlite` | none | Selects the SQLx drivers. No driver is on by default. |
@@ -24,7 +24,7 @@ Features are read from each crate's `Cargo.toml`. A crate not listed declares no
 | `ulo-db-redis` | `tls` | off | TLS through rustls with the webpki roots. |
 | `ulo-db-redis` | `smol-comp` | off | The connection manager on smol, with `tokio-rustls-comp` kept for TLS. |
 | `ulo-rpc-redis` | `tls` | off | TLS through rustls with the webpki roots. |
-| `ulo-rpc-kafka` | `tls` | off | TLS through `rdkafka/ssl`. |
+| `ulo-rpc-kafka` | `tls` | off | TLS through `rdkafka/ssl`, which `ssl://` broker entries use and which the SCRAM mechanisms of `Kafka::sasl` need: SCRAM-SHA-256 and SCRAM-SHA-512 are refused without it. |
 | `ulo-otel-otlp` | `ureq` | on | OTLP export over `ureq`. |
 | `ulo-otel-otlp` | `reqwest-blocking` | off | OTLP export over reqwest's blocking client, with `rustls-platform-verifier`. |
 | `ulo-cli` | `dev` | on | The `ulo dev` command (watch, rebuild, restart, socket holding). Disable it for a scaffolding-only install. |
@@ -35,6 +35,8 @@ Test and conformance flags, which an application leaves off:
 | --- | --- | --- |
 | `ulo-ws`, `ulo-rpc`, `ulo-ws-hyper`, `ulo-rpc-nats`, `ulo-rpc-redis`, `ulo-rpc-rabbitmq`, `ulo-rpc-mqtt`, `ulo-rpc-kafka` | `conformance-probe` | Exposes the counters the conformance suites read. Its items are `#[doc(hidden)]` and outside the crates' semver promise. Enabled by the suites. |
 | `ulo-conformance-support`, `ulo-rpc-conformance` | `tokio`, `smol` | The runtime half of a suite run on tokio (`OnTokio`) or on smol (`OnSmol`). The suite names no runtime until one is chosen. |
+| `ulo-http-conformance` | `tokio`, `smol` | The harness half of the HTTP suite run on tokio or smol. |
+| `ulo-db-conformance` | `tokio` | The tokio harness of the database suite. |
 | `ulo-http-actix` | `conformance-http2` | Turns on `actix-web/http2` for the conformance suite. |
 | `ulo-rpc-*` brokers, `ulo-ws-redis`, `ulo-db-*` | `integration` | Compiles the tests that need a running broker or database. A plain `cargo test` on those crates reports `0 passed`, because the test target compiles to nothing. |
 
@@ -60,6 +62,6 @@ A variable set to the empty string is read as unset by `OtelOptions::from_env`. 
 
 `OtelOptions::from_env(&Env)` reads through an `Env` the application passes, so a test fills one from a map with `Env::from_map`. `Env::process()` reads the process environment; `Env::prefix(..)` and `Env::separator(..)` map `APP_DATABASE__URL` to the path `database.url`. The names an application configures this way are its own and are not listed here. See [Configuration](/docs/configuration).
 
-The core installs no signal handler and reads no variable. `ulo_runtime_tokio::shutdown_signal()` is a future that resolves to a `Signal` on SIGTERM or Ctrl-C, handed to `App::serve`. The `PORT` variable some example binaries read is the example's own.
+The core installs no signal handler and reads no variable. `ulo_runtime_tokio::shutdown_signal()` is a future that resolves to a `Signal` on SIGTERM or Ctrl-C, handed to `App::serve`. `ulo_runtime_smol::shutdown_signal()` is the same future on smol, and `ulo_runtime_tokio::run` and `ulo_runtime_smol::run` serve until it resolves. Under `run`, a signal that arrives while `connect` runs is held and acted on when startup finishes, and a second SIGINT or SIGTERM during shutdown ends the process at once with the status a shell reports for that signal. The `PORT` variable some example binaries read is the example's own.
 
-The conformance crates read test-only variables, and `ulo-conformance-support` and `ulo-rpc-conformance` are the published ones. `ULO_CONFORMANCE_PARALLEL` is a positive integer bounding how many scenarios hold an environment at once, and the smaller of it and the suite's own bound applies. `ULO_CONFORMANCE_FAILURES` is a directory where a failed startup writes its message for CI to upload. Unset, the directory is `conformance-failures` in the target directory the running test binary was built into. `ULO_CONF_REPORT_STALL` is a switch for a database stall report.
+The conformance crates read test-only variables, and every conformance suite and `ulo-conformance-support` are published. `ULO_CONFORMANCE_PARALLEL` is a positive integer bounding how many scenarios hold an environment at once, and the smaller of it and the suite's own bound applies. `ULO_CONFORMANCE_FAILURES` is a directory where a failed startup writes its message for CI to upload. Unset, the directory is `conformance-failures` in the target directory the running test binary was built into. `ULO_CONF_REPORT_STALL` is a switch for a database stall report.

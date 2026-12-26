@@ -3,7 +3,7 @@ title: rocket
 description: Running an Ulo application inside a rocket server with ulo-http-rocket.
 ---
 
-`ulo-http-rocket` is a native embedding: one catch-all `rocket::route::Handler` per method, mounted at a path. It builds against rocket 0.5 with the `http2` feature. rocket 0.5 is on `http` 0.2, so the adapter converts at its edge.
+`ulo-http-rocket` is a native embedding: one catch-all `rocket::route::Handler` per method, mounted at a path. It requires rocket 0.5.4 or later, built with the `http2` feature, and carries its own request and response types, so the adapter converts at its edge. Its MSRV is **1.89**, above the workspace's 1.88, so an application using it needs that toolchain.
 
 ## Mounting
 
@@ -29,11 +29,17 @@ ulo_http_rocket::run(app, &embedded, rocket, ulo_runtime_tokio::shutdown_signal(
 - **Request bodies are buffered.** rocket's `Data` must be read inside the handler, so the body is buffered under the embedding's `max_body` (2 MiB unset) once the app first reads it. A larger one is answered with the same 413 as elsewhere. A body the app never reads stays unread, which is what lets a forwarded miss go back to rocket intact.
 - No host extensions (use `forward` over `rocket::Request`) and no TLS information.
 - **No close signal for a call in progress.** rocket runs each request's handler in a task a closed connection or reset stream does not end. A handler gets no signal of it beyond a request body still arriving ending with an error. The adapter declares `without_pending_close` and `without_pending_reset`.
-- A dropped response body is observed at the next failed write.
+- **A dropped response body is observed at the close.** Once the response's head is sent, rocket watches the channel the body goes out on and drops the body when the connection closes, so a stream the peer abandons is cancelled then, idle or not.
 - `Routing` is stored in the request's local cache as an `Option<Routing>`, where a fairing's `on_response` reads it with `req.local_cache(|| None::<Routing>)`. `None` means the app did not answer.
 - `OriginalPath` is a built-in forward, read from `req.uri().path()`.
+- rocket carries a header value as a `str`. A response holding a value that is not UTF-8 is answered with the app's 500 problem document and logged at `error` naming the header, since leaving it out would weaken a `Set-Cookie` or a `Content-Security-Policy` unseen.
+- A response body of known length is collected before rocket writes it, so rocket sends its `Content-Length`. One that fails while collected is answered with the app's 500 problem document, logged at `error`. A streamed body that fails midway ends without its last chunk.
+- hyper removes `Content-Length` from a request that carries it beside `Transfer-Encoding`, so the app reads such a request by its `Transfer-Encoding`, and hyper closes the connection after the answer.
+- A request whose head does not convert to `http` 1's types is answered with the app's 400 problem document, which no pre-dispatch entry or error handler sees. hyper refuses such a head itself over HTTP/1.1 and `h2` resets a stream whose `:path` has no leading slash, so a fairing that alters the request produces one, by adding a header whose name or value `http` refuses.
 
 ## Limits
 
-- **Drain window.** Once hyper's server has finished, rocket's launch waits out its whole `shutdown.grace` if anything still holds the server, and a response the client abandoned during the drain leaves it waiting. A client that leaves mid-response during shutdown therefore makes the app's `close` take the whole drain window and no longer.
+- **Idle keep-alive connections at the drain.** A response the client abandons during the drain is released: rocket drops it once the connection closes, and its launch returns once nothing holds the server. An idle keep-alive connection has its writes shut down when the drain begins, as on the other hosts, and rocket then reads it until the client closes it, for at most rocket's `linger`, ten seconds by default. A client that keeps such a connection open holds rocket's launch for that long, bounded by `shutdown.grace`, so the app's `close` takes up to the drain window. A rocket configured with `linger = 0` closes the connection at once.
 - **WebSocket requires HTTP/1.1** (RFC 6455 §4.2.1), and rocket 0.5 keeps no request's protocol version. The adapter hands the app every request as HTTP/1.1, so a gateway on the HTTP port answers an HTTP/1.0 upgrade request with 101, where every other host answers 400. A version-dependent rule in the app, such as HTTP/1.0 closing the connection by default, reads HTTP/1.1 here too.
+- **HTTP/1.0 keep-alive answer.** rocket builds hyper's response with no version, so an HTTP/1.0 request asking `Connection: keep-alive` that the app refuses 400 with `Connection: close`, for two `Host` lines, is answered `Connection: close, keep-alive`: hyper adds `keep-alive` to the response's own `Connection`, then closes the connection on the `close`, so the next request on it is not answered. The adapter has no way to write the `close` alone.
+- **A WebSocket over TLS.** Whether a rocket server's TLS stream sends `close_notify` when a gateway's connection ends is unverified: the adapter's tests build rocket without its `tls` feature.

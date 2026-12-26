@@ -3,7 +3,7 @@ title: Project Structure
 description: The files ulo new writes, how its main wires an application, and where new modules go.
 ---
 
-`ulo new` writes a project from templates compiled into the binary. It fetches nothing, and the tests it writes run offline. The default project serves HTTP; `--transport` and `--db` change the transport and add a database layer (see [CLI Commands](/docs/cli/commands#ulo-new)).
+`ulo new` writes a project from templates compiled into the binary. It fetches nothing, and the tests it writes run offline. Created below a Cargo workspace, the project is added to that workspace's `members` (as `cargo new` does) and the command prints one line naming the manifest. When that manifest cannot take it, the project carries an empty `[workspace]` table of its own and the command says so. The default project serves HTTP; `--transport` and `--db` change the transport and add a database layer (see [CLI Commands](/docs/cli/commands#ulo-new)). An `rpc-*` project builds and passes its tests, and `cargo run` refuses it until its `main` is changed: the fix is in [CLI Commands](/docs/cli/commands#transports).
 
 ## What `ulo new my-app` writes
 
@@ -14,13 +14,13 @@ my-app/
 ├── config/
 │   └── app.toml        the address to serve on
 └── src/
-    ├── main.rs         loads the configuration, wires the application, serves until SIGINT or SIGTERM
+    ├── main.rs         loads the configuration and serves the application until SIGINT or SIGTERM
     ├── app.rs          AppConfig and the root module
     ├── greeter.rs      the service the handlers share
     └── controller.rs   the transport's handlers
 ```
 
-With `--transport ws` the handler file is `src/gateway.rs`. With `--db` the project also has `src/database.rs`, a service that injects the database client. A gRPC project adds `build.rs` and `proto/greeter.proto`.
+With `--transport ws` the handler file is `src/gateway.rs`. With `--db` the project also has `src/database.rs`, a service that injects the database client. `--db` also adds a `[database]` section to `config/app.toml`. `--db diesel-postgres` writes its URL with `?sslmode=disable`, because `ulo-db-diesel` refuses a Postgres URL that does not name it. A gRPC project adds `build.rs` and `proto/greeter.proto`.
 
 Every file with logic carries a test, and the test in `src/app.rs` wires the whole application. `cargo test` therefore checks the module graph without starting a server or a database.
 
@@ -34,7 +34,18 @@ curl http://127.0.0.1:3000/greetings/Ada
 
 ## The root module
 
-`src/app.rs` implements `Module` by hand rather than with `#[module]`, because the root module holds the loaded `Config`: modules that read their own configuration section take it while they register.
+Most modules are written with the attribute:
+
+```rust
+#[module(
+    imports = [HealthModule::new(), HealthHttp::new()],
+    providers = [Greeter],
+    controllers = [GreetingController],
+)]
+pub struct AppModule;
+```
+
+The generated root holds the loaded `Config`, so it implements `Module` by hand. Modules that read their own configuration section take the `Config` while they register.
 
 ```rust title="src/app.rs"
 use serde::Deserialize;
@@ -81,24 +92,28 @@ impl Module for AppModule {
 }
 ```
 
-This is `crates/ulo-cli/src/templates/new/common/app.rs` with the HTTP transport's imports filled in. `HealthModule` and `HealthHttp` serve `/health/live`, `/health/ready` and `/health/started`. A module written with `#[module]` and one written against `ModuleDef` bind the same things; example `14-without-macros` shows the equivalence.
+`HealthModule` and `HealthHttp` serve `/health/live`, `/health/ready` and `/health/started`. A module written with `#[module]` and one written against `ModuleDef` bind the same things; [Without macros](/docs/core-concepts/without-macros#what-the-macros-lower-to) lists the equivalents.
 
 ## The entry point
 
 ```rust title="src/main.rs"
 use app::{AppConfig, AppModule};
-use ulo::App;
-use ulo_config::{Config, Env, File};
+use ulo_config::{Config, Env, File, Section};
 use ulo_http_hyper::Server;
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
 
 mod app;
 mod controller;
 mod greeter;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt::init();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // `RUST_LOG` when it is set and parses, `info` otherwise, so a plain `cargo run` prints the
+    // "listening" line `run` writes for each address.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
 
     // `load` never fails: a source that cannot be read is recorded in the value and reported by
     // `wire()` with every other problem.
@@ -106,30 +121,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .source(File::toml("config/app.toml"))
         .source(Env::process().prefix("APP_").separator("__"))
         .load();
+    let address = Section::<AppConfig>::read(&config, "")
+        .value()
+        .map(|settings| settings.server.address.clone())
+        .unwrap_or_default();
 
-    let app = App::builder(AppModule::new(config))
-        .runtime(Tokio::current())
-        .wire()?
-        .connect()
-        .await?;
-    let settings = app.get::<AppConfig>().await?;
-    let app = app.bind(Server::new(settings.server.address.clone())).listen().await?;
-    for bound in app.addresses() {
-        tracing::info!(address = %bound.addr, "listening");
-    }
-    app.serve(shutdown_signal()).await?;
+    ulo_runtime_tokio::run(AppModule::new(config), Server::new(address))?;
     Ok(())
 }
 ```
 
-The configuration is layered: `config/app.toml` first, then environment variables named `APP_<SECTION>__<KEY>`. `APP_SERVER__ADDRESS=0.0.0.0:8080 cargo run` overrides `server.address`. The address is read from the connected application with `app.get::<AppConfig>()` and the server is bound after that, so a configuration source that cannot be read fails `wire()` before any socket opens. See [Configuration](/docs/configuration).
+The configuration is layered: `config/app.toml` first, then environment variables named `APP_<SECTION>__<KEY>`. `APP_SERVER__ADDRESS=0.0.0.0:8080 cargo run` overrides `server.address`. The address is read from the loaded configuration before the application starts. A configuration that does not read leaves it empty, and `run` stops at `wire`, which reads `AppConfig` again through `ConfigModule` and reports the failure before any server is prepared. `run` serves until SIGINT or SIGTERM. A project that sets a builder option writes the phases `run` performs; see [Application Phases](/docs/core-concepts/application-phases#the-phases-run-performs). See [Configuration](/docs/configuration).
 
 ## The manifest
 
-The generated `Cargo.toml` names every `ulo-*` crate at the CLI's exact version (`ulo = "=0.1.0-alpha.3"`), so a later release never meets templates written for an earlier one. The HTTP project depends on `ulo`, `ulo-config`, `ulo-runtime-tokio`, `ulo-health`, `ulo-health-http`, `ulo-http`, `ulo-http-hyper`, `serde`, `tokio`, `tracing` and `tracing-subscriber`. Its `rust-version` is 1.88, or higher when `--db` needs it (1.94 for sqlx and SeaORM, 1.89 for diesel).
+The generated `Cargo.toml` names every `ulo-*` crate at the CLI's exact version (`ulo = "=0.1.0-alpha.4"`), so a later release never meets templates written for an earlier one. The HTTP project depends on `ulo`, `ulo-config`, `ulo-runtime-tokio`, `ulo-health`, `ulo-health-http`, `ulo-http`, `ulo-http-hyper`, `serde` and `tracing-subscriber`, with `tokio` as a dev-dependency for the `#[tokio::test]` tests. Its `rust-version` is 1.88, or higher when `--db` needs it (1.94 for sqlx and SeaORM, 1.89 for diesel).
 
 These resolve from crates.io, where every published `ulo-*` crate is at that version (see [Installation](/docs/getting-started/installation)).
 
 ## Growing the project
 
-Each feature is a module: it binds its providers and controllers and exports what other modules may read. A binding another module does not export is invisible to it, and `wire()` reports a read of one with the key, the reader and the reader's module (example `06-modules`). `ulo generate` writes the file for a module, provider, controller, gateway or resolver and prints the lines that register it; see [CLI Commands](/docs/cli/commands#ulo-generate).
+Each feature is a module: it binds its providers and controllers and exports what other modules may read. A binding another module does not export is invisible to it, and `wire()` reports a read of one with the key, the reader and the reader's module (see [Modules](/docs/core-concepts/modules#what-is-refused)). `ulo generate` writes the file for a module, provider, controller, gateway or resolver and prints the lines that register it. A new feature module is imported by the module that uses it: in a `#[module]` root that is one entry in `imports`, as in `imports = [HealthModule::new(), NotesModule]`, and in the generated root it is one `m.import(NotesModule);` line; see [CLI Commands](/docs/cli/commands#ulo-generate).

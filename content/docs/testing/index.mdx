@@ -1,26 +1,216 @@
 ---
 title: Testing
-description: Testing an application from a plain function call up to a served app on a scripted clock.
+description: Testing an application from a plain function call up to a served app, with one package that runs.
 ---
 
 An application is built from values, so a test chooses how much of it to start. The cost goes up with each step, and each step catches a different mistake.
 
-| What the test does | Catches | Costs |
-| --- | --- | --- |
-| Calls a constructor or method directly | Logic in one type | Nothing. |
-| `wire()` and reads the error | Missing, ambiguous, cyclic and mis-scoped bindings, before any instance exists | No I/O. |
-| `connect()` and `app.get::<T>()` | Constructors, readiness checks, hooks, module visibility | Builds the singletons. |
-| Binds a server on port 0 and sends requests | Routes, extractors, the pipeline | A socket per test. |
-| Runs on a scripted clock | Deadlines, drains, backoff | A few lines of setup. |
+| What the test does | Catches | Costs | In the listing |
+| --- | --- | --- | --- |
+| Calls a constructor or method | Logic in one type | Nothing. | `welcome_sends_through_the_mailer_it_is_given` |
+| `wire()` | Missing, ambiguous, cyclic and mis-scoped bindings, before any instance exists | No I/O, no runtime. | `the_application_wires` |
+| `connect()` and `app.get::<T>()` | Constructors, readiness checks, hooks, module visibility | Builds the singletons. | `the_container_gives_welcome_the_replaced_mailer` |
+| `start(app, server)` and a request | Routes, extractors, the pipeline | A socket per test. | `signup_answers_over_http` |
+| Runs on a scripted clock | Deadlines, drains, backoff | A few lines of setup. | [Clocks in tests](/docs/testing/clocks) |
 
-`TestApp` is exported from `ulo`; `ulo::testing` exports the clock helpers. A constructor-style provider's `new` is an ordinary function. A test calls it with `Dep::from_arc(Arc::new(..))` arguments and no container. Reach for the container when the test is about something it does: visibility, scope, hooks or the wiring itself.
+## A package with all four tests
+
+`TestApp`, `TestServer` and `ScriptedTimer` are in `ulo`, and `ulo_runtime_tokio::testing::start` is in the runtime crate. Neither needs a cargo feature.
+
+```bash
+cargo new signup
+cd signup
+mkdir tests
+```
+
+```toml title="Cargo.toml"
+[package]
+name = "signup"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+```
+
+The only additions are a client and tokio's test macro. `reqwest` without its default features speaks plain HTTP, which is all a server on `127.0.0.1` needs. `test-util` is for the paused clock on [Clocks in tests](/docs/testing/clocks).
+
+The application is a controller that greets through a `Mailer` trait, with the production binding in a module of its own.
+
+```rust title="src/lib.rs"
+use ulo::{Dep, controller, handlers, injectable, module};
+
+pub trait Mailer: Send + Sync {
+    fn send(&self, to: &str) -> String;
+}
+
+#[injectable]
+pub struct SmtpMailer;
+
+impl Mailer for SmtpMailer {
+    fn send(&self, to: &str) -> String {
+        format!("smtp to {to}")
+    }
+}
+
+#[module(providers = [SmtpMailer as dyn Mailer], exports = [dyn Mailer])]
+pub struct MailModule;
+
+pub struct Welcome {
+    mailer: Dep<dyn Mailer>,
+}
+
+#[injectable]
+impl Welcome {
+    pub fn new(mailer: Dep<dyn Mailer>) -> Self {
+        Welcome { mailer }
+    }
+
+    pub fn greet(&self, name: &str) -> String {
+        format!("welcome sent: {}", self.mailer.send(name))
+    }
+}
+
+#[controller]
+pub struct SignupController {
+    welcome: Dep<Welcome>,
+}
+
+#[handlers]
+impl SignupController {
+    #[ulo_http::get("/signup")]
+    fn signup(&self) -> String {
+        self.welcome.greet("ada")
+    }
+}
+
+#[module(imports = [MailModule], providers = [Welcome], controllers = [SignupController])]
+pub struct AppModule;
+```
+
+```rust title="src/main.rs"
+use signup::AppModule;
+use ulo_http_hyper::Server;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(AppModule, Server::new("127.0.0.1:3000"))?;
+    Ok(())
+}
+```
+
+The application is in `src/lib.rs` because a file under `tests/` links the library and cannot see items of `src/main.rs`. `cargo run` and `curl http://127.0.0.1:3000/signup` answer `welcome sent: smtp to ada`. The tests below answer `welcome sent: fake to ada`, which shows what the override changed.
+
+```rust title="tests/signup.rs"
+use std::sync::Arc;
+
+use signup::{AppModule, Mailer, Welcome};
+use ulo::{Dep, Signal, StartupError, TestApp, WiringError};
+use ulo_http_hyper::Server;
+use ulo_runtime_tokio::Tokio;
+use ulo_runtime_tokio::testing::start;
+
+struct FakeMailer;
+
+impl Mailer for FakeMailer {
+    fn send(&self, to: &str) -> String {
+        format!("fake to {to}")
+    }
+}
+
+/// A constructor is an ordinary function: no container, no runtime.
+#[test]
+fn welcome_sends_through_the_mailer_it_is_given() {
+    let mailer: Arc<dyn Mailer> = Arc::new(FakeMailer);
+    let welcome = Welcome::new(Dep::from_arc(mailer));
+    assert_eq!(welcome.greet("ada"), "welcome sent: fake to ada");
+}
+
+/// `wire` checks the module graph and builds nothing.
+#[test]
+fn the_application_wires() {
+    TestApp::of(AppModule).wire().expect("the application wires");
+}
+
+/// `connect` builds the singletons; `get` reads one in process.
+#[tokio::test]
+async fn the_container_gives_welcome_the_replaced_mailer() {
+    let app = TestApp::of(AppModule)
+        .runtime(Tokio::current())
+        .override_value::<dyn Mailer>(Arc::new(FakeMailer))
+        .connect()
+        .await
+        .unwrap();
+    let welcome: Dep<Welcome> = app.get().await.unwrap();
+    assert_eq!(welcome.greet("ada"), "welcome sent: fake to ada");
+    app.close(Signal::new("test")).await.unwrap();
+}
+
+/// `start` serves the application on a port the operating system chooses.
+#[tokio::test]
+async fn signup_answers_over_http() {
+    let app = TestApp::of(AppModule).override_value::<dyn Mailer>(Arc::new(FakeMailer));
+    let server = start(app, Server::new("127.0.0.1:0")).await.unwrap();
+
+    let reply = reqwest::get(server.url("/signup")).await.unwrap();
+    assert_eq!(reply.status().as_u16(), 200);
+    assert_eq!(reply.text().await.unwrap(), "welcome sent: fake to ada");
+
+    server.close().await.unwrap();
+}
+
+/// The binding is `dyn Mailer`, so an override of `FakeMailer` replaces nothing and is refused.
+#[test]
+fn an_override_that_matches_no_binding_is_refused() {
+    let Err(StartupError::Wiring(errors)) =
+        TestApp::of(AppModule).override_value::<FakeMailer>(Arc::new(FakeMailer)).wire()
+    else {
+        panic!("a stale override should fail wiring");
+    };
+    let [WiringError::OverrideUnmatched { key, .. }] = errors.iter().collect::<Vec<_>>()[..] else {
+        panic!("expected one unmatched override, got {errors}");
+    };
+    assert_eq!(key.to_string(), "FakeMailer");
+}
+```
+
+```bash
+cargo test --test signup
+```
+
+```text
+running 5 tests
+test an_override_that_matches_no_binding_is_refused ... ok
+test signup_answers_over_http ... ok
+test the_application_wires ... ok
+test the_container_gives_welcome_the_replaced_mailer ... ok
+test welcome_sends_through_the_mailer_it_is_given ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+```
+
+The `test` lines print in any order, since the tests run on parallel threads. Plain `cargo test` also prints empty sections for the library, the binary and the doc-tests, which is why the command names the test file.
+
+## What to copy into a new test
+
+- `start` sets the runtime itself. `.connect()` alone does not, so the third test calls `.runtime(Tokio::current())`.
+- End a served test with `server.close()`. A `TestServer` dropped without it aborts the serving task and runs no shutdown hook.
+- Port `0` lets tests run in parallel. `server.url(path)` and `server.addr()` read the port chosen.
+- A failed test prints the wiring report: `StartupError`'s `Debug` is its `Display`, so `.unwrap()` and `.expect(..)` are enough.
+- `reqwest` reads `HTTP_PROXY`. Behind a proxy, set `NO_PROXY=127.0.0.1`, or the request goes to the proxy and the test fails or hangs.
+
+## On smol
+
+`ulo_runtime_smol::testing::start` is the same function, called inside `Smol::block_on`. The server must listen on smol, as in [an HTTP application on smol](/docs/getting-started/installation#an-http-application-on-smol). The client must be one that runs on smol, since `reqwest`'s async client needs tokio.
 
 <Cards>
   <Card title="TestApp" href="/docs/testing/test-app" description="The production module graph with values, factories and whole modules replaced." />
   <Card title="Clocks in tests" href="/docs/testing/clocks" description="Tokio's paused clock, and ScriptedTimer for apps that own servers." />
   <Card title="Asserting failures" href="/docs/testing/asserting-failures" description="Reading wiring, connect and load refusals as data." />
 </Cards>
-
-Every example under `examples/` ships its tests, and the pages here quote them: `examples/13-testing` is the one about `TestApp`.
-
-The `ex_support` helpers in those tests (`start`, `listen`, `get`) belong to the examples workspace (`examples/support`), not to a published crate. The page for `TestApp` shows what `listen` does so a test can write the same three calls.

@@ -4,6 +4,8 @@
     "index",
     "---Start here---",
     "getting-started",
+    "when-to-use-ulo",
+    "status",
     "coming-from-nestjs",
     "coming-from-nestjs-coverage",
     "---The model---",
@@ -24,6 +26,7 @@
     "---Operating---",
     "testing",
     "deployment",
+    "troubleshooting",
     "cli",
     "---Reference---",
     "api-reference"

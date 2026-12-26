@@ -15,7 +15,7 @@ The `.proto` is the contract. A handler whose message types or call shape differ
 | `ulo-grpc` | the transport: `Server`, `#[ulo_grpc::method]`, status mapping, health, reflection, client modules |
 | `ulo-health-grpc` | optional: drives `grpc.health.v1` from the application's readiness |
 
-The crate that runs the build step also depends on `tonic` (features `channel` and `codegen`), `tonic-prost` and `prost`, because the generated code names them. Rust 1.88 is enough. gRPC runs on tokio, since tonic is tokio-only. An app on another runtime fails `listen()` at the gRPC server.
+The generated code reaches `tonic`, `tonic-prost` and `prost` through `ulo_grpc`'s re-exports, so the manifest of a gRPC app names none of them. `ulo-grpc` and `ulo-build` declare the caret range `0.14` for each, so a `tonic` dependency of your own must be a 0.14 release. Rust 1.88 is enough. gRPC runs on tokio, since tonic is tokio-only. An app on another runtime fails `listen()` at the gRPC server.
 
 ## How the pieces fit
 
@@ -28,11 +28,11 @@ gRPC serves on its own port. Nothing routes an `application/grpc` request that a
 
 ## In this section
 
-- [Quick start](/docs/grpc/quick-start): a service from proto to a running server (`examples/29-grpc-service`).
+- [Quick start](/docs/grpc/quick-start): a service from proto to a running server.
 - [Call shapes](/docs/grpc/streaming): unary, server-streaming, client-streaming and bidirectional handlers.
 - [Enhancers](/docs/grpc/enhancers): guards, interceptors and error handlers on gRPC.
 - [Errors and status](/docs/grpc/error-handling): kinds to codes and error details.
-- [Client](/docs/grpc/client): a generated client as an ordinary provider, with deadlines forwarded (`examples/30-grpc-client`).
+- [Client](/docs/grpc/client): a generated client as an ordinary provider, with deadlines forwarded.
 - [Operations](/docs/grpc/operations): TLS, limits, reflection, health, deadlines and shutdown.
 
 For pattern-routed services without a proto, see [Microservices](/docs/microservices).

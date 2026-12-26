@@ -5,7 +5,7 @@ description: Gzip response bodies for every route with the tower-http Compressio
 
 Large text responses leave the server gzipped when the client sends `accept-encoding: gzip`. `CompressionLayer` is a `tower::Layer`, so `PreDispatch::layer` takes it as it is.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-http` 0.7.1 with the `compression-gzip` feature.
+Tested with `ulo` 0.1.0-alpha.4 and `tower-http` 0.7.1.
 
 ```toml
 tower-http = { version = "0.7", features = ["compression-gzip"] }
@@ -56,9 +56,9 @@ pub fn builder() -> AppBuilder {
 
 ## What each seam does
 
-`CompressionLayer::new()` wraps the whole stage. It reads `accept-encoding` from the request and adds `vary: accept-encoding` to the reply. Each encoding is a cargo feature of `tower-http`. The page enables gzip only.
+`CompressionLayer::new()` wraps the whole stage. It reads `accept-encoding` from the request and adds `vary: accept-encoding` to a reply it could compress. Each encoding is a cargo feature of `tower-http`. The page enables gzip only.
 
-Observed with `curl` against `GET /report`, a 5000-byte body:
+With `curl` against `GET /report`, a 5000-byte body:
 
 | Request | Answer |
 |---------|--------|
@@ -73,7 +73,7 @@ Observed with `curl` against `GET /report`, a 5000-byte body:
 
 **An encoding the build lacks is ignored.** The brotli request above got the plain body because only `compression-gzip` is enabled. Enable `compression-br`, `compression-deflate` or `compression-zstd` for the others.
 
-**A small body is sent as is.** `/tiny` answered uncompressed. The default predicate skips a body under 32 bytes and the content types of gRPC, images and server-sent events (read in the `tower-http` source, only the size rule was run). An `#[sse]` route therefore streams unbuffered. A predicate with a higher threshold or other exclusions is set with `CompressionLayer::new().compress_when(..)`.
+**A small body is sent as is.** `/tiny` answered uncompressed. The default predicate skips a body under 32 bytes. A predicate with a higher threshold or other exclusions is set with `CompressionLayer::new().compress_when(..)`.
 
 **The compressed reply has no `content-length`.** The length of the encoded body is unknown when the head is written, so the reply is chunked. A proxy that wants a length must buffer.
 
@@ -81,3 +81,5 @@ Observed with `curl` against `GET /report`, a 5000-byte body:
 
 - [Middleware](/docs/request-lifecycle/middleware): `PreDispatch::layer` and layer order.
 - [Responses](/docs/techniques/responses): what a handler returns.
+
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).

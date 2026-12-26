@@ -9,44 +9,58 @@ Each server serves only the gateways naming it. No gateway is served on both: th
 
 ## The HTTP port
 
-A gateway without `port` is reached through the upgrade hand-off that `WsModule` registers. The HTTP server reads it before route matching on any request carrying `Upgrade`. It works with `ulo-http-hyper`, and with an embedding whose host supports upgrades (axum, poem, rocket and salvo; actix-web does not, see [Embedding](/docs/http-adapters/embedding)). `examples/24-ws-rooms` serves HTTP and a gateway on one `PORT`.
+A gateway without `port` is reached through the upgrade hand-off that `WsModule` registers. The HTTP server reads it before route matching on any request carrying `Upgrade`. It works with `ulo-http-hyper`, and with an embedding whose host supports upgrades (axum, poem, rocket and salvo; actix-web does not, see [Embedding](/docs/http-adapters/embedding)). The program on the [Gateways](/docs/websocket/gateways) page serves HTTP and a gateway on one port this way.
 
 Because the app's HTTP server answers first, its drain and load shedding apply before the hand-off sees the request: an upgrade arriving after the drain began, or over the HTTP server's `max_inflight`, gets the HTTP server's 503.
 
 ## An own port
 
-`ulo-ws-hyper` is a standalone HTTP/1.1 server over hyper that answers each upgrade request with the same handshake decision and runs the same connection driver. `examples/23-ws-gateway` declares `port = own` and binds only this server:
+`ulo-ws-hyper` is a standalone HTTP/1.1 server over hyper that answers each upgrade request with the same handshake decision and runs the same connection driver. Moving the `Chat` gateway from the [Gateways](/docs/websocket/gateways) program onto it takes three edits.
+
+1. In `Cargo.toml`, name `ulo-ws-hyper` in place of `ulo-http-hyper`:
+
+   ```toml
+   ulo-ws-hyper = "=0.1.0-alpha.4"
+   ```
+
+2. In `src/main.rs`, import the server from it:
+
+   ```rust
+   use ulo_ws_hyper::Server;
+   ```
+
+3. In the gateway attribute, add `port = own,` after the path:
+
+   ```rust
+   #[ulo_ws::gateway(
+       path = "/chat",
+       port = own,
+       session_with = |head: Dep<UpgradeHead>| Visitor::from_head(&head),
+       connect_guards(value = Named),
+   )]
+   ```
+
+`cargo run` prints `listening on 127.0.0.1:3000 (ws)`. The client and its transcript are unchanged.
+
+An HTTP server and an own-port WebSocket server bind side by side in one app. With both crates in `Cargo.toml`, and the `Lobby` and `Notifier` file from [Rooms and broadcast](/docs/websocket/rooms) so the HTTP server has something to serve, `run` takes the two servers as a tuple:
 
 ```rust
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
-use ulo_ws_hyper::Server;
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
-    let app = ex_23_ws_gateway::builder()
-        .runtime(Tokio::current())
-        .wire()?
-        .connect()
-        .await?
-        .bind(Server::new(format!("127.0.0.1:{port}")))
-        .listen()
-        .await?;
-    for bound in app.addresses() {
-        println!("listening on http://{}", bound.addr);
-    }
-    let shutdown = app.serve(shutdown_signal()).await?;
-    println!("closed on {}", shutdown.signal);
-    Ok(())
-}
+ulo_runtime_tokio::run(
+    AppModule,
+    (ulo_http_hyper::Server::new("127.0.0.1:3000"), ulo_ws_hyper::Server::new("127.0.0.1:3001")),
+)?;
 ```
 
-A request off the gateway paths is answered 404. An HTTP server and an own-port WebSocket server bind side by side, each with its own endpoint: `examples/39-one-app` calls `.bind(Http::new(..)).bind(Ws::new(..))` on one app.
+The `Chat` gateway is then reached at `ws://127.0.0.1:3001/chat?name=ada`, and `Lobby` and `Notifier` stay on port 3000. Both servers are named in full, so drop the `use ulo_ws_hyper::Server;` line.
 
-One case `listen` refuses, and one it cannot see:
+A request off the gateway paths is answered 404. An HTTP/1.1 request with no `Host` field is answered 400 with `Connection: close` before any gateway sees it, as is a request with two `Host` lines or a handshake carrying `Transfer-Encoding`; a `Host` with an empty value passes.
 
-- A server with no `port = own` gateway among its mounted handlers is refused, since it would serve nothing.
-- A `port = own` gateway in an application that binds no `ulo_ws_hyper::Server` is reachable by nothing, and nothing reports it. Check that each declared `port = own` has a server.
+`listen` refuses two mismatches, each as a `StartupError::Configure` entry:
+
+- A server with no `port = own` gateway among its mounted handlers, since it would serve nothing.
+- A gateway whose server the application does not bind: a `port = own` gateway with no `ulo_ws_hyper::Server`, or a gateway on the HTTP port with no HTTP server. The entry names the gateway, its module and `Ws`, and for `port = own` says to serve it with `ulo_ws_hyper::Server` or drop `port = own`.
+
+A binary that shares its modules with another and serves no WebSocket passes the second check with `AppBuilder::unserved::<ulo_ws::Ws>()`. An app that never calls `listen`, such as `App::execute` or a `TestApp`, is not checked.
 
 Rooms and broadcast are `WsModule`'s. An application that binds `ulo-ws-hyper` without importing `WsModule` gets an in-memory adapter of the server's own, which no `Dep<Rooms>` reaches. Import `WsModule::for_root()` as well when handlers broadcast.
 
@@ -57,9 +71,12 @@ Rooms and broadcast are `WsModule`'s. An application that binds `ulo-ws-hyper` w
 | Method | Effect |
 | --- | --- |
 | `Server::new(endpoint)`, `.endpoint(..)` | where to listen: text, `SocketAddr` or an inherited socket |
-| `.tls(Tls)` | `wss`, ALPN `http/1.1`. See [TLS](/docs/http-adapters/tls) for loading. |
+| `.tls(Tls)` | `wss`, ALPN `http/1.1`. See [TLS](/docs/http-adapters/tls) for loading. A connection that ends sends `close_notify` before the socket closes; see [Limits and shutdown](/docs/websocket/limits-and-shutdown#shutdown). |
 | `.header_timeout(Bound)`, `.handshake_timeout(Bound)` | as on the HTTP server: 30 seconds unset |
 | `.max_message`, `.max_connections`, `.max_inflight`, `.max_outbound`, `.ping_interval`, `.pong_timeout` | defaults for a gateway attribute that leaves the value unset |
+| `.origins(..)` | the pages whose handshakes are admitted: the server's own origin unset. A refused handshake answers 403. See [Origin](/docs/websocket/gateways#origin). |
+| `.challenge(..)` | the `WWW-Authenticate` of a 401 refusing a handshake whose error names none, under `refuse = handshake`: `Bearer` unset |
+| `.shed_retry_after(Duration)` | the `Retry-After` of a 503 for the server's own state, the drain or `max_connections` under `refuse = handshake`: one second unset |
 | `.server_max_inflight(Count)` | messages in flight across every connection of the server: 1,024 unset |
 
 A zero limit is refused in `prepare`, with every other configuration failure of the server.
@@ -70,4 +87,4 @@ A zero limit is refused in `prepare`, with every other configuration failure of 
 
 ## Other stacks
 
-`ulo-ws` depends on no runtime and owns no socket. A server on another stack is socket code around three calls of the crate's `GatewayTable`: `own_port` in `prepare`, `handshake` per upgrade request, and `Switch::serve` per admitted connection. `ulo-ws-conformance` runs one scenario list against every server through a `Host` trait the server's crate implements in its tests.
+`ulo-ws` depends on no runtime and owns no socket. A server on another stack is socket code around three calls of the crate's `GatewayTable`: `own_port` in `prepare`, `handshake` per upgrade request, and `Switch::serve` per admitted connection. `handshake` refuses a head that RFC 6455 or RFC 9112 rules out (no `Host` over HTTP/1.1, two `Host` lines, `Transfer-Encoding`) as a 400 whose `Refusal` carries `Connection: close`, and the server closes the connection once it has written it.

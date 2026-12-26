@@ -5,11 +5,21 @@ description: A unit of work that begins a transaction, passes it as &mut Transac
 
 A transfer between two accounts must debit one and credit the other or do neither. This recipe starts a SQLx transaction in one place, passes it down as `&mut Transaction` to the repositories, and commits at the end. The transaction is an argument of the call, so the code that runs inside it is visible in the signatures.
 
-An ambient form, where a transaction scoped to the execution is opened for a handler and committed or rolled back when the execution ends, is not available. The design for the integrations (`docs/experiments/di-redesign/integrations/DESIGN.md`, section 12) defers "transactions scoped to an execution": the core has no asynchronous hook at an execution's end, so a commit or rollback cannot run there, and it is a core design of its own. Until then, pass the transaction.
+Ulo has no transaction scoped to an execution, because nothing asynchronous runs when an execution ends. Pass the transaction as an argument.
 
-The recipe is compiled and run against SQLite in a file. The code is the same against Postgres with `PgPool` and `Postgres` in place of the SQLite types and `$1` placeholders in place of `?1`. That variant was not compiled.
+For Postgres, use `PgPool`, `Postgres` and `$1` placeholders.
 
-Versions compiled with: `sqlx` 0.9.0 (through `ulo-db-sqlx`, feature `sqlite`), `ulo` 0.1.0-alpha.3.
+Tested with `ulo` 0.1.0-alpha.4 and `sqlx` 0.9.1 on SQLite, through `ulo-db-sqlx` with its `sqlite` feature.
+
+```toml title="Cargo.toml"
+[dependencies]
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
+ulo-db-sqlx = { version = "=0.1.0-alpha.4", features = ["sqlite"] }
+serde = { version = "1", features = ["derive"] }
+```
 
 ## The code
 
@@ -158,7 +168,14 @@ pub fn builder(url: &str) -> AppBuilder {
 
 `Sqlite` in the imports is SQLx's database type. The store's marker type of the same name is imported as `SqliteStore`.
 
-## What ran
+## What it answers
+
+The queries assume this schema:
+
+```sql
+create table accounts (id integer primary key, cents integer not null);
+create table audit (line text not null);
+```
 
 With accounts 1 and 2 holding 1000 and 0 cents, in a file database through the store module:
 
@@ -184,6 +201,6 @@ The second call debited account 1 inside the transaction before the credit to ac
 
 - [SQLx](/docs/database/sqlx): the module, its options and the pool.
 - [Connecting](/docs/database/connecting): the connect bound.
-- [Migrations](/docs/database/migrations): where the schema the queries assume comes from. The run above created its tables with plain statements.
+- [Migrations](/docs/database/migrations): creating the schema from the application.
 - [Error handling](/docs/request-lifecycle/error-handling): `Classify` and the problem-document body.
 - [Providers](/docs/core-concepts/providers): `#[injectable]` and `Dep<T>`.

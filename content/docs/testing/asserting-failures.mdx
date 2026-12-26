@@ -5,55 +5,111 @@ description: "Testing that a mistake is refused: wiring, connect, load and looku
 
 Ulo refuses most mistakes at startup, and every startup error is a value with fields. A test asserts the key, the module and the reader and does not match on text. The error types in the listings (`StartupError`, `WiringError`, `ConnectError`, `LoadError`, `LoadRefusal`, `LookupError`, `ShutdownFailure`, `ServeEnd`) are all exported from `ulo`.
 
-## A wiring refusal needs no runtime
+This page adds one file to the `signup` package from [Testing](/docs/testing).
 
-`wire()` creates no instance and performs no I/O. A plain `#[test]` calls it, with no async runtime and no `.runtime(..)`. This is the pattern in `examples/06-modules`:
+```rust title="tests/failures.rs"
+use std::num::ParseIntError;
 
-```rust
-#[controller]
+use ulo::{ConnectError, Dep, LookupError, Signal, StartupError, TestApp, WiringError, injectable, module};
+use ulo_runtime_tokio::Tokio;
+
+#[injectable]
+struct PasswordHasher;
+
+/// Binds `PasswordHasher` and does not export it.
+#[module(providers = [PasswordHasher])]
+struct UsersModule;
+
+#[injectable]
 struct Snooper {
     _hasher: Dep<PasswordHasher>,
 }
 
-#[handlers]
-impl Snooper {
-    #[ulo_http::get("/")]
-    fn snoop(&self) -> &'static str {
-        "never"
-    }
-}
-
-#[module(imports = [UsersModule], controllers = [Snooper])]
+#[module(imports = [UsersModule], providers = [Snooper])]
 struct SnoopingModule;
 
 #[test]
-fn reading_a_private_binding_fails_wiring_with_the_key_and_the_reader() {
-    let Err(StartupError::Wiring(errors)) = App::builder(SnoopingModule).wire() else {
+fn reading_a_private_binding_fails_wiring() {
+    let Err(StartupError::Wiring(errors)) = TestApp::of(SnoopingModule).wire() else {
         panic!("wiring should fail");
     };
-    let [WiringError::Missing { key, consumer, module, near }] = errors.iter().collect::<Vec<_>>()[..] else {
+    let [WiringError::Missing { key, consumer, module, .. }] = errors.iter().collect::<Vec<_>>()[..] else {
         panic!("expected one missing dependency, got {errors}");
     };
     assert_eq!(key.to_string(), "PasswordHasher");
     assert_eq!(consumer, "Snooper (field `_hasher`)");
     assert_eq!(module.to_string(), "SnoopingModule");
-    assert!(near.is_none());
+    assert!(errors.to_string().contains("missing dependency `PasswordHasher`"), "{errors}");
+}
+
+struct Port;
+
+#[injectable]
+impl Port {
+    fn new() -> Result<Self, ParseIntError> {
+        "eighty".parse::<u16>().map(|_| Port)
+    }
+}
+
+#[module(providers = [Port])]
+struct PortModule;
+
+#[tokio::test]
+async fn a_constructor_that_fails_fails_connect() {
+    let Err(StartupError::Connect { error, .. }) =
+        TestApp::of(PortModule).runtime(Tokio::current()).connect().await
+    else {
+        panic!("connect should fail");
+    };
+    let ConnectError::Construct { key, module, reason, .. } = &*error else {
+        panic!("expected a construct failure, got {error}");
+    };
+    assert_eq!(key.to_string(), "Port");
+    assert_eq!(module.to_string(), "PortModule");
+    assert_eq!(reason.to_string(), "invalid digit found in string");
+}
+
+#[module(imports = [UsersModule])]
+struct RootModule;
+
+#[tokio::test]
+async fn a_lookup_from_the_root_misses_a_private_binding() {
+    let app = TestApp::of(RootModule).runtime(Tokio::current()).connect().await.unwrap();
+    assert!(matches!(app.get::<PasswordHasher>().await, Err(LookupError::NotFound { .. })));
+    app.close(Signal::new("test")).await.unwrap();
 }
 ```
 
-Three practices for these tests:
+```bash
+cargo test --test failures
+```
+
+```text
+running 3 tests
+test a_constructor_that_fails_fails_connect ... ok
+test a_lookup_from_the_root_misses_a_private_binding ... ok
+test reading_a_private_binding_fails_wiring ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+## A wiring refusal needs no runtime
+
+`wire()` creates no instance and performs no I/O. A plain `#[test]` calls it, with no async runtime and no `.runtime(..)`, as `reading_a_private_binding_fails_wiring` does.
+
+Practices for these tests:
 
 - Destructure the whole slice, `let [WiringError::Missing { .. }] = ..`. If a second, unrelated error appears, the pattern stops matching and the test shows what else was reported.
 - Compare `key.to_string()` and `module.to_string()`. They print the short names a report prints.
-- Pin the printed form once, with `errors.to_string().contains("missing dependency `PasswordHasher`")`, for the messages a person reads.
+- Pin the printed form once, with ``errors.to_string().contains("missing dependency `PasswordHasher`")``, for the messages a person reads.
+- Write `let Err(..) = .. else`. `App` does not implement `Debug`, so `unwrap_err` and `expect_err` do not compile on a startup result.
+- Check the test against a good input too. A refusal assertion that is never shown to pass on valid wiring cannot tell a working check from one that fires on everything.
 
-`WiringError` is `#[non_exhaustive]`, so a `match` outside the crate needs a wildcard arm. A `let ... else` with one variant, as above, does not.
-
-Check the test against a good input too. A refusal assertion that is never shown to pass on valid wiring cannot tell a working check from one that fires on everything. Examples 06 and 13 pair each refusal with a test of the working application.
+`WiringError` and its variants are `#[non_exhaustive]`, so a `match` outside the crate needs a wildcard arm and a variant's pattern ends in `..`. A `let ... else` with one variant, as in the listing, needs the `..` and no wildcard arm. The same holds for the other error enums.
 
 ## Several problems at once
 
-`wire()` returns all of them. `examples/11-wiring-report` pins five at once and checks the order the passes report them in:
+`wire()` returns all of them, and the passes report in a fixed order. Fragment: `builder` is an `AppBuilder` over a module with five mistakes, one duplicate binding, one missing dependency, one ambiguous binding, one cycle and one scope error.
 
 ```rust
 let Err(StartupError::Wiring(errors)) = builder().wire() else {
@@ -65,50 +121,39 @@ let all: Vec<&WiringError> = errors.iter().collect();
 let [duplicate, missing, ambiguous, cycle, scope] = all[..] else { unreachable!() };
 ```
 
-Source locations are `&'static Location` values. The example checks that a duplicate's two locations are in `src/lib.rs` and one line apart.
+Source locations are `&'static Location` values, so a test can check that a duplicate's two locations are in the file that declares it. See [Wiring report](/docs/core-concepts/wiring-report) for the rules each error enforces.
 
 ## A connect refusal
 
-`connect()` is async and needs a runtime. Build the app, wire it, and match the error. This is the pattern in `examples/02-providers` for a failing constructor:
+`connect()` is async and needs a runtime. `StartupError::Connect` holds the `ConnectError` boxed, with `teardown`, the failures the destroy hooks recorded for what had initialized. A pattern binds `error` and matches `&*error`: stable Rust has no pattern through a `Box`. `a_constructor_that_fails_fails_connect` shows it for a failing constructor.
 
-```rust
-let StartupError::Connect(ConnectError::Construct { key, module, reason }) = &error else {
-    panic!("expected a construct failure, got {error}");
-};
-assert_eq!(key.to_string(), "Greeter");
-assert_eq!(module.to_string(), "EmptySalutationModule");
-assert_eq!(reason.to_string(), "the salutation is empty");
-```
-
-`reason` is a `FailureReason`. `examples/09-lifecycle` matches `FailureReason::Errored` for a readiness check that never passes and asserts the attempt count: see [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks). That test runs on a paused clock so the backoff costs no real time.
+`reason` is a `FailureReason`. A readiness check that fails after its retries is `ConnectError::Readiness`, with the count in `attempts`. A test asserts it on a paused clock, where the backoff costs no real time. See [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks).
 
 ## A lazy load refusal
 
-`LoadError::Refused(LoadRefusal)` from `examples/08-dynamic-and-lazy`:
+`LoadError::Refused(LoadRefusal)` reports a module a running app refuses to load. Fragment: `server` is a `TestServer`, and `RoutesModule` declares controllers, which a lazy load does not accept. See [Dynamic and lazy modules](/docs/core-concepts/dynamic-and-lazy-modules).
 
 ```rust
-let Err(LoadError::Refused(LoadRefusal::Controllers { module })) = server.handle.load(RoutesModule).await else {
+let Err(LoadError::Refused(LoadRefusal::Controllers { module, .. })) = server.handle().load(RoutesModule).await else {
     panic!("the load should be refused");
 };
 assert_eq!(module.to_string(), "RoutesModule");
 ```
 
-## A lookup that must miss
-
-Before a lazy module loads, its provider is not visible:
+Before a lazy module loads, its provider is not visible. Fragment: `Reports` is a provider of `RoutesModule`.
 
 ```rust
-assert!(matches!(server.handle.get::<Reports>().await, Err(LookupError::NotFound { .. })));
+assert!(matches!(server.handle().get::<Reports>().await, Err(LookupError::NotFound { .. })));
 ```
 
-`LookupError` is `#[non_exhaustive]` too.
+`a_lookup_from_the_root_misses_a_private_binding` shows the same error for a binding the root cannot see. `LookupError` is `#[non_exhaustive]` too.
 
 ## A shutdown with a failure
 
-`serve` and `close` return `Result<Shutdown, ShutdownError>`. `examples/10-shutdown` asserts that a dead transport fails the shutdown and names itself:
+`serve` and `close` return `Result<Shutdown, ShutdownError>`. A dead transport fails the shutdown and names itself. Fragment: `error` is the `ShutdownError`, and `Doomed` is the `Transport` type of a server whose listener is lost while the app runs. See [Shutdown](/docs/core-concepts/shutdown).
 
 ```rust
-let [ShutdownFailure::Serve { transport, end: ServeEnd::Errored(reason) }] = &*error.failures else {
+let [ShutdownFailure::Serve { transport, end: ServeEnd::Errored(reason), .. }] = &*error.failures else {
     panic!("expected the one `Serve` failure: {error}");
 };
 assert_eq!(*transport, TypeName::of::<Doomed>());
@@ -117,4 +162,4 @@ assert_eq!(reason.to_string(), "the listener was lost");
 
 ## Compile-time refusals
 
-Some mistakes are compile errors: a hook on an execution-scoped type, `Ext<T>` in an explicit singleton, a field that is not an injection point. The framework tests these with `trybuild` fixtures in `crates/ulo-codegen-tests/tests/ui`, each a small program with the `.stderr` it must produce. They are sensitive to the compiler version, so that crate pins one toolchain. An application rarely needs the same.
+Some mistakes are compile errors: a hook on an execution-scoped type, `Ext<T>` in an explicit singleton, a field that is not an injection point. Test one with `trybuild` if the application publishes macros of its own. Its expected output depends on the compiler version, so pin the toolchain that runs it.

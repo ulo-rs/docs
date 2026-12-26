@@ -3,10 +3,10 @@
   "pages": [
     "index",
     "rpc-controllers",
-    "streaming",
     "client",
-    "deadlines",
     "server",
+    "streaming",
+    "deadlines",
     "links",
     "tcp",
     "udp",

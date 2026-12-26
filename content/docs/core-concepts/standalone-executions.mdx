@@ -5,8 +5,6 @@ description: "Running a job or a command with no server: execute, per-execution 
 
 A transport opens one execution for each request or call. A job, a CLI command or a test has no transport, so it opens an execution itself. This gives it the same per-execution scope, cancellation and drain behaviour a handler has.
 
-This page follows `examples/12-standalone`.
-
 ## Running a job
 
 The application stops after `connect()`. `execute` opens an execution, runs an async closure in it and ends the execution when the closure returns. `close` runs the shutdown sequence with no sockets to close.
@@ -105,10 +103,6 @@ The drain covers live standalone executions: an `execute` still running, or an `
 
 `execute` exists on `App<Connected>`, on `AppHandle` and on `ModuleRef`. The first two resolve with the root module's visibility. `ModuleRef::execute`, reached through `app.module::<M>()?`, resolves with `M`'s, so a job that belongs to a subtree runs through that module.
 
+Opened through a `ModuleRef` that a construction read, the execution carries that construction, so a read in it that comes back to a binding still being built answers `LookupError::Reentrant`.
+
 A background loop in a served app holds an `AppHandle` and runs each unit of work through `handle.execute(..)`, so that [shutdown](/docs/core-concepts/shutdown) waits for it.
-
-## Running the example
-
-```
-cargo run -p ex-12-standalone
-```

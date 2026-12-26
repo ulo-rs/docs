@@ -3,7 +3,7 @@ title: Custom Extractors
 description: Implement FromCall to give handlers a parameter type of your own.
 ---
 
-An extractor is a type that implements `FromCall<T>` for a transport. Implement it for anything the built-in set does not read, such as a header with a scheme of your own, and a handler can take the type. The example is `Caller` in `examples/15-http-requests/src/intake.rs`.
+An extractor is a type that implements `FromCall<T>` for a transport. Implement it for anything the built-in set does not read, such as a header with a scheme of your own, and a handler can take the type. `Caller` below is one.
 
 ```rust
 use ulo_http::{ExtractError, FromCall, Http, HttpCx};
@@ -16,10 +16,10 @@ pub struct Caller(pub String);
 impl FromCall<Http> for Caller {
     async fn from_call(cx: &HttpCx) -> Result<Self, ExtractError> {
         let param = "authorization";
-        let value = cx.headers().get(param).ok_or(ExtractError::Missing { param })?;
+        let value = cx.headers().get(param).ok_or(ExtractError::missing(param))?;
         match value.to_str().ok().and_then(|text| text.strip_prefix("Bearer ")) {
             Some(name) => Ok(Caller(name.to_owned())),
-            None => Err(ExtractError::Malformed { param, source: cx.app().redact(Box::new(NotBearer)) }),
+            None => Err(ExtractError::malformed(param, cx.app().redact(Box::new(NotBearer)))),
         }
     }
 }
@@ -37,7 +37,7 @@ fn whoami_or_guest(&self, caller: Option<Caller>) -> String {
 }
 ```
 
-`NotBearer` is the example's private error type for the wrong scheme. `tests/intake.rs` asserts the results:
+`NotBearer` is a private error type of the application for the wrong scheme. The results:
 
 | Request | Answer |
 |---------|--------|
@@ -53,6 +53,8 @@ fn whoami_or_guest(&self, caller: Option<Caller>) -> String {
 pub trait FromCall<T: Transport>: Sized + Send + 'static {
     const CONSUMES_BODY: bool = false;
     fn dependencies(_d: &mut Dependencies) {}
+    fn notes(_notes: &mut ParamNotes) {}
+    fn from_call_optional(cx: &T::Cx) -> impl Future<Output = Result<Option<Self>, ExtractError>> + Send { /* .. */ }
     fn from_call(cx: &T::Cx) -> impl Future<Output = Result<Self, ExtractError>> + Send;
 }
 ```
@@ -60,14 +62,17 @@ pub trait FromCall<T: Transport>: Sized + Send + 'static {
 - `from_call` reads the transport's context. On HTTP it is `&HttpCx`, which gives headers, URI, route, path parameters, client address and the body slot.
 - `CONSUMES_BODY` is `true` for an extractor that takes the body through `cx.take_body()`. The macro then counts it against the one-body rule, and two readers fail to compile with both parameters named.
 - `dependencies` declares what the extractor reads from the container, so the wiring pass checks it like any constructor's.
+- `notes` tells the transport something about the parameter when the handler mounts: HTTP's `Path<T>` notes the check of `T` against the route, and `Host<T>` the value its host must supply. An extractor built on another forwards the notes of the one it wraps, as `Option<P>` and `Valid<P>` do, and is then checked as that extractor is. The default notes nothing.
 
 ## Failing
 
-Return the `ExtractError` variant that says what went wrong. The variant decides the status ([the table](/docs/extractors/built-in#when-extraction-fails)), and each carries the parameter's name so the response names it.
+Return the `ExtractError` variant that says what went wrong. The variant decides the status ([the table](/docs/extractors/built-in#when-extraction-fails)), and each carries the parameter's name so the response names it. `ExtractError` is `#[non_exhaustive]`, as is each variant, so an extractor builds one through its constructor, `ExtractError::missing(param)` and `ExtractError::malformed(param, source)` among them, and a pattern names the fields it reads beside `..`.
 
-`Malformed` and `Mismatched` carry a `source` built through `cx.app().redact(..)`, which runs the application's redaction over the decoder's error, so a secret in a malformed value never reaches the response.
+`Malformed` and `Mismatched` carry a `source` built through `cx.app().redact(..)`, which runs the application's redaction over the decoder's error: every registered secret is replaced, and so is the userinfo of anything shaped like a URL. A decoder whose own message quotes the input needs more than that, since text that is not a registered secret passes through. Such an error goes through `cx.app().redact_as(err, text)` with a `text` written from the value's structure, which the response prints while the decoder's error stays reachable through `Redacted::downcast_ref`. `ulo_transport::decode_json` and `DecodeFailure::into_extract` do this for JSON and for a codec of an extractor's own.
 
-`Option<Caller>` is `None` for `Missing` and `HostMissing` only. A `Malformed` value still fails, since the value is present.
+Every variant but `Dependency` classifies as `BadRequest`, `Unprocessable`, `Internal`, `Unavailable` or `Cancelled`, so none of them is a 401, 403 or 404. `Dependency` takes the kind of the lookup error it holds. An extractor that must fail with one of those reads a container type whose constructor returns a `CallError` of that kind, bare as the handler's parameter, or through `cx.exec()` inside `from_call` with the type declared in `dependencies`, returning its lookup error as `ExtractError::dependency(param, error)`.
+
+`Option<Caller>` is `None` for `Missing` and `HostMissing` only. A `Malformed` value still fails, since the value is present. That is the default of `from_call_optional`, which is how `Option<Self>` extracts. An extractor whose bare form reads absent input as a value overrides it to say what absent means, as HTTP's `Bytes` answers `None` for an empty body. An extractor built on another calls the inner one's `from_call_optional`, as `Valid<P>` does.
 
 ## Other parameter types
 

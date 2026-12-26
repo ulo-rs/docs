@@ -5,7 +5,7 @@ description: "Every startup refusal in one pass: what wire() checks, how the rep
 
 `wire()` checks the whole application before any instance is built. It collects every problem it finds and returns them in one report, so one run shows the missing dependency, the cycle and the scope mistake.
 
-This page follows `examples/11-wiring-report`, whose `BrokenModule` has one mistake of each of five kinds.
+`BrokenModule` below has one mistake of each of five kinds.
 
 ## The five mistakes
 
@@ -51,7 +51,7 @@ pub struct BrokenModule;
 
 `TwiceModule` binds `u32` twice with `m.value(7_u32); m.value(8_u32);`. It is written against the value API (`impl Module`, see [Without macros](/docs/core-concepts/without-macros)) so that it can register the same key twice.
 
-`main` prints the report on standard error and exits with status 1:
+`main` prints the report on standard error and exits with status 1. `ex_11_wiring_report` is the name of the application's library crate, and its `builder()` returns `App::builder(BrokenModule)`:
 
 ```rust
 match ex_11_wiring_report::builder().wire() {
@@ -87,14 +87,15 @@ error: wiring failed with 5 errors
 
   × dependency cycle: Chicken → Egg → Chicken
     ├─ `Chicken` in BrokenModule
-    └─ `Egg` in BrokenModule
+    ├─ `Egg` in BrokenModule
+    └─ help: remove one of these reads, or read one of them through `ModuleRef` when it is used rather than at construction: `get` for one binding, `execute` and `exec.resolver().many()` for a collection
 
   × scope violation: singleton `Directory` in BrokenModule depends on per-execution data
     └─ Directory → Session (execution)
        help: declare Directory #[injectable(execution)], or inject a factory
 ```
 
-`LINE` stands for the line of the registration call. The example's test checks each headline.
+`LINE` stands for the line of the registration call.
 
 - A type name is cut to its last path segment, inside generic arguments too: `Arc<PgPool>`, not `alloc::sync::Arc<my_app::db::PgPool>`.
 - Where one report would print two different types alike, `a::Config` and `b::Config`, it prints those two with their full paths and the rest short. The same rule applies to module names.
@@ -106,7 +107,7 @@ error: wiring failed with 5 errors
 
 ## As data
 
-A test or a tool reads the same problems as values. `StartupError::Wiring(errors)` holds `WiringErrors`, which iterates `WiringError` variants. The enum is `#[non_exhaustive]`, with one variant per kind of problem.
+A test or a tool reads the same problems as values. `StartupError::Wiring(errors)` holds `WiringErrors`, which iterates `WiringError` variants. The enum is `#[non_exhaustive]`, with one variant per kind of problem, and so is each variant: a pattern names the fields it reads and ends with `..`.
 
 ```rust
 let Err(StartupError::Wiring(errors)) = builder().wire() else {
@@ -117,11 +118,11 @@ let all: Vec<&WiringError> = errors.iter().collect();
 
 let [duplicate, missing, ambiguous, cycle, scope] = all[..] else { unreachable!() };
 
-let WiringError::Missing { key, consumer, module, near } = missing else { panic!("{missing:?}") };
+let WiringError::Missing { key, consumer, module, near, .. } = missing else { panic!("{missing:?}") };
 assert_eq!((key.to_string(), consumer.as_str(), module.to_string()), ("dyn Mailer".into(), "Notifier (field `_mailer`)", "BrokenModule".into()));
 assert!(near.is_none());
 
-let WiringError::Cycle { path } = cycle else { panic!("{cycle:?}") };
+let WiringError::Cycle { path, .. } = cycle else { panic!("{cycle:?}") };
 ```
 
 Source locations (`first`, `second`, `at`) are `&'static Location`s captured by `#[track_caller]` on the registration call. The report prints them as `file:line`.
@@ -132,9 +133,9 @@ The passes run in this order, and the errors appear in this order.
 
 | Pass | Checks | Variants |
 | --- | --- | --- |
-| 1. Module graph | Identities deduplicated; settings compared across imports; a module importing itself; re-exports visible; exports bound; keyed modules | `ImportCycle`, `DifferingSettings`, `DuplicateSetting`, `ExportNotBound`, `ReexportNotVisible`, `ReexportAmbiguous`, `NestedKeyed`, `KeyedInput` |
+| 1. Module graph | Identities deduplicated; settings compared across imports; a module importing itself; re-exports visible; exports bound; keyed modules | `ImportCycle`, `DifferingSettings`, `RegisteredTwice`, `DuplicateSetting`, `ExportNotBound`, `ReexportNotVisible`, `ReexportAmbiguous`, `NestedKeyed`, `KeyedInput` |
 | 2. Bindings | Duplicate singles, single/collection mixes, dangling aliases, failed `?` values, role-key misuse, duplicate readiness checks, unread route prefixes, controllers registered as providers, input conflicts; and in tests, overrides and replacements | `DuplicateBinding`, `KindMix`, `DanglingAlias`, `ValueFailed`, `QualifiedRoleContribution`, `SingleRoleBinding`, `DuplicateReadiness`, `UnreadPrefix`, `ControllerProvided`, `InputConflict`, `Override*`, `Replacement*`, `DuplicateReplacement`, `TimerOverride`, `RuntimeOverride` |
-| 3. Visibility | Every injection point against its module's table; controller keys read by non-controllers | `Missing`, `Ambiguous`, `ControllerRead` |
+| 3. Visibility | Every injection point against its module's table; controller keys read by non-controllers; a gateway on the HTTP server's port whose `WsModule` is not imported | `Missing`, `Ambiguous`, `ControllerRead`, `NotImported` |
 | 4. Cycles | A depth-first search over the resolved edges, one report per strongly connected component | `Cycle` |
 | 5. Scopes | Needs-execution inference; hooks on per-execution types; closures that read execution data; inputs a transport does not seed | `ScopeViolation`, `HooksOnPerExecution`, `ClosureNeedsExecution`, `ClosureScopeViolation`, `InputNotSeeded` |
 | 6. Environment | Every wait has a `Timer`; no zero bound | `BoundWithoutTimer`, `BackoffWithoutTimer`, `KnobWithoutTimer`, `ZeroBound`, `ZeroDefault` |
@@ -151,18 +152,18 @@ The same mistake in different places has a different help line. Some of them:
 - A `ControllerProvided` names the module and call that registered a controller as a provider, and the module that registers it as a controller when there is one. Register it only as a controller.
 - An `ImportCycle` is a module that imports itself and prints as "M imports itself". Modules importing each other in a loop wire. An import is a visibility fact, and the instance graph is ordered by dependencies, not by imports. A loop of dependencies is a `Cycle`.
 - A `DuplicateSetting` is a setting name written twice in one module's `settings`, naming both calls.
+- A `RegisteredTwice` is a second registration of a module declared `#[module(identity = type)]` that has fields. Its fields are not its identity, so the second registration's fields would go unused. It names both sites, and `load` answers it too.
+- A `NotImported` is a read of a key bound by a module the application has to import, where the reader's module sees no binding of it. A WebSocket gateway on the HTTP server's port in an application that imports no `ulo_ws::WsModule::for_root()` is refused this way, naming the import to add.
 
 ## Input not seeded
 
 A per-execution service that reads a transport's execution input, such as the HTTP request head, fails wiring when it is reachable from a handler on a transport that does not seed that input:
 
 ```text
-  × input `RequestHead` is seeded by Http, read on a path from the Rpc handler UsersController::get_rpc
+  × input `RequestHead` is seeded by Http, read on a path from the Rpc handler UsersController::get_rpc in UsersModule
     ├─ UsersController::get_rpc (Rpc) → AuditContext (execution) → Dep<RequestHead> (field `head`)
     └─ help: read it as `Option<Dep<RequestHead>>` where the path is shared across transports
 ```
-
-The wording is that of `InputNotSeeded` in `crates/ulo/src/error/wiring.rs`.
 
 ## After `wire()`: runtime errors
 
@@ -170,19 +171,13 @@ Wiring cannot see everything. These arrive later, as values:
 
 | Error | From | Meaning |
 | --- | --- | --- |
-| `StartupError::Connect(ConnectError)` | `connect()` | A construction, readiness check or init hook failed. |
-| `StartupError::Configure(ConfigureErrors)` | `listen()` | One or more servers' `prepare` failed; collected before anything binds. |
+| `StartupError::Connect { error, teardown }` | `connect()` | A construction, readiness check or init hook failed, in the boxed `error`. `teardown` holds what the destroy hooks of the bindings that had initialized recorded. |
+| `StartupError::Configure(ConfigureErrors)` | `listen()` | One or more servers' `prepare` failed, or a controller's transport has no server bound; collected before anything binds. `AppBuilder::unserved::<T>()` passes the controllers of a transport this binary serves no server for. |
 | `StartupError::Bind { transport, source }` | `listen()` | A socket could not open, or the app has no `Runtime`. |
-| `LookupError` | `get`, `ModuleRef::get`, `exec.get` | `NotFound`, `NotReady`, `WrongType`, `WrongKind`, `ExecutionRequired`, `ExecutionEnded`, `Ambiguous`, `AmbiguousModule`, `Construct`, `Closed`. |
-| `LoadError` | `AppHandle::load` | `Wiring`, `Connect`, `Refused(LoadRefusal)` or `Closed`. |
+| `LookupError` | `get`, `ModuleRef::get`, `exec.get` | `NotFound`, `NotReady`, `WrongType`, `WrongKind`, `ExecutionRequired`, `ExecutionEnded`, `Ambiguous`, `AmbiguousModule`, `Construct`, `Closed`, `Reentrant`. |
+| `LoadError` | `AppHandle::load` | `Wiring`, `Connect { error, teardown }`, `Refused(LoadRefusal)` or `Closed`. |
 | `ShutdownError` | `serve`, `close` | Hook, `close` or `serve` failures, and the error carries the report. |
 
 ## Compile-time diagnostics
 
-Whatever is local to one type is checked by the compiler, with messages written as instructions. A field that is not an injection point says to write `Dep<T>` or mark the field `#[injectable(default)]`. A provider in a `providers` list that does not implement `Construct` points at the entry. A bound on a role says what to implement. `Dep<T>` with a `T` that is not `Send + Sync` gets the auto trait's own error with no hint.
-
-## Running the example
-
-```
-cargo run -p ex-11-wiring-report
-```
+Whatever is local to one type is checked by the compiler, with messages written as instructions. A field that is not an injection point says to write `Dep<T>` or mark the field `#[construct(default)]`. A provider in a `providers` list that does not implement `Construct` points at the entry. A bound on a role says what to implement. `Dep<T>` with a `T` that is not `Send + Sync` gets the auto trait's own error with no hint.

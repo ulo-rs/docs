@@ -5,6 +5,8 @@ description: Gateways, connection hooks, message handlers, rooms and cross-proce
 
 `ulo-ws` is the WebSocket transport. A gateway is a struct with message handlers, written with the same `#[handlers]`, `Dep<T>` and guard vocabulary as an HTTP controller. The crate knows the protocol and owns no socket: a server over a runtime's listener accepts the connections.
 
+[Gateways](/docs/websocket/gateways) is a complete program: a gateway, a client for it and the commands to run both. The pages after it add to that program.
+
 ## What a gateway has
 
 - **Messages.** Each client message names an event and optionally an `id`. The reply carries the same `id`. Handlers take extractors (`Payload<T>`, `Dep<T>`, `Ext<T>`, `Session<T>`) and return a value, a `Result` or a stream.
@@ -17,32 +19,42 @@ description: Gateways, connection hooks, message handlers, rooms and cross-proce
 
 | Gateway declared | Served by | Crate |
 | --- | --- | --- |
-| default (`port = http`) | the HTTP server's port, through an upgrade hand-off | `WsModule`, with an HTTP server that supports upgrades |
+| default (`port = http`) | the HTTP server's port, through an upgrade hand-off | `ulo-ws` with an HTTP server that supports upgrades, such as `ulo-http-hyper` |
 | `port = own` | a standalone WebSocket server on its own port | `ulo-ws-hyper` |
 
 Both run the same handshake and the same connection driver, so a gateway behaves the same on either. [Separate port](/docs/websocket/separate-port) covers the choice.
 
+A gateway needs `ulo-ws` and an HTTP server crate such as `ulo-http-hyper`. A gateway declared `port = own` needs `ulo-ws-hyper` in place of the HTTP server. The [Gateways](/docs/websocket/gateways#add-the-dependencies) page lists a complete `Cargo.toml`.
+
+`ulo new <name> --transport ws` writes a runnable project with one gateway at `/ws`, which answers the event `greet`; see [CLI commands](/docs/cli/commands). The client on the Gateways page talks to it:
+
+```bash
+cargo run --example client -- ws://127.0.0.1:3000/ws
+```
+
+```text
+→ {"event":"greet","id":1,"data":{"name":"Ada"}}
+← {"id":1,"data":{"message":"Hello, Ada!"}}
+```
+
+The scaffold has no `examples/client.rs`. Copy it from Gateways into the new project, and replace the project's `[dev-dependencies]` with the ones listed there.
+
 ## Pages
 
-- [Gateways](/docs/websocket/gateways): messages, the wire format, guards, sessions and the connection hooks. `examples/23-ws-gateway`.
+- [Gateways](/docs/websocket/gateways): a complete program, then messages, the wire format, guards, sessions and the connection hooks.
 - [Message handlers with DI](/docs/websocket/with-di): what a handler can take and return.
-- [Rooms and broadcast](/docs/websocket/rooms): joining rooms, `Rooms`, pushing from HTTP. `examples/24-ws-rooms`.
+- [Rooms and broadcast](/docs/websocket/rooms): joining rooms, `Rooms`, pushing from HTTP.
 - [Redis broadcast](/docs/websocket/redis-broadcast): one broadcast reaching connections held by several processes.
 - [Separate port](/docs/websocket/separate-port): `port = own` and `ulo-ws-hyper`.
 - [Limits and shutdown](/docs/websocket/limits-and-shutdown): close codes, load shedding and the drain.
 
 ## Setup
 
-An application imports `WsModule` once, next to its gateways. `examples/24-ws-rooms` binds the HTTP server beside it:
+An application imports `WsModule` once, next to its gateways:
 
 ```rust
-use ulo::module;
-use ulo_ws::WsModule;
-
-#[module(imports = [WsModule::for_root()], providers = [Journal], controllers = [Chat])]
+#[module(imports = [WsModule::for_root()], controllers = [Chat])]
 pub struct AppModule;
 ```
 
-`WsModule::for_root()` registers the upgrade hand-off, binds `Rooms` and the in-memory broadcast adapter, and carries the defaults for every gateway on the HTTP port. Without it a gateway on the HTTP port is reachable by nothing, and `Dep<Rooms>` is a missing dependency at `wire()`.
-
-(The module line is from `examples/23-ws-gateway/src/lib.rs`.)
+`WsModule::for_root()` registers the upgrade hand-off, binds `Rooms` and the in-memory broadcast adapter, and carries the defaults for every gateway on the HTTP port. Without it, `wire()` refuses a gateway on the HTTP port and names `ulo_ws::WsModule::for_root()` as the import to add, and `Dep<Rooms>` is a missing dependency. A gateway declared `port = own` wires without `WsModule`. The module's other settings, the gateway defaults, are in [Limits and shutdown](/docs/websocket/limits-and-shutdown#module-and-server-settings).

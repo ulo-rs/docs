@@ -5,7 +5,7 @@ description: How the endpoint answers a request, which status each failure gets,
 
 `GraphqlModule` mounts one controller at the configured path. Because it is an ordinary HTTP route, HTTP guards, interceptors and global pre-dispatch entries apply to it as to any other route.
 
-```rust title="examples/31-graphql/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_graphql_http::{GraphqlConfig, GraphqlModule};
 
 GraphqlModule::for_root(GraphqlConfig::at("/graphql").playground(false).engine_from(ApiModule))
@@ -13,18 +13,18 @@ GraphqlModule::for_root(GraphqlConfig::at("/graphql").playground(false).engine_f
 
 | `GraphqlConfig` method | Effect |
 | --- | --- |
-| `at(path)` | The endpoint's path. |
+| `at(path)` | The endpoint's path, read with one leading `/` and no trailing one: `graphql/` serves `/graphql`. |
 | `engine_from(module)` | The module that binds and exports `dyn Engine`. `GraphqlModule` imports it. |
 | `playground(bool)` | Whether the engine's playground page is served. Defaults to `cfg!(debug_assertions)`. |
-| `subscriptions(path)` | Mounts the WebSocket gateway. See [Subscriptions](/docs/graphql/subscriptions). |
-| `connection_init_timeout(Bound)` | How long a subscription connection may wait before `connection_init`: 3 seconds at `Bound::Default`. `Bound::After(Duration::ZERO)` is refused when the application wires. |
+| `subscriptions(path)` | Mounts the WebSocket gateway. See [Subscriptions](/docs/graphql/subscriptions). Behind the default `subscriptions` feature. |
+| `connection_init_timeout(Bound)` | How long a subscription connection may wait before `connection_init`: 3 seconds at `Bound::Default`. `Bound::After(Duration::ZERO)` is refused when the application wires. Behind the `subscriptions` feature. |
 | `engine::<Q>()` | Serves the engine bound as `dyn Engine @ Q`. |
 
 The configuration is the module's identity: the same configuration imported twice is one module, and two paths are two modules.
 
 ## Requests
 
-A POST carries `application/json` with `query`, and optionally `operationName`, `variables` and `extensions`. A GET carries the same four as query parameters, `variables` and `extensions` as JSON text.
+A POST carries `application/json` with `query`, and optionally `operationName`, `variables` and `extensions`. A GET carries the same four as query parameters, `variables` and `extensions` as JSON text. The message of a refused request names what did not fit and never quotes the body's values.
 
 ## Statuses
 
@@ -33,7 +33,7 @@ The statuses follow the GraphQL-over-HTTP working draft, read as a shape rather 
 | Outcome | Status |
 | --- | --- |
 | The request executed, field errors included | 200 |
-| The JSON body does not parse, or the document does not parse | 400 |
+| The JSON body does not parse or is empty, or the document does not parse | 400 |
 | The request is not a well-formed GraphQL request, fails validation, names no single operation, or carries variables that cannot be coerced | 422 |
 | The server could not run the request, such as a context that failed to build | 500 |
 | `Accept` names neither supported media type | 406 |
@@ -44,7 +44,7 @@ The draft's 294 for a result with both `data` and `errors` is not used. An execu
 
 A request that fails before execution carries no `data` key and its errors name no field `path`. A required variable left out, for instance, answers 422 with the variable named and its location in the document:
 
-```json title="examples/31-graphql/tests/graphql.rs"
+```json
 {
   "errors": [{
     "message": "Variable \"$n\" of required type \"String!\" was not provided.",
@@ -61,7 +61,7 @@ A request with no `Accept` header reads as accepting `application/graphql-respon
 
 ## Playground
 
-A GET with `Accept: text/html` and no `query` parameter is answered with the engine's playground page, async-graphql's GraphiQL or juniper's. `playground(false)` serves none. The page connects to the subscription path when one is configured.
+A GET with `Accept: text/html` and no `query` parameter is answered with the engine's playground page, async-graphql's GraphiQL or juniper's. `playground(false)` serves none, and an engine with no page answers such a GET as any other. The page connects to the subscription path when one is configured.
 
 ## A second schema
 

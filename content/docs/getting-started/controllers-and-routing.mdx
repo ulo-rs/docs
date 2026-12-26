@@ -1,0 +1,280 @@
+---
+title: Controllers and Routing
+description: Grouping handlers on a struct, writing routes, reading the request and choosing the reply.
+---
+
+A controller is a struct the container builds. Its `#[handlers]` impl holds the routes: each method marked with a verb and a path answers the requests that match. This page builds a task list with five routes, then states the routing rules the listing relies on.
+
+```toml title="Cargo.toml"
+[package]
+name = "tasks"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
+serde = { version = "1", features = ["derive"] }
+```
+
+```rust title="src/main.rs"
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use ulo::{Dep, controller, handlers, injectable, module};
+use ulo_http::{Classify, Created, Json, NoContent, Path, Query, Valid, Validate};
+use ulo_http_hyper::Server;
+
+#[derive(Clone, Serialize)]
+pub struct Task {
+    pub id: u32,
+    pub title: String,
+    pub done: bool,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct NewTask {
+    #[validate(length(min = 1, max = 80))]
+    pub title: String,
+}
+
+#[derive(Deserialize)]
+pub struct Filter {
+    pub done: Option<bool>,
+}
+
+#[derive(Debug, Classify)]
+#[classify(not_found)]
+pub struct TaskNotFound(pub u32);
+
+impl fmt::Display for TaskNotFound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "no task {}", self.0)
+    }
+}
+
+impl std::error::Error for TaskNotFound {}
+
+#[derive(Default)]
+struct Store {
+    last_id: u32,
+    tasks: BTreeMap<u32, Task>,
+}
+
+#[injectable]
+pub struct Tasks {
+    #[construct(default)]
+    store: Mutex<Store>,
+}
+
+impl Tasks {
+    fn add(&self, title: String) -> Task {
+        let mut store = self.store.lock().unwrap();
+        store.last_id += 1;
+        let task = Task { id: store.last_id, title, done: false };
+        store.tasks.insert(task.id, task.clone());
+        task
+    }
+
+    fn list(&self, done: Option<bool>) -> Vec<Task> {
+        let store = self.store.lock().unwrap();
+        store.tasks.values().filter(|task| done.is_none_or(|done| task.done == done)).cloned().collect()
+    }
+
+    fn find(&self, id: u32) -> Result<Task, TaskNotFound> {
+        self.store.lock().unwrap().tasks.get(&id).cloned().ok_or(TaskNotFound(id))
+    }
+
+    fn finish(&self, id: u32) -> Result<Task, TaskNotFound> {
+        let mut store = self.store.lock().unwrap();
+        let task = store.tasks.get_mut(&id).ok_or(TaskNotFound(id))?;
+        task.done = true;
+        Ok(task.clone())
+    }
+
+    fn remove(&self, id: u32) -> Result<(), TaskNotFound> {
+        self.store.lock().unwrap().tasks.remove(&id).map(|_| ()).ok_or(TaskNotFound(id))
+    }
+}
+
+#[controller]
+pub struct TasksController {
+    tasks: Dep<Tasks>,
+}
+
+#[handlers]
+impl TasksController {
+    #[ulo_http::post("/tasks")]
+    fn create(&self, Valid(Json(new)): Valid<Json<NewTask>>) -> Created<Json<Task>> {
+        let task = self.tasks.add(new.title);
+        Created::at(format!("/tasks/{}", task.id), Json(task))
+    }
+
+    #[ulo_http::get("/tasks")]
+    fn list(&self, Query(filter): Query<Filter>) -> Json<Vec<Task>> {
+        Json(self.tasks.list(filter.done))
+    }
+
+    #[ulo_http::get("/tasks/{id}")]
+    fn find(&self, Path(id): Path<u32>) -> Result<Json<Task>, TaskNotFound> {
+        self.tasks.find(id).map(Json)
+    }
+
+    #[ulo_http::put("/tasks/{id}/done")]
+    fn finish(&self, Path(id): Path<u32>) -> Result<Json<Task>, TaskNotFound> {
+        self.tasks.finish(id).map(Json)
+    }
+
+    #[ulo_http::delete("/tasks/{id}")]
+    fn remove(&self, Path(id): Path<u32>) -> Result<NoContent, TaskNotFound> {
+        self.tasks.remove(id)?;
+        Ok(NoContent)
+    }
+}
+
+#[module(providers = [Tasks], controllers = [TasksController])]
+pub struct AppModule;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(AppModule, Server::new("127.0.0.1:3000"))?;
+    Ok(())
+}
+```
+
+Run it with `cargo run`, then call each route. The answers below leave out the `date` and `content-length` headers.
+
+```bash
+curl -i -X POST 127.0.0.1:3000/tasks -H 'content-type: application/json' -d '{"title":"write"}'
+```
+
+```text
+HTTP/1.1 201 Created
+content-type: application/json
+location: /tasks/1
+
+{"id":1,"title":"write","done":false}
+```
+
+```bash
+curl -i -X POST 127.0.0.1:3000/tasks -H 'content-type: application/json' -d '{"title":""}'
+```
+
+```text
+HTTP/1.1 422 Unprocessable Entity
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"`Json` failed 1 validation rule","details":[{"type":"field_violations","violations":[{"field":"title","description":"length must be between 1 and 80"}]}]}
+```
+
+| Request | Answer |
+| --- | --- |
+| `GET /tasks?done=false` | `200`, `[{"id":1,"title":"write","done":false}]` |
+| `GET /tasks/9` | `404`, a problem document with `"detail":"no task 9"` |
+| `GET /tasks/abc` | `400`, `` `path` could not be decoded: the value is not a valid `u32` `` |
+| `PUT /tasks/1/done` | `200`, `{"id":1,"title":"write","done":true}` |
+| `DELETE /tasks/1` | `204`, no body |
+| `PATCH /tasks/1` | `501`, ``no route of this server answers `PATCH` `` |
+| `POST /tasks/1` | `405`, `allow: GET, HEAD, DELETE, OPTIONS` |
+| `GET /nowhere` | `404`, `no route matches this path` |
+
+## Routes
+
+The verbs are `get`, `post`, `put`, `delete`, `patch`, `head` and `options`, each written `#[ulo_http::<verb>("<path>")]`. Each route writes its full path, since a controller carries no prefix of its own.
+
+- `{id}` matches one segment. `{*rest}` matches the remainder of the path, may only be the last segment, and matches no empty remainder: `/files/` does not match `/files/{*rest}`.
+- One trailing slash is insignificant: `GET /tasks/` answers as `GET /tasks`.
+- `:id`, `*rest` and a brace inside a segment do not compile. Each is refused with the pattern to write instead:
+
+```text
+error: invalid route pattern: `:id` is matched as literal text, not as a parameter; write `{id}`
+error: invalid route pattern: `*rest` is matched as literal text, not as a catch-all; write `{*rest}`
+error: invalid route pattern: a brace appears outside a whole `{name}` segment
+error: invalid route pattern: `{*name}` is the last segment only
+```
+
+- A `HEAD` request is answered from the `get` route of the same path, and a path with no `options` route answers `OPTIONS` with `204` and an `allow` header.
+- Two routes with the same method and path are refused when the application starts, naming both handlers.
+
+## Handler parameters
+
+A handler names what it reads in its parameters, in any order: `Path<T>` for `{..}` segments, `Query<T>` for the query string, `Json<T>` for a body, and `Valid<..>` around a body extractor to run the `Validate` rules before the handler is called. A request that fails an extractor is answered with a problem document and the handler does not run. One handler reads the body once: two body extractors in one signature fail to compile with ``` `_a` and `_b` both consume the body; a handler reads the body once ```. See [Extractors](/docs/extractors) and [Built-in Extractors](/docs/extractors/built-in).
+
+## Replies
+
+A handler returns any value that converts to a response:
+
+| Return type | Answer |
+| --- | --- |
+| `&'static str`, `String` | `200`, `text/plain` |
+| `Json<T>` | `200`, `application/json` |
+| `Created<Json<T>>` | `201` with a `Location` header, written as given |
+| `NoContent` | `204` |
+| `Result<T, E>` | `T` on `Ok`. On `Err`, the error handlers run, and an error marked `#[classify(..)]` answers its kind's status, such as `not_found` for `404` |
+
+An error answers as an `application/problem+json` document. See [Responses](/docs/techniques/responses) and [Error Handling](/docs/request-lifecycle/error-handling).
+
+## When nothing matches
+
+| Request | Answer |
+| --- | --- |
+| A path no route has | `404` |
+| A path some route has, with a method that route does not | `405` with `allow` listing the methods |
+| A path some route has, with a method no route in the application uses | `501` |
+
+`POST /tasks/1` is the second row, since `/tasks/{id}` answers `GET` and `DELETE`. `PATCH /tasks/1` is the third, because no route here is a `patch`. A method that some route of the application uses is a `405` on every other path that exists, as `POST` is here.
+
+## A path prefix
+
+`#[controller]` takes no prefix. The module mounts a controller at one, and `#[module]` has no spelling for it, so a module that needs one implements `Module` by hand and writes `.at(..)`. Replace the `#[module]` struct of the listing with the code below, and drop `module` from the `use ulo::{..}` line:
+
+```rust
+use ulo::{Module, ModuleDef, ModuleIdentity};
+
+pub struct AppModule;
+
+impl Module for AppModule {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_type::<Self>()
+    }
+
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        m.provide::<Tasks>();
+        m.controller::<TasksController>().at("/api");
+    }
+}
+```
+
+`GET /api/tasks` then answers and `GET /tasks` is a `404`. A `Location` written with `Created::at("/tasks/1")` is sent as given, so a handler under a prefix writes the prefixed path itself.
+
+## Injecting services
+
+Every field of a controller is an injection point. `Dep<T>` shares the container's instance of `T`, and `#[construct(default)]` gives the controller state of its own. A field that is neither fails to compile:
+
+```text
+error[E0277]: `std::string::String` cannot be obtained from the container
+  = note: write `Dep<std::string::String>` to share the container's instance
+  = note: or set it inside the #[construct] fn / mark the field #[construct(default)]
+```
+
+A controller is listed under `controllers` in a module, never under `providers`:
+
+```text
+error[E0277]: `TasksController` is a controller, listed under `providers`
+  = note: a controller is reached through its transport, and only another controller injects it; a type to inject is declared with `#[injectable]`
+```
+
+A handler takes `&self`, or `self: Arc<Self>` when its reply outlives the call.
+
+## How long a controller lives
+
+A controller is built once per application, unless something it reads belongs to one request, such as `Ext<T>`. It is then built for each call. See [Scopes](/docs/core-concepts/scopes).
+
+## Next
+
+- [Choosing Crates](/docs/getting-started/choosing-crates): which crates an application adds.
+- [Providers](/docs/core-concepts/providers) and [Modules](/docs/core-concepts/modules).
+- [Authentication](/docs/request-lifecycle/authentication): guards and roles on these routes.

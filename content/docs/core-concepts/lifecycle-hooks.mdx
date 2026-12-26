@@ -5,8 +5,6 @@ description: Init, bootstrap, destroy and shutdown hooks, readiness checks with 
 
 A provider often has work to do once it exists: warm a cache, check that a dependency answers, flush a buffer on exit. Hooks run that work at a fixed point in startup or shutdown, in dependency order, with a time limit.
 
-This page follows `examples/09-lifecycle`. Its `main` connects, closes and prints a journal with one line per event.
-
 ## The five hooks
 
 A hook is a trait you implement on an injectable type. `#[injectable]` registers whichever of the five the type implements. There is no marker attribute.
@@ -40,7 +38,7 @@ Each trait has an associated `const TIMEOUT: Bound`. The default is `Bound::Defa
 
 ## Order
 
-The example's `main` prints this journal:
+`Cache` reads `Dep<Link>`, and `Link`'s readiness check fails twice before it passes. From `connect()` to `close()`, with a journal line written by every constructor, check and hook, the application records:
 
 ```text
 Link ready: Err("link refused attempt 1")
@@ -59,15 +57,22 @@ Cache shutdown (done)
 - Construction goes in dependency order. `Link` is built and checked first because `Cache::new` takes `Dep<Link>`.
 - All init hooks run after all singletons exist, then all bootstrap hooks.
 - A module's own hook (`LinkModule init`) runs after the hooks of its providers.
+- A module's own `on_bootstrap` closure runs after every init hook of the graph and after the bootstrap hooks of that module's singletons.
 - Shutdown runs the hooks in the exact reverse of connect order. `Link destroy` follows `Cache destroy` because `Cache` was built later.
-- Init hooks follow dependencies and not the order the providers were written. The example's test registers `Report` before `Store`, and `Store init` still runs first.
+- Init hooks follow dependencies and not the order the providers were written. With `Report` reading `Dep<Store>` and registered before it, `Store init` still runs first.
 - On one binding, trait hooks run first, then closure hooks in the order written.
 
-The first failure in `connect()` stops the walk. Nothing built so far gets a destroy or shutdown hook. The instances drop and release their resources.
+The first failure in `connect()` stops the walk and starts the teardown described under [A failed start](#a-failed-start).
+
+## A failed start
+
+A failed `connect()`, like a failed `AppHandle::load`, runs the `OnModuleDestroy` hooks, trait and closure, of every binding and module that had initialized, in the exact reverse of their startup order. Work an init hook did outside the process, such as a registration or a lease, is undone the way a shutdown undoes it. A binding with no init hook has initialized once it is built and checked, and a module with none once every singleton it registers has, wherever either sits relative to the failure. Either also waits for every singleton its destroy hooks read.
+
+Each hook runs under its own bound and all under `shutdown_timeout`. A before-shutdown or shutdown hook does not run, since the application never served. A destroy hook that fails, panics, times out or is skipped is recorded as a `ShutdownFailure` in the `teardown` field of `StartupError::Connect` or `LoadError::Connect`, beside the `error` that stopped the walk. `Display` prints both. The instances then drop and release their resources.
 
 ## Hooks are for singletons
 
-Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown. A hook trait on a type declared `#[injectable(execution)]` or `#[injectable(transient)]` is a compile error, "lifecycle hooks are only allowed on singletons". On an `Auto` type that inference moved to per-execution, `wire()` reports `HooksOnPerExecution`.
+Hooks run on singletons only. Execution-scoped and transient instances do not exist at startup or shutdown. A hook trait on a type declared `#[injectable(execution)]` or `#[injectable(transient)]` is a compile error, "lifecycle hooks are only allowed on singleton and `Auto` types". On an `Auto` type that inference moved to per-execution, `wire()` reports `HooksOnPerExecution`.
 
 A factory's output is a plain value, so trait hooks do not run for it, even when the output type implements one. A `Construct` type that needs a custom build is bound with `m.provide_with(..)`, which runs its hooks. Any other factory output uses closure hooks.
 
@@ -102,9 +107,9 @@ impl Module for LinkModule {
 }
 ```
 
-The closure parameters are injection points, read before the closure runs. If a read fails the hook never runs, and the failure is recorded as `FailureReason::Errored` holding the `LookupError`.
+`on_init` and `on_bootstrap` closures return a `Result`. An `Err`, a timeout or a failed read fails `connect()` as `ConnectError::Hook`, naming `HookKind::OnApplicationBootstrap` for a bootstrap closure. The closure parameters are injection points, read before the closure runs. If a read fails the hook never runs, and the failure is recorded as `FailureReason::Errored` holding the `LookupError`.
 
-Closure hooks are `on_init`, `on_destroy`, `before_shutdown` and `on_shutdown`, on a binding handle and on the module itself. A shutdown closure takes the `Signal` as its first parameter. The binding handle is typed: the hook methods and `.ready(..)` do not exist on execution-scoped or transient handles, so misuse is a compile error.
+Closure hooks are `on_init`, `on_bootstrap`, `on_destroy`, `before_shutdown` and `on_shutdown`, on a binding handle and on the module itself. A shutdown closure takes the `Signal` as its first parameter. The binding handle is typed: the hook methods and `.ready(..)` do not exist on execution-scoped or transient handles, so misuse is a compile error.
 
 ### Readiness checks
 
@@ -120,13 +125,16 @@ Closure hooks are `on_init`, `on_destroy`, `before_shutdown` and `on_shutdown`, 
 
 A check that writes neither bound takes `construct_timeout` as its attempt bound when a `Timer` exists, because a ping to a host that drops packets never returns, and an unbounded first attempt would never reach its retries. An attempt that times out with retries left is retried like one that returned `Err`. A second `.ready(..)` on one binding is a wiring error naming both calls.
 
-The example's check fails twice and then passes, in up to four attempts. A check that never passes fails `connect()`:
+With `.retries(3)` a check has four attempts, so one that fails twice and then passes lets `connect()` go on. One that never passes fails it:
 
 ```rust
 let Err(error) = builder(99).runtime(Tokio::current()).wire().unwrap().connect().await else {
     panic!("connect should fail");
 };
-let StartupError::Connect(ConnectError::Readiness { key, attempts, reason, .. }) = &error else {
+let StartupError::Connect { error: connect_error, .. } = &error else {
+    panic!("expected a readiness failure, got {error}");
+};
+let ConnectError::Readiness { key, attempts, reason, .. } = &**connect_error else {
     panic!("expected a readiness failure, got {error}");
 };
 assert_eq!(key.to_string(), "Link");
@@ -144,14 +152,8 @@ The message reads ``readiness check of `Link` in LinkModule failed after 4 attem
 - `TimedOut { limit: Attempt }` or `{ limit: Default }` means the last attempt hit its own bound with no retries left.
 - `Panicked` ends the check at once.
 
-The test runs on tokio's paused clock, `#[tokio::test(start_paused = true)]`, so the backoff costs no real time. The two refused attempts waited one backoff each, which the test asserts: `started.elapsed() == 2 * BACKOFF`. See [Clocks in tests](/docs/testing/clocks).
+A test can run on tokio's paused clock, `#[tokio::test(start_paused = true)]`, so the backoff costs no real time. The two refused attempts wait one backoff each, so `started.elapsed() == 2 * BACKOFF`. See [Clocks in tests](/docs/testing/clocks).
 
 ## Secrets in errors
 
-Every error that does not originate in the core passes through one redaction function before it is stored: a hook's error, a constructor's, a panic message. It replaces every registered `Secret<_>` and strips the userinfo from anything shaped like a URL. `#[module]` registers every `Secret<_>` field of a configured module. For a `Secret<T>` bound with `m.value(..)` where `T` is not `String` or `&'static str`, write `m.secret(&s)` beside it.
-
-## Running the example
-
-```
-cargo run -p ex-09-lifecycle
-```
+Every error that does not originate in the core passes through one redaction function before it is stored: a hook's error, a constructor's, a panic message. It replaces every registered `Secret<_>` and strips the userinfo from anything shaped like a URL. `#[module]` registers every `Secret<_>` field of a configured module. A field typed as a `Secret<_>` through an alias, or as an `Option`, `Vec`, `BTreeMap` or `HashMap` of one, is registered too. A `Secret<_>` inside another type, a struct of the application's holding one, is not reached: register it with `m.secret(&s)` in a module written with `ModuleDef`, or read it through configuration, which registers each secret as it reads it. The same call covers a `Secret<T>` bound with `m.value(..)` where `T` is not `String` or `&'static str`.

@@ -5,6 +5,7 @@
     "middleware",
     "guards",
     "interceptors",
-    "error-handling"
+    "error-handling",
+    "authentication"
   ]
 }

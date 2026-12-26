@@ -3,7 +3,7 @@ title: Interceptors
 description: Wrap the handler, run code on both sides of it, or answer in its place.
 ---
 
-An interceptor wraps the handler, which suits work that needs both the call and its result, such as timing, logging or mapping a reply. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back. The example for this page is `examples/16-http-enhancers`.
+An interceptor wraps the handler, which suits work that needs both the call and its result, such as timing, logging or mapping a reply. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back.
 
 ## The trait
 
@@ -15,7 +15,7 @@ pub trait Interceptor<T: Transport>: Send + Sync + 'static {
 
 `next.run()` consumes the `Next`, so the rest of the chain runs at most once. An interceptor that returns without calling it answers the call itself and the handler never runs.
 
-`Stamp` is the example's own type: a tier name and a `Dep<Trace>`, where `Trace` is a provider that records what ran.
+`Stamp` is an application type: a tier name and a `Dep<Trace>`, where `Trace` is a provider that records what ran.
 
 ```rust
 use ulo::{BoxError, Interceptor, Next};
@@ -31,11 +31,11 @@ impl Interceptor<Http> for Stamp {
 }
 ```
 
-`Stamp` in the example implements `Guard<Http>` as well, so one type serves both roles. A type implements a role for each transport it serves: `Interceptor<Http>` and `Interceptor<Rpc>` on one struct make it usable on handlers of both.
+`Stamp` implements `Guard<Http>` as well where [Guards](/docs/request-lifecycle/guards#declaring-guards) uses it, so one type serves both roles. A type implements a role for each transport it serves: `Interceptor<Http>` and `Interceptor<Rpc>` on one struct make it usable on handlers of both.
 
 ## Nesting order
 
-Interceptors nest in the same order guards run. Global is outermost, then controller, then method, and within a tier the order written. For `/reports/payroll` the example's trace reads:
+Interceptors nest in the same order guards run. Global is outermost, then controller, then method, and within a tier the order written. With a `Stamp` at each tier, `/reports/payroll` records:
 
 ```text
 global in, controller in, method in, handler, method out, controller out, global out
@@ -45,13 +45,13 @@ Interceptors are built only after every guard has admitted, so a refused call co
 
 ## What an interceptor sees
 
-`next.run()` answers the handler's reply or its error. The error arrives as it was raised, as a domain error not yet rendered. The interceptor can return it, replace it or turn it into a reply.
+`next.run()` answers the handler's reply or its error. The error arrives as it was raised, as a domain error not yet rendered. The interceptor can return it, replace it or turn it into a reply. A guard's refusal never reaches an interceptor, since no interceptor is built for a refused call.
 
 The error handlers sit outside the interceptors. An interceptor sees the `Err` on its way out and never sees the reply an error handler produced for it. A stamp that must reach every answer, a recovered error included, belongs in a [middleware](/docs/request-lifecycle/middleware) or a tower layer, which see the final response.
 
 A panic in the handler or in an inner interceptor arrives at the interceptor around it as `Err` holding `PanicRecovered`. State the panicking stage touched may be inconsistent. Treat that `Err` as fatal for the call and do not retry.
 
-On HTTP the reply of a streaming handler is returned without pulling the stream, so an interceptor sees the response head and not the events.
+On HTTP the reply of a streaming handler is returned without pulling the stream, so an interceptor sees the response head and not the events. An `Err` item of the stream arrives at the error handlers instead ([Errors after a stream has started](/docs/request-lifecycle/error-handling#errors-after-a-stream-has-started)).
 
 ## Declaring interceptors
 

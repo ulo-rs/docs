@@ -5,40 +5,28 @@ description: Binding an RPC server to a link, its limits, what it refuses at sta
 
 `ulo_rpc::Server::new(link)` is the server for any link. It is attached to the app with `bind` after `connect`, and `listen` acquires the sockets or broker sessions.
 
-```rust
-use ulo_rpc::Server;
-use ulo_rpc_tcp::Tcp;
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
+The overview's `main` serves without printing an address. TCP and UDP report the address they bound, and a broker link reports none. To print it, add this between `listen` and `serve`:
 
-let app = builder()
-    .runtime(Tokio::current())
-    .wire()?
-    .connect()
-    .await?
-    .bind(Server::new(Tcp::new("127.0.0.1:7000")))
-    .listen()
-    .await?;
+```rust
 for bound in app.addresses() {
     println!("listening on tcp://{}", bound.addr);
 }
-app.serve(shutdown_signal()).await?;
 ```
-
-This is `examples/25-rpc-basics/src/main.rs`, trimmed. Broker links report no address.
 
 ## Limits
 
 ```rust
-use ulo_rpc::config::{Bound, Count};
+use std::time::Duration;
 
-Server::new(Tcp::new("127.0.0.1:7000"))
+use ulo_rpc::Server;
+use ulo_rpc::config::{Bound, Count};
+use ulo_rpc_tcp::Tcp;
+
+Server::new(Tcp::new("127.0.0.1:7070"))
     .max_inflight(Count::Max(256))
     .max_queued_items(Count::Max(64))
     .timeout_grace(Bound::After(Duration::from_secs(2)))
 ```
-
-
-`Count` and `Bound` come from `ulo_rpc::config`.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
@@ -47,6 +35,8 @@ Server::new(Tcp::new("127.0.0.1:7000"))
 | `max_queued_bytes(u64)` | 4 MiB | the encoded bytes of those waiting items. The item that would take them past it ends the call as an item past `max_queued_items` does. An item over the bound on its own ends the call `bad_request` with the reason `payload_too_large`. `u64::MAX` removes the bound |
 | `shed_retry_after(Duration)` | 1 second | the wait the `RetryAfter` detail asks of a caller refused over `max_inflight`, in whole seconds rounded up. An event over the bound gets none |
 | `timeout_grace(Bound)` | 1 second | how long error handlers may take with the `Timeout` a passed deadline offers them before the plain `timeout` error is sent |
+
+A call refused over `max_inflight` is counted, and the server writes one `warn` at most every 10 seconds with the fields `ulo.transport`, `server`, `shed` (the refusals since the previous such line) and `since_secs` (how long before the line the first of them came). An event refused over the bound is counted on the same line, left unacknowledged where the link redelivers, and logged at `debug` on its own.
 
 Two links apply `max_inflight` differently. RabbitMQ stops taking requests at the bound by setting its prefetch window, and Kafka pauses its partitions, so excess requests wait in the broker instead of being refused. `Count::Unlimited` leaves RabbitMQ a prefetch of 64. A queue is bounded by whichever of the two limits its next item passes first. `Count::Unlimited` on `max_queued_items` leaves `max_queued_bytes` alone bounding the queue, and removing both lets a client that sends faster than its handler reads grow the server's memory without limit.
 
@@ -62,7 +52,7 @@ The server checks its configuration before it acquires anything and reports ever
 - an event declared `every_instance` on a link whose caller names one server (TCP, UDP),
 - whatever the link finds wrong with its own settings: an unparsable endpoint, a TLS file that does not load, an empty group name, and on RabbitMQ a pattern whose queue or exchange name AMQP cannot carry (over 241 bytes, or 208 for an `every_instance` event).
 
-A link built outside a tokio runtime and never given one fails here too, naming `.with_handle(..)`. NATS, RabbitMQ and Kafka wait at `listen` for at most `connect_within`, 30 seconds unset, and fail with `ConnectTimedOut` when it runs out. On Kafka the bound covers the topics' creation, the starting commit and the assignment of the server's own consumers, the control topic's and the every-instance events'. A record produced to those topics after `listen` returns is read. Redis and MQTT have no `connect_within`.
+A link built outside a tokio runtime and never given one fails here too, naming `.with_handle(..)`. Every broker link (NATS, Redis, MQTT, RabbitMQ and Kafka) waits at `listen` for at most `connect_within`, 30 seconds unset, and fails with `ConnectTimedOut` when it runs out. A zero bound is refused when the server prepares. On Kafka the bound covers the topics' creation, the starting commit and the assignment of the server's own consumers, the control topic's and the every-instance events'. A record produced to those topics after `listen` returns is read.
 
 A server on Redis, whose link delivers every request and every event left at one instance to every instance, logs one warning naming how many request patterns and how many one-instance event patterns it mounts.
 
@@ -78,6 +68,10 @@ A server on Redis, whose link delivers every request and every event left at one
 | close | the link closes. The server logs, at warn, how many refusals or deliveries were left unanswered |
 
 A link can lose a request that is already on its way when the drain begins, and the caller then sees its own `Timeout` instead of `Unavailable`. NATS and UDP declare that their drain is unconfirmed in this way. [Links](/docs/microservices/links) lists which links hold unserved requests instead (RabbitMQ and Kafka keep them for the next instance).
+
+A link that keeps its connection or socket past `close` (TCP, UDP, NATS, MQTT and RabbitMQ) keeps it at most two seconds to write what it still has queued. TCP and MQTT also read what the peer still sends in that time, so a peer that is still writing receives a FIN rather than a reset.
+
+A link whose inbound stream ends before the drain, because its connection or session was lost for good, ends `serve` with an error, which shuts the app down. Each call in flight is cancelled and answered `unavailable` with the phrase "the server is shutting down", and `serve` waits for those answers for up to the app's drain window before it returns. A call that has not written its answer by then is aborted unanswered and logged at `warn`, and an event's handler still running is aborted. A request the server refuses without running its handler, over `max_inflight`, during the drain or for a `deadline-ms` that is unreadable or spent, has its delivery acknowledged once the refusal is sent, so a broker does not redeliver it. A refusal that could not be sent leaves its delivery unsettled.
 
 A client built with `RpcClientModule` closes with the app. A client made with `RpcClient::new` closes its link when its last handle drops.
 

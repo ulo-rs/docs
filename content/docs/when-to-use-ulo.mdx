@@ -1,0 +1,36 @@
+---
+title: When to Use Ulo
+description: What ulo adds to a router, when axum or actix-web alone is the better choice, and what the framework costs per request.
+---
+
+## What ulo adds to a router
+
+- A container that is checked before the first socket opens: a missing binding, a cycle or a scope mistake stops startup with every problem listed.
+- One pipeline of guards, interceptors and error handlers for HTTP, WebSocket, RPC and gRPC handlers. A GraphQL endpoint is an HTTP route and runs behind the HTTP one.
+- One startup and one shutdown for every transport the process serves.
+- Tests that replace any binding, and start the application on a port the system chooses.
+
+## Stay on axum or actix-web when
+
+- The service is HTTP only and its state fits one struct.
+- The router's own extractors and middleware already cover the cross-cutting work.
+- A release that can break source compatibility at any time is not acceptable. Ulo is an alpha: see [Status and Stability](/docs/status).
+- Compile time and dependency count are the constraint.
+- The team wants no attribute macros in handlers. [Without Macros](/docs/core-concepts/without-macros) shows the alternative, which is more verbose.
+
+## Consider ulo when
+
+- One service answers more than one protocol.
+- Several teams or features need enforced boundaries between modules.
+- The same authentication and error rules apply across protocols.
+- The design comes from NestJS or Spring. [Coming from NestJS](/docs/coming-from-nestjs) maps the vocabulary.
+
+## Both at once
+
+An ulo application mounts inside an axum, actix-web, poem, rocket or salvo server, so the host keeps its routes and an ulo module serves a path under it. See [HTTP Servers](/docs/http-adapters) and [Moving from axum or actix-web](/docs/recipes/moving-from-axum-or-actix).
+
+## What it costs
+
+On `GET /` over 64 keep-alive HTTP/1.1 connections on an Apple M5, bare hyper answers 139,822 requests a second and ulo over hyper 122,858, a ratio of 0.879. Median latency goes from 456.5 to 518.7 µs and p99 from 569.8 to 900.2 µs. Runs vary between 0.82 and 0.88. The handler does no work, and the route has no guard, interceptor or middleware, each of which adds its own cost. The connections keep 64 requests in flight at all times, so the latencies are those of a saturated server. The figures describe one machine and one request shape, with the servers and the load generator sharing its cores. No tracing subscriber is installed in the measurement, and an application with one pays for the span each call opens. There is no measurement against axum or actix-web.
+
+The benchmark is `cargo bench -p ulo-bench-overhead` in the repository, and takes about a minute.

@@ -7,14 +7,14 @@ description: diesel-async pools for Postgres, MySQL and SQLite, and how a synchr
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo-db-diesel = { version = "=0.1.0-alpha.3", features = ["sqlite"] }
+ulo-db-diesel = { version = "=0.1.0-alpha.4", features = ["sqlite"] }
 diesel = { version = "2", features = ["sqlite"] }
 diesel-async = { version = "0.9", features = ["sqlite"] }
 ```
 
 There is one feature per engine, `postgres`, `mysql` and `sqlite`, and none is on by default. The clients are `PgPool`, `MySqlPool` and `SqlitePool`, exported by the crate:
 
-```rust title="examples/37-db-diesel/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_db_diesel::{DieselModule, Sqlite, SqlitePool};
 
 m.import(DieselModule::<Sqlite>::from_config(&self.config, "database"));
@@ -23,7 +23,7 @@ m.provide::<Counter>();
 
 A provider takes the pool and checks a connection out for diesel-async's `RunQueryDsl`:
 
-```rust title="examples/37-db-diesel/src/lib.rs"
+```rust title="src/lib.rs"
 use diesel::dsl::sql;
 use diesel::sql_types::BigInt;
 use diesel_async::RunQueryDsl;
@@ -49,25 +49,30 @@ impl Counter {
 | --- | --- | --- |
 | `url` | required | `postgres://` or `postgresql://`, `mysql://`, or for SQLite a path, `:memory:`, a `file:` URI or `sqlite://<path>`. A `Secret`. |
 | `max_size` | deadpool's default | The pool's largest size. Zero is refused. |
-| `wait_timeout_secs` | none | How long a caller waits for a connection while the pool is at its size. Unset, the caller waits until one is returned. |
+| `wait_timeout_secs` | none | How long a caller waits for a connection while the pool is at its size. Unset, the caller waits until one is returned. Zero is refused, since deadpool reads it as no wait. |
 
 A Postgres URL is validated with tokio-postgres's parser and a MySQL URL with mysql_async's, the parsers diesel-async connects through.
+
+## TLS
+
+This store does not negotiate TLS. `wire()` refuses a Postgres URL that does not name `sslmode=disable`, an unset `sslmode` and `prefer` included, since either would connect in plain text even to a server that offers TLS. It also refuses a MySQL URL with `require_ssl=true`. A URL for a database reached over a private or separately encrypted path is written `postgres://app:secret@db:5432/app?sslmode=disable`. A deployment that needs TLS on the connection uses a store that negotiates it, such as [SQLx](/docs/database/sqlx).
 
 ## A synchronous driver beside an async runtime
 
 diesel-async's Postgres and MySQL connections are async from end to end, so no query blocks a worker. SQLite is the case where the runtime matters: its connection blocks its thread for as long as a query runs. The SQLite store therefore runs each query on the blocking pool of the runtime the application was given. The runtime's own threads keep polling other tasks meanwhile.
 
-The store passes that runtime to diesel-async explicitly. The runtime check proves the application's runtime is tokio. It does not prove that the thread polling a query has tokio's context, and diesel-async's default builds a hidden runtime of its own where it finds none. The store's `Given` is a `SpawnBlocking` over the handle of the runtime the application was given, so no runtime is found ambiently. Migrations run on the same blocking pool.
+The store passes that runtime to diesel-async explicitly. The runtime check proves the application's runtime is tokio. It does not prove that the thread polling a query has tokio's context, and diesel-async's default builds a hidden runtime of its own where it finds none. The store's `Given` is a `SpawnBlocking` over the handle of the runtime the application was given, so no runtime is found ambiently. `Given::get_runtime` panics outside a store call that `ulo-db` gave the application's runtime to.
 
-`examples/37-db-diesel/tests/off_the_worker.rs` measures it: the app and a ticker share one thread, and during a query of a few hundred milliseconds the ticker's longest gap stays under a quarter of the query's duration. `EX_REPORT_TICKS=1` prints the measurement.
+The Postgres connect and the migrations run on a thread of the same blocking pool and block there with `futures_executor::block_on`, never on a worker. On a current-thread runtime the worker drives the connection's I/O, so blocking it would deadlock. The migrations' connection wrapper uses the crate's own `BlockOn`, which holds no runtime and looks none up.
+
+To run it, serve `count_to` from a handler on `/count/{n}`, with the configuration and `main` described on [Database](/docs/database#one-database) and `main` listening on `PORT`:
 
 ```bash
-cargo test -p ex-37-db-diesel
-PORT=7000 cargo run -p ex-37-db-diesel
+PORT=7000 cargo run
 curl http://127.0.0.1:7000/count/1000000
 ```
 
-The example reads `APP_DATABASE__URL` for a file and defaults to `:memory:` through a `Values` layer under the environment. It links the system `libsqlite3`.
+`APP_DATABASE__URL` names the database file. A `Values::new().set("database.url", ":memory:")` source added before the environment makes an in-memory database the default. The `sqlite` feature links the system `libsqlite3`.
 
 ## Migrations
 
@@ -85,6 +90,6 @@ m.import(DieselModule::<Postgres>::from_config(&config, "database")
 
 ## Errors
 
-diesel-async's errors lose the SQLSTATE, so wrong credentials and an unknown database arrive alike as `DatabaseError(Unknown, message)`. The store matches the message against fragments of the servers' English refusals to call a failure permanent. A server whose messages are not in English has bad credentials retried to the connect bound.
+The server's `lock_timeout` expiring while the store takes the migration lock is `ulo_db::LockTimedOut`, a retryable failure.
 
-No test exercises a TLS connection through this store.
+diesel-async's errors lose the SQLSTATE, so wrong credentials and an unknown database arrive alike as `DatabaseError(Unknown, message)`. The store matches the message against fragments of the servers' English refusals to call a failure permanent. A server whose messages are not in English has bad credentials retried to the connect bound.

@@ -21,8 +21,6 @@ APP_SERVER__ADDRESS=0.0.0.0:8080 ./my-app
 
 The `config/` directory has to be present in the working directory at run time. A source that cannot be read is reported by `wire()` with every other problem, and the process exits before any socket opens. See [Configuration](/docs/configuration) and [Project Structure](/docs/getting-started/project-structure).
 
-The examples read a single `PORT` variable instead and bind `127.0.0.1`.
-
 ## Listening on all interfaces
 
 A server binds the endpoint it is given. Inside a container or behind a proxy, bind `0.0.0.0`:
@@ -33,52 +31,25 @@ use ulo_http_hyper::Server;
 .bind(Server::new("0.0.0.0:8080"))
 ```
 
-`listen()` prepares every server first, then acquires the sockets. Every server's configuration problem (a bad address, a TLS key that does not match its certificate) is reported together as one `StartupError`, before any port conflict can be. If any server fails to bind, the ones already bound are closed and the application does not serve.
+`listen()` prepares every server first, then acquires the sockets. Every server's configuration problem (a bad address, a TLS key that does not match its certificate) is reported together as one `StartupError`, before any port conflict can be. If any server fails to bind, the ones already bound are closed, the `OnModuleDestroy` hooks of what `connect` initialised run once, and the application does not serve. Hook failures from that clean-up are in the `teardown` of `StartupError::Bind` or of the configuration report. A `bind` that panics is `StartupError::Bind` carrying the panic's message.
 
 ## Graceful shutdown
 
-`serve(signal)` runs until the signal future resolves or `close` is called. `ulo_runtime_tokio::shutdown_signal()` resolves on the first SIGINT or SIGTERM (Ctrl-C and Ctrl-Close on Windows) and yields a `Signal` named after it. `docker stop`, systemd and Kubernetes all send SIGTERM first, so the signal future is the whole wiring.
+Serve with `ulo_runtime_tokio::run(root, servers)` (or `ulo_runtime_smol::run`), or pass `shutdown_signal()` to `serve`. `docker stop`, systemd and Kubernetes all send SIGTERM first, and both resolve on it. Set `drain_timeout`, the window in-flight requests get, and `shutdown_timeout`, the cap on the whole sequence. The sequence, the triggers and the report are on [Shutdown](/docs/core-concepts/shutdown).
 
-`examples/10-shutdown` shows the knobs and the report:
-
-```rust title="examples/10-shutdown/src/lib.rs"
-pub fn builder() -> AppBuilder {
-    App::builder(AppModule).drain_timeout(DRAIN).shutdown_timeout(SHUTDOWN_CAP)
-}
-```
-
-```rust title="examples/10-shutdown/src/main.rs"
-use ulo_runtime_tokio::shutdown_signal;
-
-let shutdown = app.serve(shutdown_signal()).await?;
-println!("closed on {}: {} abandoned", shutdown.signal, shutdown.abandoned);
-```
-
-The example sets `DRAIN` to 5 seconds and `SHUTDOWN_CAP` to 25 seconds.
-
-The sequence runs once per application, started by whichever trigger arrives first: the signal future, `close(signal)` on the application or on an `AppHandle`, or a server's `serve` ending while the application runs.
-
-1. `BeforeApplicationShutdown` hooks run in reverse connect order, while the application still serves normally. A service that deregisters from discovery does it here.
-2. Servers stop accepting. HTTP/2 and gRPC send GOAWAY, HTTP/1 closes idle keep-alive connections, and WebSocket closes idle connections with code 1001.
-3. The application waits for live executions to end on their own, up to `drain_timeout` (10 seconds when unset). Nothing is cancelled in this window, and new executions are refused.
-4. At the timeout, cancellation fires on every execution still alive and each is counted as abandoned. A request still held is answered `503` with `the server is shutting down`.
-5. `OnModuleDestroy` hooks run.
-6. Servers close their sockets, concurrently, each bounded by what is left of `shutdown_timeout`.
-7. `OnApplicationShutdown` hooks run.
-
-A handler can end its own work early by awaiting `ExecutionRef::draining()` (the `/watch` route of example 10).
+`run` takes no builder settings, so an application that sets `shutdown_timeout` writes the chain by hand (see [Application Phases](/docs/core-concepts/application-phases#the-phases-run-performs)), and a second signal during its drain does not end the process.
 
 ### Sizing the timeouts
 
-`drain_timeout` bounds step 3. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period. The process is then killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, so the example uses 25. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
+`drain_timeout` bounds the drain. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period. The process is then killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, and 25 leaves a margin. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
 
 ### The exit status
 
-`serve` returns `Result<Shutdown, ShutdownError>`. `Shutdown` carries the trigger's `signal`, the count of `abandoned` executions and `terminal_skipped`. Abandoned executions alone do not make the result an `Err`. A failure in the sequence does: a hook that timed out or panicked, a server whose `close` failed, or a server whose `serve` ended while the application was running. Because `main` in the examples returns `Result` and ends with `app.serve(..).await?`, such a shutdown exits non-zero.
+`serve` returns `Result<Shutdown, ShutdownError>`. `Shutdown` carries the trigger's `signal`, the count of `abandoned` executions and `terminal_skipped`. Abandoned executions alone do not make the result an `Err`. A failure in the sequence does: a hook that timed out or panicked, a server whose `close` failed, or a server whose `serve` ended while the application was running. `run` answers such a shutdown as `RunError::Shutdown`, and `main` returns `Result` and ends with `?` on `run` or `app.serve(..)`, so such a shutdown exits non-zero. Under `run`, a second signal during the drain ends the process with status 130 (SIGINT) or 143 (SIGTERM), which a supervisor reads as a failure: see [Shutdown](/docs/core-concepts/shutdown#run-and-a-second-signal).
 
-A server that dies at runtime starts the same sequence a signal would. The healthy servers drain, and `serve` returns `Err` naming the dead transport. `examples/10-shutdown` exercises this with a hand-written server (`src/dying.rs`).
+A server that dies at runtime starts the same sequence a signal would. The healthy servers drain, and `serve` returns `Err` naming the dead transport.
 
-A `Restart=on-failure` policy therefore restarts an application whose transport died. A panic inside a server's `serve` is the exception: it is caught and starts the shutdown, as an `Err` does.
+A `Restart=on-failure` policy therefore restarts an application whose transport died. A panic inside a server's `serve` is caught and starts the same shutdown, and `serve` returns `Err` with `ServeEnd::Panicked` holding the redacted message, so the policy restarts the application then too.
 
 ### Detached tasks
 
@@ -98,15 +69,15 @@ m.import(HealthModule::new());
 m.import(HealthHttp::new());
 ```
 
-When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness false, then waits its `lag` before servers stop accepting, so a load balancer can stop routing first. The lag defaults to zero. Leave it at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. `examples/34-health` shows the module, `lag` and the checks. See [Health checks](/docs/techniques/health).
+When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness false, then waits its `lag` before servers stop accepting, so a load balancer can stop routing first. The lag defaults to zero. Leave it at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. See [Health checks](/docs/techniques/health).
 
 ## Load limits
 
-Each server bounds the calls it holds in flight. `max_inflight` defaults to 1,024 on the HTTP, gRPC and RPC servers, and `Count::Unlimited` removes the bound. A call over the limit is refused with a hint for when to retry, taken from the server's `shed_retry_after` (one second when unset): HTTP answers `503` with `Retry-After` before routing, gRPC answers UNAVAILABLE with `grpc-retry-pushback-ms`, and an RPC request is answered `unavailable` with a `RetryAfter` detail. An RPC event over the bound has no reply to carry one and is left unacknowledged for the broker to redeliver. A link with native backpressure (AMQP, Kafka) stops taking messages instead. `max_body`, `header_timeout` and `handshake_timeout` are further HTTP `Server` options; see [HTTP Servers](/docs/http-adapters).
+Each server bounds the calls it holds in flight. `max_inflight` defaults to 1,024 on the HTTP, gRPC and RPC servers, and `Count::Unlimited` removes the bound. A call over the limit is refused with a hint for when to retry, taken from the server's `shed_retry_after` (one second when unset): HTTP answers `503` with `Retry-After` before routing, gRPC answers UNAVAILABLE with `grpc-retry-pushback-ms`, and an RPC request is answered `unavailable` with a `RetryAfter` detail. An RPC event over the bound has no reply to carry one and is left unacknowledged for the broker to redeliver. A link with native backpressure (AMQP, Kafka) stops taking messages instead. A server that sheds writes one `warn` line for the first refusal and at most one more every 10 seconds, with the fields `ulo.transport`, `server`, `shed` (refusals since the previous line) and `since_secs` (seconds before the line that the first of them came). `max_body`, `header_timeout` and `handshake_timeout` are further HTTP `Server` options; see [HTTP Servers](/docs/http-adapters).
 
 ## systemd
 
-A service unit for a binary that handles SIGTERM through `shutdown_signal()`:
+A service unit for a binary that handles SIGTERM through `run` or `shutdown_signal()`:
 
 ```ini
 [Unit]
@@ -127,13 +98,20 @@ TimeoutStopSec=30
 WantedBy=multi-user.target
 ```
 
-`systemctl stop` sends SIGTERM and waits `TimeoutStopSec` before SIGKILL, so `shutdown_timeout` belongs a few seconds under it. The default tracing subscriber of a `ulo new` project writes to stderr, which journald collects; `RUST_LOG` in the environment sets the filter.
+`systemctl stop` sends SIGTERM and waits `TimeoutStopSec` before SIGKILL, so `shutdown_timeout` belongs a few seconds under it. The default tracing subscriber of a `ulo new` project writes to stdout, which journald collects; `RUST_LOG` in the environment sets the filter.
 
 To keep the port open across restarts, let systemd own the socket. See [Socket activation](/docs/deployment/socket-activation).
 
 ## Reverse proxy
 
-Run the application on a local port and proxy from nginx:
+Run the application on a local port and proxy from nginx. The server needs `behind_proxy`: the forwarding header its proxies write, and the addresses they connect from. Without it, `HttpCx::client_ip()` answers the address of the connecting peer, which is the proxy. With it, a WebSocket handshake's `Origin` on this server's port is compared with the host the trusted proxy reports in `X-Forwarded-Host`, its port kept.
+
+```rust
+use ulo_http::ProxyHeader;
+use ulo_http_hyper::Server;
+
+Server::new("127.0.0.1:8080").behind_proxy(ProxyHeader::XForwardedFor, ["127.0.0.1/32", "::1/128"])
+```
 
 ```nginx
 server {
@@ -143,8 +121,8 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
     }
 
     location /ws {
@@ -152,8 +130,28 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Host $http_host;
     }
 }
 ```
 
-TLS can end at the proxy, or at the application with `Server::tls` (see [HTTP Servers](/docs/http-adapters) and `examples/20-http-tls`).
+A `location` that sets any `proxy_set_header` inherits none from the enclosing block, so the WebSocket location repeats the forwarding lines. `X-Real-IP` is not read.
+
+Every proxy listed must write the named header on every request it forwards, by appending the address it saw or by replacing the header. A proxy that passes a copy the client sent through lets the client name any address. List only the proxies in front of the server: a client inside a trusted range can name any address it likes. `behind_proxy` takes one header, and the other is never read; `ProxyHeader::Forwarded` selects RFC 7239 `Forwarded`, for which nginx has no variable and the `map` configuration is in the `ProxyHeader::Forwarded` rustdoc. With no `ranges`, or a range that does not parse, `listen()` refuses the server.
+
+### The client address
+
+`HttpCx::client_ip()` returns the client behind the trusted proxies. A handler takes `HttpCx` as a parameter:
+
+```rust
+#[ulo_http::get("/who")]
+fn who(&self, cx: HttpCx) -> String {
+    cx.client_ip().map_or_else(|| "unknown".to_owned(), |ip| ip.to_string())
+}
+```
+
+The header is walked from the right, past each hop inside a trusted range, and the first address outside them is the answer, so an address a client wrote at the left of the list is never reached through a proxy that appends. A request from a peer outside every trusted range is answered as that peer with its headers unread. `client_addr()` is always the connecting peer. `client_ip()` is `None` only on an embedding whose host supplies no peer address.
+
+TLS can end at the proxy, or at the application with `Server::tls` (see [HTTP Servers](/docs/http-adapters) and [TLS](/docs/http-adapters/tls)).

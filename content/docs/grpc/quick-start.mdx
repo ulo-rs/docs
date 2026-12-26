@@ -1,30 +1,54 @@
 ---
 title: Quick start
-description: A gRPC service from a .proto file to a running server, with a guard and a domain error.
+description: A gRPC service from an empty directory to a running server and client, with a guard, a stream and an error.
 ---
 
-This page builds `examples/29-grpc-service`: a `Catalog` service with a unary method, a server-streaming method, a guard that reads the call's metadata, and an error that reaches the caller as a status code plus `google.rpc` details.
+This page builds a `catalog` crate: a unary method, a server-streaming method, a guard that reads the call's metadata and an error that reaches the caller as a status code. The pages after it add to the same crate.
 
-## 1. Dependencies
+## 1. Create the crate
 
-```toml title="Cargo.toml"
-[dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-grpc = "=0.1.0-alpha.3"
-ulo-runtime-tokio = "=0.1.0-alpha.3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-futures-util = "0.3"
-# What the generated code names.
-prost = "0.14"
-tonic = { version = "0.14", default-features = false, features = ["channel", "codegen"] }
-tonic-prost = "0.14"
-
-[build-dependencies]
-ulo-build = "=0.1.0-alpha.3"
+```bash
+cargo new catalog
+cd catalog
+mkdir proto examples
 ```
 
+The finished tree:
 
-## 2. The contract
+```text
+catalog/
+  Cargo.toml
+  build.rs
+  proto/catalog.proto
+  src/lib.rs
+  src/main.rs
+  examples/client.rs
+```
+
+## 2. Dependencies
+
+```toml title="Cargo.toml"
+[package]
+name = "catalog"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ulo = "=0.1.0-alpha.4"
+ulo-grpc = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
+futures-util = "0.3"
+
+[build-dependencies]
+ulo-build = "=0.1.0-alpha.4"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+The manifest names none of `prost`, `tonic` or `tonic-prost`. The generated code reaches them through `ulo_grpc`'s re-exports (`ulo_grpc::prost`, `ulo_grpc::tonic`), and code that calls a generated client names tonic's types from there. A `tonic` or `prost` dependency of your own must be a 0.14 release for its types to be the ones the generated code uses. `tokio` is needed by the client example only. Rust 1.88 is enough.
+
+## 3. The contract
 
 ```proto title="proto/catalog.proto"
 syntax = "proto3";
@@ -41,6 +65,7 @@ message GetItemRequest {
 }
 
 message ListItemsRequest {
+  // 0 lists every item.
   uint32 limit = 1;
 }
 
@@ -50,50 +75,67 @@ message Item {
 }
 ```
 
-## 3. The build step
+## 4. The build step
 
 ```rust title="build.rs"
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     ulo_build::configure().compile(&["proto/catalog.proto"], &["proto"])?;
-    println!("cargo::rerun-if-changed=proto/catalog.proto");
+    println!("cargo::rerun-if-changed=proto");
     Ok(())
 }
 ```
 
 `ulo-build` runs tonic's code generator with a vendored `protoc`, so none needs installing. A `PROTOC` environment variable wins when set. It writes the messages, a client per service and, beside them, a marker type per method under a module named after the service: `pb::catalog::GetItem` and `pb::catalog::ListItems` here, next to `pb::catalog_client`. No server trait is generated.
 
-`configure()` also takes `out_dir(..)`, `build_client(false)` and `file_descriptor_set_path(..)`, which [Operations](/docs/grpc/operations) uses for reflection.
-
-## 4. The service
+## 5. The service
 
 ```rust title="src/lib.rs"
 use futures_util::{Stream, stream};
-use ulo::{controller, handlers, module};
-use ulo_grpc::Message;
+use ulo::{BoxError, Guard, controller, handlers, injectable, module};
+use ulo_grpc::{CallError, ErrorKind, Grpc, GrpcCx, Message};
 
 pub mod pb {
     ulo_grpc::include_proto!("catalog.v1");
+}
+
+const ITEMS: [(&str, &str); 3] = [("a1", "anvil"), ("b2", "bellows"), ("c3", "crucible")];
+
+fn items() -> impl Iterator<Item = pb::Item> {
+    ITEMS.into_iter().map(|(id, name)| pb::Item { id: id.to_owned(), name: name.to_owned() })
+}
+
+fn find(id: &str) -> Result<pb::Item, CallError> {
+    items().find(|item| item.id == id).ok_or_else(|| CallError::new(ErrorKind::NotFound, format!("no item `{id}`")))
+}
+
+/// Admits a call whose `authorization` metadata is `Bearer open`.
+#[injectable]
+pub struct TokenGuard;
+
+impl Guard<Grpc> for TokenGuard {
+    async fn can_activate(&self, cx: &GrpcCx) -> Result<bool, BoxError> {
+        match cx.metadata().get("authorization") {
+            Some("Bearer open") => Ok(true),
+            _ => Err(CallError::unauthorized("Bearer").into()),
+        }
+    }
 }
 
 #[controller]
 pub struct CatalogService;
 
 #[handlers]
-#[guards(grpc = TokenGuard)]
+#[guards(TokenGuard)]
 impl CatalogService {
     #[ulo_grpc::method(pb::catalog::GetItem)]
-    async fn get_item(&self, req: Message<pb::GetItemRequest>) -> Result<pb::Item, ItemError> {
-        let id = req.0.id;
-        if id.is_empty() {
-            return Err(ItemError::EmptyId);
-        }
-        ITEMS.iter().find(|(known, _)| *known == id).map(|(id, name)| item(id, name)).ok_or(ItemError::Missing(id))
+    async fn get_item(&self, req: Message<pb::GetItemRequest>) -> Result<pb::Item, CallError> {
+        find(&req.0.id)
     }
 
     #[ulo_grpc::method(pb::catalog::ListItems)]
-    async fn list_items(&self, req: Message<pb::ListItemsRequest>) -> impl Stream<Item = Result<pb::Item, ItemError>> {
-        let limit = if req.0.limit == 0 { ITEMS.len() } else { req.0.limit as usize };
-        stream::iter(ITEMS.iter().take(limit).map(|(id, name)| Ok(item(id, name))))
+    async fn list_items(&self, req: Message<pb::ListItemsRequest>) -> impl Stream<Item = Result<pb::Item, CallError>> {
+        let limit = if req.0.limit == 0 { usize::MAX } else { req.0.limit as usize };
+        stream::iter(items().take(limit).map(Ok))
     }
 }
 
@@ -103,55 +145,108 @@ pub struct AppModule;
 
 The attribute checks the handler's signature against the marker at compile time: a request type that is not the method's, or a unary handler returning a stream, does not compile. What a handler may return is covered in [Call shapes](/docs/grpc/streaming).
 
-The guard is an ordinary `Guard<Grpc>`:
-
-```rust title="src/lib.rs"
-use ulo::{BoxError, Guard};
-use ulo_grpc::{CallError, Grpc, GrpcCx};
-
-impl Guard<Grpc> for TokenGuard {
-    async fn can_activate(&self, cx: &GrpcCx) -> Result<bool, BoxError> {
-        match cx.metadata().get("authorization") {
-            Some(TOKEN) => Ok(true),
-            _ => Err(CallError::unauthorized("Bearer").into()),
-        }
-    }
-}
-```
-
-See [Enhancers](/docs/grpc/enhancers) and [Errors and status](/docs/grpc/error-handling).
-
-## 5. Serving
+## 6. Serving
 
 ```rust title="src/main.rs"
+use catalog::AppModule;
 use ulo_grpc::Server;
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
 
-let app = ex_29_grpc_service::builder()
-    .runtime(Tokio::current())
-    .wire()?
-    .connect()
-    .await?
-    .bind(Server::new(format!("127.0.0.1:{port}")))
-    .listen()
-    .await?;
-for bound in app.addresses() {
-    println!("listening on http://{}", bound.addr);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(AppModule, Server::new("127.0.0.1:50051"))?;
+    Ok(())
 }
-app.serve(shutdown_signal()).await?;
 ```
 
+`run` builds a tokio runtime and drives the application through its phases until a shutdown signal; see [Application phases](/docs/core-concepts/application-phases) for the steps it performs. `main` is not async, since `run` builds the runtime itself.
+
+## 7. A client
+
+```rust title="examples/client.rs"
+use catalog::pb::catalog_client::CatalogClient;
+use catalog::pb::{GetItemRequest, ListItemsRequest};
+use ulo_grpc::tonic::Request;
+use ulo_grpc::tonic::metadata::AsciiMetadataValue;
+
+fn authorized<T>(message: T) -> Request<T> {
+    let mut request = Request::new(message);
+    request.metadata_mut().insert("authorization", AsciiMetadataValue::from_static("Bearer open"));
+    request
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut client = CatalogClient::connect("http://127.0.0.1:50051").await?;
+
+    let item = client.get_item(authorized(GetItemRequest { id: "a1".into() })).await?.into_inner();
+    println!("GetItem a1: {}", item.name);
+
+    let mut items = client.list_items(authorized(ListItemsRequest { limit: 2 })).await?.into_inner();
+    while let Some(item) = items.message().await? {
+        println!("ListItems: {} {}", item.id, item.name);
+    }
+
+    if let Err(status) = client.get_item(authorized(GetItemRequest { id: "zz".into() })).await {
+        println!("GetItem zz: {:?}, {}", status.code(), status.message());
+    }
+    if let Err(status) = client.get_item(GetItemRequest { id: "a1".into() }).await {
+        println!("no token: {:?}, {}", status.code(), status.message());
+    }
+    Ok(())
+}
 ```
-cargo run -p ex-29-grpc-service
+
+## 8. Run it
+
+In one terminal:
+
+```bash
+cargo run
+```
+
+```text
+listening on 127.0.0.1:50051 (grpc)
+```
+
+The `listening` line goes to stderr. If the crate installs a `tracing` subscriber it is logged instead.
+
+In a second terminal:
+
+```bash
+cargo run --example client
+```
+
+```text
+GetItem a1: anvil
+ListItems: a1 anvil
+ListItems: b2 bellows
+GetItem zz: NotFound, no item `zz`
+no token: Unauthenticated, unauthorized
+```
+
+Any gRPC client reaches the server. With [grpcurl](https://github.com/fullstorydev/grpcurl) installed, from the crate root:
+
+```bash
 grpcurl -plaintext -H 'authorization: Bearer open' -d '{"id":"a1"}' \
-  -import-path examples/29-grpc-service/proto -proto catalog.proto \
+  -import-path proto -proto catalog.proto \
   127.0.0.1:50051 catalog.v1.Catalog/GetItem
 ```
 
-The server listens on `PORT`, 50051 unless set. Any gRPC client reaches it. The example's tests call it through the generated `CatalogClient`; `tests/service.rs` covers replies, the guard on both methods and the details decoded from the trailer.
+## What each part does
+
+- `build.rs` writes the messages, `pb::catalog_client::CatalogClient` and one marker type per method, `pb::catalog::GetItem` and `pb::catalog::ListItems`.
+- `include_proto!` takes the proto's package name, `catalog.v1`.
+- `#[ulo_grpc::method(..)]` binds a handler to a marker and checks the signature against it.
+- `Message<T>` is the request message, read as `req.0`.
+- The guard is named by type in `#[guards(..)]` and must also be in the module's `providers`.
+- A `CallError`'s kind picks the status code: `NotFound` is `NOT_FOUND` and `Unauthorized` is `UNAUTHENTICATED`. The full table is on [Errors and status](/docs/grpc/error-handling).
+- `run` serves until a shutdown signal arrives. gRPC listens on its own port.
+
+`ulo new <name> --transport grpc` writes a project with a config file, health and a test; see [CLI commands](/docs/cli/commands).
 
 ## Where to go next
 
-- [Call shapes](/docs/grpc/streaming): the other two shapes, whole-request access and reply metadata.
-- [Operations](/docs/grpc/operations): TLS, health, reflection and limits.
-- [Client](/docs/grpc/client): calling another gRPC service from a handler.
+- [Call shapes](/docs/grpc/streaming): client-streaming and bidirectional methods, whole-request access and reply metadata.
+- [Enhancers](/docs/grpc/enhancers): interceptors and error handlers beside the guard.
+- [Errors and status](/docs/grpc/error-handling): a domain error type with details.
+- [Client](/docs/grpc/client): calling the catalog from another ulo service.
+- [Operations](/docs/grpc/operations): reflection, TLS, health and limits.

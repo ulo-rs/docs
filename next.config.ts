@@ -11,6 +11,8 @@ const MOVED: Record<string, string> = {
   "/docs/microservices/overview": "/docs/microservices",
   "/docs/grpc/overview": "/docs/grpc",
   "/docs/graphql/overview": "/docs/graphql",
+  "/docs/techniques/graceful-shutdown": "/docs/core-concepts/shutdown",
+  "/docs/techniques/bind-targets": "/docs/deployment/socket-activation",
 };
 
 const nextConfig: NextConfig = {

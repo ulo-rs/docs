@@ -5,8 +5,6 @@ description: "Imports, exports and visibility: what a module can see and what le
 
 A module is a Rust type that declares what it imports, what it binds, which controllers it mounts and what it exports. Modules are how an application keeps a private binding private.
 
-This page follows `examples/06-modules`.
-
 ## Declaring a module
 
 ```rust
@@ -35,13 +33,13 @@ pub struct AppModule;
 
 A module sees three things: its own bindings, the exports of its direct imports, and the exports of global modules. An export is the only way a binding leaves its module.
 
-In the example `UsersModule` binds `PasswordHasher` and `UserService` and exports only the second. `BillingModule` imports `UsersModule`, so `InvoiceService` can read `Dep<UserService>`. `PasswordHasher` stays private to `UsersModule`.
+In the listing above `UsersModule` binds `PasswordHasher` and `UserService` and exports only the second. `BillingModule` imports `UsersModule`, so `InvoiceService` can read `Dep<UserService>`. `PasswordHasher` stays private to `UsersModule`.
 
 Imports are not transitive. `AppModule` imports `BillingModule` and does not see `UserService` unless `BillingModule` re-exports it.
 
 ### Re-exporting
 
-A module passes an import's export onward with `reexport`. In `#[module]` an export entry is `Type` or `reexport Type`, and a qualified one is `reexport Type @ Q`. In the value API it is `m.reexport::<T>()`. The test below, from `crates/ulo/tests/modules.rs`, re-exports `Svc` through `B` and shows that only that key passes:
+A module passes an import's export onward with `reexport`. In `#[module]` an export entry is `Type` or `reexport Type`, and a qualified one is `reexport Type @ Q`. In the value API it is `m.reexport::<T>()`. The module below re-exports `Svc` through `B`, and only that key passes:
 
 ```rust
 Mod::<A>::new(|m| {
@@ -62,11 +60,13 @@ Mod::<A>::new(|m| {
 
 ### No shadowing
 
-A key a module binds and also sees through an import is ambiguous. One binding reached by two routes is one source. Two different bindings under one key visible to the same module are an `Ambiguous` error that names every source module and the line where each exported it.
+A key a module binds and also sees through an import or a global export is ambiguous: the module's own binding does not shadow it. One binding reached by two routes is one source. Two different bindings under one key visible to the same module are an `Ambiguous` error that names every source module and the line where each exported it.
 
 ### Lookups outside a module
 
 `app.get::<T>()` and `exec.get::<T>()` inside an execution the app opened use the root module's visibility. A subtree's private service is reached through `app.module::<M>()?`, which returns a [`ModuleRef`](/docs/core-concepts/dynamic-and-lazy-modules) limited to what `M` sees. Inside a transport call, the handler and the services it reads see what the controller's module sees.
+
+A `ModuleRef` read during a construction carries that construction. A `get`, or a read inside `execute`, that comes back to an execution-scoped or transient binding still being built answers `LookupError::Reentrant` naming both keys, where it would otherwise wait on its own build or recurse. A handle kept past its construction refuses nothing.
 
 Collections are the exception: `Many<T>` gathers contributions from every module.
 
@@ -119,11 +119,3 @@ When the key exists in an import under a near spelling, the help line says which
 | A binding that is not a controller reads a controller's key | `ControllerRead`: a controller is the edge of the application, reached by its transport alone. Move the shared logic into a provider both read. |
 
 All of these come from the one `wire()` pass, together with every other problem. See [The wiring report](/docs/core-concepts/wiring-report).
-
-## Running the example
-
-```
-cargo run -p ex-06-modules
-```
-
-`GET /` answers `invoice for ada registered with hashed:secret`.

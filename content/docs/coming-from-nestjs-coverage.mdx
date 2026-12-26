@@ -10,7 +10,7 @@ Each row is one topic from the NestJS documentation, grouped by NestJS's own sec
 | NestJS topic | Status | In Ulo |
 | --- | --- | --- |
 | First steps | supported | [Quick Start](/docs/getting-started/quick-start) |
-| Controllers | supported | [Responses](/docs/techniques/responses) |
+| Controllers | supported | [Controllers and Routing](/docs/getting-started/controllers-and-routing), [Responses](/docs/techniques/responses) |
 | Providers | supported | [Providers](/docs/core-concepts/providers) |
 | Modules | supported | [Modules](/docs/core-concepts/modules) |
 | Middleware | different by design | [Middleware](/docs/request-lifecycle/middleware): one app-wide stage, scoped by path |
@@ -35,7 +35,7 @@ Each row is one topic from the NestJS documentation, grouped by NestJS's own sec
 | Lifecycle events | supported | [Lifecycle Hooks](/docs/core-concepts/lifecycle-hooks) |
 | Discovery service | different by design | [Collections and Optional](/docs/core-concepts/collections-and-optional) and the [Wiring Report](/docs/core-concepts/wiring-report) |
 | Platform agnosticism | supported | [HTTP Adapters](/docs/http-adapters) |
-| Testing | partly | [Testing](/docs/testing); absent: an in-process HTTP client, so a test sends requests to a bound server |
+| Testing | partly | [Testing](/docs/testing): `TestApp` overrides, and `ulo::testing::TestServer` serves an app on a socket; absent: an in-process HTTP client, so a test sends requests to the bound address |
 
 ## Techniques
 
@@ -74,7 +74,7 @@ Each row is one topic from the NestJS documentation, grouped by NestJS's own sec
 | Webhooks | partly | read the raw `Bytes` and verify the signature in the handler; absent: outbound delivery |
 | Distributed locks | partly | `MigrationLock` in [Migrations](/docs/database/migrations); absent: a general lock |
 | Health checks (Terminus) | supported | [Health checks](/docs/techniques/health) |
-| Graceful shutdown | supported | [Graceful Shutdown](/docs/techniques/graceful-shutdown) |
+| Graceful shutdown | supported | [Shutdown](/docs/core-concepts/shutdown) |
 | HTTPS | supported | [TLS](/docs/http-adapters/tls) |
 | Performance, adapters | supported | [HTTP Adapters](/docs/http-adapters) |
 | Multiple servers | supported | [Separate Port](/docs/websocket/separate-port) binds HTTP and WebSocket servers on one app |
@@ -89,12 +89,12 @@ Each row is one topic from the NestJS documentation, grouped by NestJS's own sec
 
 | NestJS topic | Status | In Ulo |
 | --- | --- | --- |
-| Authentication | partly | [Guards](/docs/request-lifecycle/guards); absent: a JWT or bearer-token guard |
+| Authentication | partly | [Authentication](/docs/request-lifecycle/authentication), a login route with a bearer-token guard, and [Guards](/docs/request-lifecycle/guards); absent: a JWT guard in the framework |
 | Authorization | recipe | [authorization](/docs/recipes/authorization) |
 | Encryption and hashing | absent | absent: use `argon2` or `ring` directly; nothing in the framework |
 | Helmet | recipe | [security-headers](/docs/recipes/security-headers) |
 | CORS | supported | [CORS](/docs/techniques/cors) |
-| CSRF protection | not yet | absent: no CSRF middleware |
+| CSRF protection | recipe | a Fetch Metadata and `Origin` check in [security-headers](/docs/recipes/security-headers); absent: a shipped CSRF middleware and a token-based check |
 | Rate limiting | not yet | absent: no throttler; `max_inflight` in [Limits](/docs/techniques/limits) caps total load |
 
 ## GraphQL

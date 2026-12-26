@@ -3,26 +3,30 @@ title: Authorization with Cedar
 description: "Decide each call with a Cedar policy set in one Guard that serves HTTP and RPC, with the action declared by #[meta]."
 ---
 
+This recipe covers the authorization half. [Authentication](/docs/request-lifecycle/authentication) builds the identity half: a login route and a guard that writes the caller into the execution.
+
 Authentication says who is calling, and authorization says whether they may do this. Cedar keeps the second question in a policy set, away from handler code. One guard reads the principal and the action the handler declares, asks Cedar, and refuses on a deny.
 
-This recipe compiled and ran against `cedar-policy` 4.15.0 with `ulo` `0.1.0-alpha.3`. The HTTP controller was run. The RPC controller was compiled and not run.
+Tested with `ulo` 0.1.0-alpha.4 and `cedar-policy` 4.16.0.
 
 ```toml
 [dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-http = "=0.1.0-alpha.3"
-ulo-http-hyper = "=0.1.0-alpha.3"
-ulo-runtime-tokio = "=0.1.0-alpha.3"
-ulo-transport = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-ulo-rpc = "=0.1.0-alpha.3"
-cedar-policy = "4.15"
+ulo-rpc = "=0.1.0-alpha.4"
+cedar-policy = "4.16"
 serde_json = "1"
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false }
 ```
 
 ## Cedar or Casbin
 
-Cedar was chosen. Both decide synchronously, so either works in a `Guard` with no runtime concern at the call. Cedar's `PolicySet` and `Entities` build with plain constructors, as `Authorize::new` shows. Casbin's `CoreApi::new` is `async` and its Cargo features select a runtime (`runtime-tokio` or `runtime-async-std`), which the application's runtime choice has to agree with. That was read from its source and manifest and not exercised here. The deciding difference for a framework with several transports is the policy language: Cedar denies by default and a `forbid` overrides every `permit`, which the payroll policy below relies on and the run confirmed.
+This recipe uses Cedar. Both engines decide synchronously, so either works in a `Guard` with no runtime concern at the call. Cedar's `PolicySet` and `Entities` build with plain constructors, as `Authorize::new` shows. Casbin's `CoreApi::new` is `async` and its Cargo features select a runtime (`runtime-tokio` or `runtime-async-std`), which the application's runtime choice has to agree with. The deciding difference for a framework with several transports is the policy language: Cedar denies by default and a `forbid` overrides every `permit`, which the payroll policy below relies on.
 
 ## The code
 
@@ -160,32 +164,55 @@ pub fn builder() -> AppBuilder {
 
 ## Test
 
-The test uses the example support crate in the repository (`ex_support::start` and `call`); any HTTP client does the same.
+The test binds an HTTP server only, so it names the RPC controller's transport `unserved`; `listen()` refuses a controller whose transport has no server. `TestApp` has no `unserved`, so the test writes the startup chain, serves it on a task and closes it through a handle. Any HTTP client calls it. Append to the file above:
 
 ```rust
-use ex_support::http::{Call, call};
-use ex_support::start;
-use r3::authz::builder;
+#[cfg(test)]
+mod tests {
+    use ulo::Signal;
+    use ulo_http_hyper::Server;
+    use ulo_runtime_tokio::Tokio;
 
-#[tokio::test]
-async fn cedar_decides_each_call_from_the_principal_and_the_declared_action() {
-    let server = start(builder()).await;
-    let status = async |path: &str, user: Option<&str>| {
-        let mut request = Call::get(path);
-        if let Some(user) = user {
-            request = request.header("x-user", user);
-        }
-        let reply = call(server.addr, request).await;
-        (reply.status, reply.headers.iter().any(|(name, _)| name == "www-authenticate"))
-    };
-    assert_eq!(status("/orders", None).await, (401, true));
-    assert_eq!(status("/orders", Some("bob")).await, (200, false));
-    assert_eq!(status("/payroll", Some("bob")).await, (403, false));
-    assert_eq!(status("/payroll", Some("ada")).await, (200, false));
-    assert_eq!(status("/orders", Some("eve")).await.0, 403, "a principal no entity names is denied");
-    assert_eq!(status("/undeclared", Some("ada")).await.0, 403, "a handler declaring no action is denied");
-    assert_eq!(status("/orders", Some("a\"b\\")).await.0, 403, "quotes in the id are data");
-    server.stop().await.unwrap();
+    use super::*;
+
+    #[tokio::test]
+    async fn cedar_decides_each_call_from_the_principal_and_the_declared_action() {
+        let app = builder()
+            .unserved::<ulo_rpc::Rpc>()
+            .runtime(Tokio::current())
+            .wire()
+            .unwrap()
+            .connect()
+            .await
+            .unwrap()
+            .bind(Server::new("127.0.0.1:0"))
+            .listen()
+            .await
+            .unwrap();
+        let base = format!("http://{}", app.addresses()[0].addr);
+        let handle = app.handle();
+        let serving = tokio::spawn(app.serve(std::future::pending::<Signal>()));
+
+        let client = reqwest::Client::new();
+        let status = async |path: &str, user: Option<&str>| {
+            let mut request = client.get(format!("{base}{path}"));
+            if let Some(user) = user {
+                request = request.header("x-user", user);
+            }
+            let reply = request.send().await.unwrap();
+            (reply.status().as_u16(), reply.headers().contains_key("www-authenticate"))
+        };
+        assert_eq!(status("/orders", None).await, (401, true));
+        assert_eq!(status("/orders", Some("bob")).await, (200, false));
+        assert_eq!(status("/payroll", Some("bob")).await, (403, false));
+        assert_eq!(status("/payroll", Some("ada")).await, (200, false));
+        assert_eq!(status("/orders", Some("eve")).await.0, 403, "a principal no entity names is denied");
+        assert_eq!(status("/undeclared", Some("ada")).await.0, 403, "a handler declaring no action is denied");
+        assert_eq!(status("/orders", Some("a\"b\\")).await.0, 403, "quotes in the id are data");
+
+        handle.close(Signal::new("test done")).await.unwrap();
+        serving.await.unwrap().unwrap();
+    }
 }
 ```
 
@@ -193,6 +220,7 @@ async fn cedar_decides_each_call_from_the_principal_and_the_declared_action() {
 
 - Anything Cedar does not permit is denied, so an unknown principal (`eve`) and a handler with no `Needs` both answer 403. A handler that someone forgets to annotate stays closed.
 - An error building the request, such as an action name that is not a valid identifier, comes out of `can_activate` as `Err` and renders as an internal error. A guard that returns `Ok(false)` renders 403.
+- `listen()` refuses a controller whose transport has no bound server. An app that binds HTTP alone and registers `OrdersRpc` names the RPC transport with `AppBuilder::unserved::<ulo_rpc::Rpc>()`, as the test does, or binds an RPC server.
 - The RPC controller has no stage writing `Principal`, so every message to it is refused until the application adds one. The guard does not know how an RPC caller authenticates.
 - Cedar evaluates against the entities passed in. A stale entity set grants what the store no longer does. Load group membership at the freshness the application needs.
 - Schema validation is optional in Cedar and this recipe passes `None`, so a policy naming an action or entity type that no handler declares is accepted. Validate the policy set against a schema in CI.

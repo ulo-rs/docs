@@ -13,9 +13,9 @@ description: Liveness, readiness and startup probes over HTTP and gRPC, fed by c
 
 ## Setup
 
-This is `examples/34-health`. The app imports the health module and one or both transports, and a module that owns a dependency contributes a check about it.
+The app imports the health module and one or both transports, and a module that owns a dependency contributes a check about it.
 
-```rust title="examples/34-health/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo::{injectable, module};
 use ulo_health::{Check, HealthModule};
 use ulo_health_grpc::HealthGrpc;
@@ -39,7 +39,7 @@ pub struct AppModule;
 
 A check is a named question about one dependency:
 
-```rust title="examples/34-health/src/lib.rs"
+```rust title="src/lib.rs"
 impl Check for CacheCheck {
     fn name(&self) -> &str {
         "cache"
@@ -56,7 +56,7 @@ impl Check for CacheCheck {
 
 | Method | Default | Meaning |
 | --- | --- | --- |
-| `bound()` | `Bound::Default`, 2 s | How long the check may take. A check that does not answer in time is down. `Bound::Unbounded` opts out and `Bound::After(Duration::ZERO)` fails `connect`. |
+| `bound()` | `Bound::Default`, 2 s | How long the check may take. A check that does not answer in time is down. A check still running when the application's clock refuses its bound, the runtime having shut down, is down with `ulo::RuntimeShutDown` as its reason. `Bound::Unbounded` opts out and `Bound::After(Duration::ZERO)` fails `connect`. |
 | `probe()` | `Probe::Readiness` | Which probe the check feeds. |
 
 Checks run concurrently. A probe arriving while a run is in flight shares that run, and no result is kept between runs, so a probe never reads a stale "up". A check that panics is down for that run.
@@ -75,7 +75,7 @@ A module loaded lazily cannot contribute a check, because the collection is read
 
 Nothing answers a probe before `listen`. `connect` and `listen` are the [application phases](/docs/core-concepts/application-phases). Before `listen`, readiness is read in process, through `Dep<Readiness>`:
 
-```rust title="examples/34-health/tests/probes.rs"
+```rust title="tests/probes.rs"
 let readiness = connected.get::<Readiness>().await.unwrap();
 let before = readiness.readiness().await;
 assert!(!before.is_up());
@@ -97,7 +97,7 @@ A route answers 200 when its probe passes and 503 when it does not. Kubernetes c
 
 By default the body carries nothing else, because a list of failing checks tells an outsider about internals. `.detail(true)` adds a `checks` object mapping each check's name to an array of results, each down check with its redacted reason:
 
-```json title="examples/34-health/tests/probes.rs"
+```json
 { "status": "fail", "checks": { "cache": [{ "status": "fail", "output": "the cache is cold" }] } }
 ```
 
@@ -109,13 +109,13 @@ Once the cache is warm the same route answers 200 with `{ "status": "pass", "che
 
 The overall status is `NOT_SERVING` while any readiness check is down and turns `NOT_SERVING` when `Stopping` begins, so a `Watch` subscriber sees it as readiness flips. `grpc.health.v1`'s `Check` reads a stored status, so a task on the app's runtime re-evaluates readiness every interval and writes on change. `.interval(Bound)` sets it: `Bound::Default` is 5 s, `Bound::Unbounded` leaves statuses changing at lifecycle transitions alone, and `Bound::After(Duration::ZERO)` is refused by `wire()`.
 
-`""` has one writer per application. Named services keep the server's writes at `bind` and `drain` and the application's through `GrpcHealth::set_named`. A `Watch` subscriber receives a message only when a status changes.
+`""` has one writer per application. `HealthGrpc`'s identity is its type, so importing it from several modules is one bridge, and two imports whose `interval` differs fail `wire()` with `WiringError::DifferingSettings`. Named services keep the server's writes at `bind` and `drain` and the application's through `GrpcHealth::set_named`. At `bind` the server writes SERVING only to a service that has no status yet, so a status the application set before `listen()` stands. A `Watch` subscriber receives a message only when a status changes.
 
 tonic-health answers a `Watch` on a name nobody registered with `NOT_FOUND`, where the protocol streams `SERVICE_UNKNOWN` and keeps the call open. Kubernetes' gRPC probe sends `Check` with the service name defaulting to `""`.
 
-The example binds both servers and warms the cache after `listen`. `/health/ready` answers 503 until that line has run:
+This part of `main` binds both servers and warms the cache after `listen`. `connected` is the application `connect()` returned. `/health/ready` answers 503 until that line has run:
 
-```rust title="examples/34-health/src/main.rs"
+```rust title="src/main.rs"
 let app = connected
     .bind(Server::new(format!("127.0.0.1:{port}")))
     .bind(ulo_grpc::Server::new(format!("127.0.0.1:{grpc_port}")))

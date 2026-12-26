@@ -3,7 +3,13 @@ title: Streaming
 description: Streamed requests, streamed replies and duplex calls, picked by the handler's signature, with the client calls and timeouts that go with them.
 ---
 
-The handler's signature picks the call shape. An `Inbound<T>` parameter is a streamed request. A stream return is a streamed reply. Both together are a duplex call. The shape is read from the types, so an alias or an `impl Stream` return counts. This page follows `examples/26-rpc-streams`.
+The handler's signature picks the call shape. An `Inbound<T>` parameter is a streamed request. A stream return is a streamed reply. Both together are a duplex call. The shape is read from the types, so an alias or an `impl Stream` return counts, and so does `Option<Inbound<T>>`.
+
+This page adds to the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). It needs `futures-util`, added under `[dependencies]` in `Cargo.toml`:
+
+```toml title="Cargo.toml, added under [dependencies]"
+futures-util = "0.3"
+```
 
 | Handler | Shape | Client call |
 | --- | --- | --- |
@@ -14,7 +20,31 @@ The handler's signature picks the call shape. An `Inbound<T>` parameter is a str
 
 ## Handlers
 
-```rust title="src/lib.rs"
+Create `src/streams.rs`:
+
+```rust title="src/streams.rs"
+use std::fmt;
+
+use futures_util::{Stream, StreamExt, stream};
+use ulo::{controller, handlers};
+use ulo_rpc::{Classify, Inbound, Payload};
+
+/// A streamed request item that did not decode.
+#[derive(Debug, Classify)]
+#[classify(bad_request)]
+pub struct BadItem;
+
+impl fmt::Display for BadItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a streamed item did not decode")
+    }
+}
+
+impl std::error::Error for BadItem {}
+
+#[controller]
+pub struct Streams;
+
 #[handlers]
 impl Streams {
     #[ulo_rpc::message("stream.up")]
@@ -38,25 +68,77 @@ impl Streams {
 }
 ```
 
-`Inbound<T>` is a stream of `Result<T, _>`: an item that does not decode, or a request that ends abnormally, arrives as an `Err`. A reply stream yields `Result<U, E>` items. An item that is an `Err` ends the stream with that error's kind. A stream of bare items is not an answer.
+In `src/lib.rs`, declare the module and mount the controller:
+
+```rust
+mod streams;
+
+#[module(providers = [Journal], controllers = [Calculator, streams::Streams])]
+pub struct AppModule;
+```
+
+With the guard from [RPC controllers](/docs/microservices/rpc-controllers#a-guarded-handler) added, `providers` is `[Journal, RoleGuard]`.
+
+`Inbound<T>` is a stream of `Result<T, _>`: an item that does not decode, or a request that ends abnormally, arrives as an `Err`. A reply stream yields `Result<U, E>` items. An item that is an `Err` ends the stream with that error's kind. The item type is a `Result`: a handler returning a stream of bare items, such as `impl Stream<Item = u32>`, does not compile.
+
+A request that ends before `in_end` yields the items that had arrived and then one `Err`. The first two causes reach a handler that reads the request on a task of its own, since the call's end drops a handler that reads it itself:
+
+| Cause | Error |
+| --- | --- |
+| the caller left: its `cancel` arrived or its link lost it | `Cancelled` |
+| the server ended the call: the handler answered, the deadline passed, the drain ended it, or a reply frame failed to send for a fault on the server's side | `CallEnded` |
+| an item over `max_queued_bytes` on its own, or one the link refused for its size (the TCP link's `max_frame`) | `TooLarge`, answered `bad_request` with the reason `payload_too_large` |
+| more items or bytes unread than `max_queued_items` or `max_queued_bytes` | `Overflowed` or `OverflowedBytes`, answered `unavailable` with the reason `overflow` |
 
 A streamed reply ends cleanly with an `end` frame and ends with an error when an item is an `Err`, the call is cut off or the link is lost.
 
 ## Calling
 
-From `examples/26-rpc-streams/tests/streams.rs`:
+Create `src/bin/streams.rs`:
 
-```rust
-// streamed reply
-let replies = client.stream::<_, u32>("stream.up", &3u32).await?;
-let items: Vec<_> = replies.collect().await;                 // 1, 2, 3
+```rust title="src/bin/streams.rs"
+use std::sync::Arc;
 
-// streamed request: answered once the stream ends
-let total = client.send_stream::<_, i64>("stream.sum", stream::iter([1i64, 2, 3, 4])).await?;
+use calc::link;
+use futures_util::{StreamExt, stream};
+use ulo_rpc::RpcClient;
+use ulo_runtime_tokio::Tokio;
 
-// duplex
-let replies = client.duplex::<_, i64>("stream.double", stream::iter([1i64, 2, 3])).await?;
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let client = RpcClient::new(link(), Arc::new(Tokio::current()))?;
+
+    let mut up = client.stream::<_, u32>("stream.up", &3u32).await?;
+    while let Some(item) = up.next().await {
+        println!("up {}", item?);
+    }
+
+    let total: i64 = client.send_stream("stream.sum", stream::iter([1i64, 2, 3, 4])).await?;
+    println!("sum {total}");
+
+    let mut doubled = client.duplex::<_, i64>("stream.double", stream::iter([1i64, 2, 3])).await?;
+    while let Some(item) = doubled.next().await {
+        println!("double {}", item?);
+    }
+
+    client.close().await?;
+    Ok(())
+}
 ```
+
+Restart the server and run `cargo run --bin streams`:
+
+```
+up 1
+up 2
+up 3
+sum 10
+double 2
+double 4
+double 6
+```
+
+`stream` answers a streamed reply, `send_stream` answers once the request stream ends, and `duplex` takes a stream and returns one.
 
 Items arrive in order. Each reply item is a `Result<T, RpcError>`.
 
@@ -73,8 +155,15 @@ A stream has no timeout of its own unless the call sets one:
 Each ends the call with the kind `Timeout`. An idle timeout is the client's alone, so its message is "no reply frame arrived within the stream's idle timeout". A deadline or a `send_stream` timeout is also sent to the server, which may end the call first.
 
 ```rust
-let call = client.stream::<_, u32>("stream.stall", &()).idle_timeout(Bound::After(Duration::from_millis(150)));
-let call = client.stream::<_, u64>("stream.ticks", &()).deadline(Duration::from_millis(300));
+use std::time::Duration;
+
+use futures_util::stream;
+use ulo_rpc::config::Bound;
+
+let items = stream::iter([1i64, 2, 3, 4]);
+
+let call = client.stream::<_, u32>("stream.up", &3u32).idle_timeout(Bound::After(Duration::from_millis(150)));
+let call = client.stream::<_, u32>("stream.up", &3u32).deadline(Duration::from_millis(300));
 let total = client.send_stream::<_, i64>("stream.sum", items).timeout(Duration::from_millis(150)).await;
 ```
 
@@ -82,10 +171,10 @@ let total = client.send_stream::<_, i64>("stream.sum", items).timeout(Duration::
 
 ## Cancellation and backpressure
 
-Dropping a reply stream before it ends sends a `cancel` for the call, which cancels the handler's execution with the reason `ClientCancelled`. On the server a handler reading an `Inbound` sees the caller's `cancel` or a lost link the same way.
+Dropping a reply stream before it ends sends a `cancel` for the call, which cancels the handler's execution with the reason `ClientCancelled`. A link that loses the caller's connection cancels it with `Disconnected`, and a server whose own reply publish fails cancels it with `ReplyFailed`, which no answer follows. On the server a handler reading an `Inbound` sees the caller's `cancel` or a lost link as `Cancelled`.
 
 Queues are bounded by count and by bytes: the server holds up to `max_queued_items` unread items of one streamed request (1,024 by default) and `max_queued_bytes` of their encoded payloads (4 MiB). The client holds the same bounds on unread reply items per stream. The item past either limit ends that call with `unavailable` and the reason `overflow`. An item over the byte bound on its own ends the call with `bad_request` and the reason `payload_too_large`, since a retry sends the same item again. See [Server](/docs/microservices/server) and [Client](/docs/microservices/client).
 
 ## Links
 
-Every link except UDP carries all four shapes. A UDP server refuses a handler with a streamed shape at startup. A UDP client refuses `stream`, `send_stream` and `duplex` before any I/O with `Unimplemented` and the reason `shape_unsupported`. See [UDP](/docs/microservices/udp).
+Every link except UDP carries all four shapes. A JSON link refuses a handler taking `Inbound<Bytes>` or answering a stream of `Bytes` when the server prepares, and a client's `stream`, `send_stream` or `duplex` over `Bytes` items fails before any I/O with the reason `binary_unsupported` (see [Client](/docs/microservices/client)). A CBOR link carries them. A UDP server refuses a handler with a streamed shape at startup. A UDP client refuses `stream`, `send_stream` and `duplex` before any I/O with `Unimplemented` and the reason `shape_unsupported`. See [UDP](/docs/microservices/udp).

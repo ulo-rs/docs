@@ -7,7 +7,7 @@ An engine adapter implements `ulo_graphql::Engine` for a schema and a context ty
 
 | | `ulo-graphql-async-graphql` | `ulo-graphql-juniper` |
 | --- | --- | --- |
-| Library | async-graphql 7 | juniper 0.16 |
+| Library | async-graphql 7 | juniper, pinned to `=0.16.2` in the workspace |
 | Adapter | `AsyncGraphql<Schema<Q, M, Sub>, Context>` | `Juniper<Q, M, Sub>` |
 | Rust floor | 1.89 | the workspace's 1.88 |
 | Context type | A parameter of the adapter, inserted into the request as `Dep<Context>` | `Q::Context`, the type the schema's root types name |
@@ -17,22 +17,20 @@ An engine adapter implements `ulo_graphql::Engine` for a schema and a context ty
 
 ## async-graphql
 
-The context is a type parameter of the adapter, because async-graphql accepts any `D` as request data and the adapter cannot know the application's type by convention. Per call the adapter resolves the context in the call's execution, inserts it as `Dep<Context>`, and inserts the call's `ExecutionRef` as a second value that `dep` reads. A resolver reads the context with `ctx.data::<Dep<Context>>()?`. The bound schema is a provider like any other, here built by a `with` factory:
+The context is a type parameter of the adapter, because async-graphql accepts any `D` as request data and the adapter cannot know the application's type by convention. Per call the adapter resolves the context in the call's execution, inserts it as `Dep<Context>`, and inserts the call's `ExecutionRef` as a second value that `dep` reads. The request's extensions are handed to async-graphql as the request's extensions. A resolver reads the context with `ctx.data::<Dep<Context>>()?`. The bound schema is a provider like any other, here built by a `with` factory:
 
-```rust title="examples/31-graphql/src/lib.rs"
+```rust title="src/lib.rs"
 with = || -> Api { Schema::new(Query, Mutation, EmptySubscription) },
 AsyncGraphql<Api, Gql> as dyn Engine,
 ```
-
-`examples/31-graphql` and `examples/32-graphql-subscriptions` both use this engine.
 
 ## juniper
 
 juniper's `Context` is a type the schema's root types name, so `Juniper<Q, M, Sub>` resolves `Q::Context` in the call's execution and hands it to juniper as the context. The context is an execution-scoped provider, as with async-graphql. `dep` reads through the context's `ExecutionRef`, so the context type implements `AsRef<ExecutionRef>`.
 
-The crate's tests bind the pieces directly, the schema as a value and the context and the engine as providers:
+The pieces bind directly, the schema as a value and the context and the engine as providers:
 
-```rust title="crates/ulo-graphql-juniper/tests/engine.rs"
+```rust title="tests/engine.rs"
 fn register(&self, m: &mut ModuleDef<'_>) {
     m.value(schema());
     m.provide::<Ctx>();
@@ -40,7 +38,9 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 }
 ```
 
-Subscriptions are built on juniper's `resolve_into_stream`, and a query or mutation sent to `subscribe` answers one response. No example in `examples/` uses juniper.
+Subscriptions are built on juniper's `resolve_into_stream`, and a query or mutation sent to `subscribe` answers one response. juniper reads no request extensions, and the adapter drops them. A mutation or subscription sent to a schema built with `EmptyMutation` or `EmptySubscription` is a `Validation` request error, `Schema is not configured for mutations.` for one.
+
+The adapter checks the request against the schema before it resolves the context, through juniper items that carry no semver promise. The workspace therefore pins juniper to an exact version, and an application using this crate takes that version.
 
 ## Where the two disagree
 
@@ -51,8 +51,16 @@ A required variable that is absent or `null` is a request error in both engines,
 
 A client that branches on a request error sees the fault from juniper only. The difference is async-graphql's, and the adapter does not close it.
 
-How a request error is classified for the HTTP status also differs in detail. async-graphql's adapter names `Syntax`, `Operation`, `Coercion` and `Validation`. juniper's maps parse errors to `Syntax`, validation errors to `Validation` and the operation errors to `Operation`, and reports a missing required variable as `Validation` because juniper raises it as one. The HTTP binding answers 422 for `Validation` and `Coercion` alike.
+How a request error is classified for the HTTP status also differs in detail. async-graphql's adapter names `Syntax`, `Operation`, `Coercion` and `Validation`, and a document that fails both validation and operation selection answers the selection error under `Operation`. juniper's maps parse errors to `Syntax`, validation errors to `Validation` and the operation errors to `Operation`, and reports a missing required variable as `Validation` because juniper raises it as one. The HTTP binding answers 422 for `Validation` and `Coercion` alike.
 
 ## A context that fails to build
 
-Neither adapter declares the context as a dependency, because declaring it would make the engine itself execution-scoped. The binding is read at each call. A context that is not bound fails each call with a request error and an `error` log line, and the HTTP binding answers 500.
+Neither adapter declares the context as a dependency, because declaring it would make the engine itself execution-scoped. The binding is read at each call. A context that is not bound, or whose construction fails, fails each call that reaches it with `Outcome::Failed` and an `error` log line, and the HTTP binding answers 500.
+
+A request the document itself refuses is answered as a request error before the context is resolved, so a broken context does not hide it:
+
+- Both adapters: a document that does not parse, an operation name that selects no operation, and a required variable that is not supplied.
+- async-graphql also: an extension that is not a GraphQL value.
+- juniper also: a document failing validation, a variable of the wrong type, variables that are not a GraphQL value (`Coercion`), a subscription sent to `execute` (`Operation`) and an operation the schema has no root type for.
+
+async-graphql validates a document only inside the schema's own `execute`, which takes the request with the context already in its data. A document the schema refuses, an unknown field for one, is therefore reached only once the context is built, and with a context that cannot be built it answers `Failed`.

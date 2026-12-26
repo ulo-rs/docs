@@ -5,7 +5,7 @@ import { LogoRevealHero } from "@/components/brand/logo-reveal-hero";
 
 const DECLARE = `#[injectable]
 pub struct Notes {
-    #[injectable(default)]
+    #[construct(default)]
     all: Mutex<Vec<Note>>,
 }
 
@@ -193,7 +193,7 @@ export default function Home() {
             Coming from NestJS
           </Link>
           <code className="rounded-lg border bg-fd-card px-3 py-2 font-mono text-sm text-fd-muted-foreground">
-            {'ulo = "=0.1.0-alpha.3"'}
+            {'ulo = "=0.1.0-alpha.4"'}
           </code>
         </div>
       </section>

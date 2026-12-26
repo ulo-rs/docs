@@ -10,14 +10,14 @@ The `ulo-cli` crate builds the `ulo` binary. It needs Rust 1.88 or later.
 Install from crates.io. The release is a pre-release, so cargo needs the version named:
 
 ```bash
-cargo install ulo-cli --version 0.1.0-alpha.3
+cargo install ulo-cli --version 0.1.0-alpha.4
 ```
 
 Verify the installation:
 
 ```bash
 ulo --version
-# ulo 0.1.0-alpha.3
+# ulo 0.1.0-alpha.4
 ```
 
 ## Without `ulo dev`
@@ -25,7 +25,7 @@ ulo --version
 `ulo dev` is built only with the `dev` cargo feature, on by default. The feature adds the file-watcher dependencies (`watchexec` and its filterers) and, on Unix, `command-fds` for passing the held socket. A scaffolding-only install leaves them out and builds faster:
 
 ```bash
-cargo install ulo-cli --version 0.1.0-alpha.3 --no-default-features
+cargo install ulo-cli --version 0.1.0-alpha.4 --no-default-features
 ```
 
 Without the feature the binary has `ulo new` and `ulo generate`.

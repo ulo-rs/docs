@@ -7,8 +7,6 @@
     "limits",
     "cors",
     "logging",
-    "bind-targets",
-    "graceful-shutdown",
     "health"
   ]
 }

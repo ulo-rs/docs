@@ -1,42 +1,54 @@
 ---
 title: Introduction
-description: What Ulo is made of, how an application starts, and which pages to read in which order.
+description: What an Ulo application is made of, a first listing, and which pages to read in which order.
 ---
 
-An Ulo application is a tree of modules. A module binds providers (services the container builds), controllers (structs whose methods answer requests, messages or calls) and the other modules it imports. Handlers name what they need in their signature, and the container supplies it.
+Ulo is a Rust framework for server applications. An application is a tree of modules. Handlers are methods on plain structs, and the container supplies what each one names in its signature.
 
-Three choices are made in `main`, outside the module tree:
+A complete application that answers `GET /`:
 
-| Choice | Crate | Decides |
-| --- | --- | --- |
-| Runtime | `ulo-runtime-tokio` or `ulo-runtime-smol` | Where tasks run and what the clock is |
-| Server | `ulo-http-hyper`, `ulo-rpc-nats`, `ulo-grpc`, ... | Which protocol the application speaks, and on which socket |
-| Listener | `ulo-listener-tokio` or `ulo-listener-smol` | Which sockets the hyper-based servers accept on. `ulo-http-hyper`'s default `tokio` feature picks the tokio listener. Without the feature, the server is written `ServerOn<L>` over the listener chosen |
+```rust title="src/main.rs"
+use ulo::{controller, handlers, module};
+use ulo_http_hyper::Server;
 
-An application module does not name any of them, so the same module runs under a test, on tokio or on smol.
+#[controller]
+pub struct HelloController;
 
-## The five phases
+#[handlers]
+impl HelloController {
+    #[ulo_http::get("/")]
+    fn hello(&self) -> &'static str {
+        "Hello, ulo!"
+    }
+}
 
-`main` starts an application in phases, each a method on the value the previous one returned:
+#[module(controllers = [HelloController])]
+pub struct AppModule;
 
-```text
-App::builder(AppModule) -> .runtime(..) -> .wire()? -> .connect().await? -> .bind(server) -> .listen().await? -> .serve(signal).await?
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(AppModule, Server::new("127.0.0.1:3000"))?;
+    Ok(())
+}
 ```
 
-| Phase | What happens | What can fail |
-| --- | --- | --- |
-| `wire` | Checks the whole module graph: visibility, scopes, cycles, duplicates. No instance is built and no I/O happens. | Every wiring problem, reported together |
-| `connect` | Builds the singletons (one instance per application; see [Scopes](/docs/core-concepts/scopes)), runs readiness checks and the init and bootstrap hooks | A provider that fails to build, a hook that errors |
-| `bind` | Registers a server for the application to serve on | |
-| `listen` | Prepares every server, then acquires the sockets | Every server's configuration problem together, then port conflicts |
-| `serve` | Runs until the signal future resolves or `close` is called, then drains | |
+Five words carry the rest of the documentation:
 
-A job or a command stops after `connect`, runs work with `execute`, and calls `close`. Example `12-standalone` shows this; see [Standalone executions](/docs/core-concepts/standalone-executions).
+- **Module**: a unit that lists the providers and controllers it binds, the modules it imports and the bindings it exports.
+- **Provider**: a service the container builds once and shares, declared with `#[injectable]` and read as `Dep<T>`.
+- **Controller**: a struct whose methods answer requests, messages or calls.
+- **Handler**: one method of a controller, marked with its transport and route.
+- **Container**: the store that builds providers and controllers in dependency order and hands each one to what asks for it.
+
+`main` picks the runtime and the server; [Choosing Crates](/docs/getting-started/choosing-crates) lists them. `run` checks the module graph, builds the services, opens the sockets and serves. [Application Phases](/docs/core-concepts/application-phases) describes each step and what can fail in it.
 
 ## Where to read next
 
-1. [Installation](/docs/getting-started/installation): dependency lines, Rust versions.
-2. [Quick Start](/docs/getting-started/quick-start): a running route.
-3. [Project Structure](/docs/getting-started/project-structure): what `ulo new` writes.
-4. [Development Workflow](/docs/getting-started/development-workflow): `ulo dev`.
-5. [Coming from NestJS](/docs/coming-from-nestjs), if the model is familiar.
+1. [Quick Start](/docs/getting-started/quick-start): the listing above, run, then a service and typed requests.
+2. [Controllers and Routing](/docs/getting-started/controllers-and-routing): a complete CRUD controller and the routing rules.
+3. [Installation](/docs/getting-started/installation) and [Choosing Crates](/docs/getting-started/choosing-crates): dependency lines and which crates an application needs.
+4. [Project Structure](/docs/getting-started/project-structure) and [Development Workflow](/docs/getting-started/development-workflow): what `ulo new` writes and `ulo dev`.
+5. [Core Concepts](/docs/core-concepts): providers, modules and scopes.
+6. [Request Lifecycle](/docs/request-lifecycle) and [Extractors](/docs/extractors), then [Authentication](/docs/request-lifecycle/authentication) as a worked example.
+7. [Testing](/docs/testing), [Production](/docs/deployment/production) and [Troubleshooting](/docs/troubleshooting).
+
+To judge whether Ulo fits a project, read [When to Use Ulo](/docs/when-to-use-ulo) and [Status and Stability](/docs/status). [Coming from NestJS](/docs/coming-from-nestjs) maps the model for readers who know it.

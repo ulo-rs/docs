@@ -5,24 +5,26 @@ description: Register a mockall mock in place of a trait binding with TestApp::o
 
 A handler that depends on `Dep<dyn Mailer>` should be tested without sending mail, and a test often needs to assert how the dependency was called. `mockall` generates the mock and its expectations, and `TestApp::override_value::<dyn Mailer>` binds it where the real implementation was bound.
 
-This recipe builds on `examples/13-testing`. It compiled and ran against `mockall` 0.15.0 with `ulo` `0.1.0-alpha.3`.
+The package is named `signup`: the code under test is its `src/lib.rs` and the tests are `tests/mocks.rs`.
+
+Tested with `ulo` 0.1.0-alpha.4 and `mockall` 0.15.0.
 
 ```toml
 [dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-http = "=0.1.0-alpha.3"
-ulo-http-hyper = "=0.1.0-alpha.3"
-ulo-runtime-tokio = "=0.1.0-alpha.3"
-ulo-transport = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [dev-dependencies]
 mockall = "0.15"
+reqwest = { version = "0.13", default-features = false }
 ```
 
 ## The code under test
 
-```rust
+```rust title="src/lib.rs"
 use ulo::{App, AppBuilder, Dep, controller, handlers, injectable, module};
 
 pub trait Mailer: Send + Sync {
@@ -63,15 +65,16 @@ The trait carries no `mockall` attribute. An integration test under `tests/` com
 
 ## The tests
 
-The test file starts the app on port 0 through the example support crate in the repository (`ex_support::listen` and `get`): any HTTP client does the same.
+The test file serves the app on port 0 with `ulo_runtime_tokio::testing::start`, which sets the runtime to `Tokio::current()` and returns a `ulo::testing::TestServer`. Any HTTP client calls it.
 
-```rust
+```rust title="tests/mocks.rs"
 use std::sync::Arc;
 
-use ex_support::{get, listen};
-use r3::mocks::{AppModule, Mailer};
+use signup::{AppModule, Mailer};
 use ulo::{StartupError, TestApp, WiringError};
+use ulo_http_hyper::Server;
 use ulo_runtime_tokio::Tokio;
+use ulo_runtime_tokio::testing::start;
 
 mockall::mock! {
     pub FakeMailer {}
@@ -85,15 +88,11 @@ mockall::mock! {
 async fn the_mock_answers_and_its_expectation_holds() {
     let mut mailer = MockFakeMailer::new();
     mailer.expect_send().withf(|to| to == "ada").times(1).returning(|to| format!("mock to {to}"));
-    let app = TestApp::of(AppModule)
-        .runtime(Tokio::current())
-        .override_value::<dyn Mailer>(Arc::new(mailer))
-        .connect()
-        .await
-        .unwrap();
-    let server = listen(app).await;
-    assert_eq!(get(server.addr, "/signup").await.body, "mock to ada");
-    server.stop().await.unwrap();
+    let app = TestApp::of(AppModule).override_value::<dyn Mailer>(Arc::new(mailer));
+    let server = start(app, Server::new("127.0.0.1:0")).await.unwrap();
+    let body = reqwest::get(server.url("/signup")).await.unwrap().text().await.unwrap();
+    assert_eq!(body, "mock to ada");
+    server.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -129,12 +128,13 @@ async fn an_unmet_expectation_panics_once_the_app_has_dropped_the_mock() {
 - `mock!` writes `MockFakeMailer` with an `expect_send()` method for `send`. The struct is named `FakeMailer` inside the macro because `Mailer` is the trait's name.
 - `override_value::<dyn Mailer>(Arc::new(mailer))` replaces the binding of `dyn Mailer`. The key is the trait object, the same key `SmtpMailer as dyn Mailer` registered, so `Dep<dyn Mailer>` in `SignupController` receives the mock.
 - `withf` and `times(1)` set what the mock accepts and how often. `returning` supplies the answer.
-- `connect()` on the `TestApp` gives an `App<Connected>`, and `listen` binds it to an HTTP server on port 0.
+- `start` accepts a `TestApp` whose last call was `override_value`. The override stays unscoped and must match exactly one binding when the app is wired. `.in_module::<M>()` or `.everywhere()` names where it applies.
+- `start(app, Server::new("127.0.0.1:0"))` wires and connects the `TestApp`, binds the server on port 0 and serves it in a task. `url(path)` builds a URL on the bound address and `close()` shuts the app down.
 
 ## Failure modes
 
 - An override whose key nothing binds fails `wire()` with `WiringError::OverrideUnmatched`. Overriding `MockFakeMailer` as a concrete type is the common slip, since the binding is `dyn Mailer`. The message reads: override of `MockFakeMailer` matches no binding.
-- Expectations are checked when the mock drops, and the container holds the only `Arc`. The third test closes the app and the `times(1)` that no call satisfied panics with "called 0 time(s) which is fewer than expected 1". A test that never closes or drops the app never checks its expectations, so end each such test with `server.stop()` or `app.close(..)`.
+- Expectations are checked when the mock drops, and the container holds the only `Arc`. The third test closes the app and the `times(1)` that no call satisfied panics with "called 0 time(s) which is fewer than expected 1". A test that never closes or drops the app never checks its expectations, so end each such test with `server.close()` or `app.close(..)`.
 - Two modules binding the same key make an unscoped override ambiguous. Scope it with `.in_module::<M>()`; the testing page lists the forms.
 
 ## Reference
@@ -142,3 +142,5 @@ async fn an_unmet_expectation_panics_once_the_app_has_dropped_the_mock() {
 - [TestApp](/docs/testing/test-app): `override_value`, `override_factory`, module scoping and replacement.
 - [Providers](/docs/core-concepts/providers): binding a type as a trait.
 - [Traits and qualifiers](/docs/core-concepts/traits-and-qualifiers): `dyn` bindings and what keys them.
+
+Related example: [`13-testing`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/13-testing).

@@ -28,12 +28,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-This is `main` in `examples/02-providers`. Every example that serves HTTP has the same one.
+This is the startup chain written out so each phase is visible. `ex_02_providers` is the name of the application's library crate, and its `builder()` returns `App::builder(AppModule)`. [One call: `run`](#one-call-run) performs the same chain with no builder setting changed.
 
 | Call | Type returned | Does | Fails with |
 | --- | --- | --- | --- |
 | `App::builder(root)` | `AppBuilder` | Names the root module. | |
 | `.runtime(r)` / `.timer(t)` and the timeout knobs | `AppBuilder` | Sets the clock and executor. | |
+| `.unserved::<T>()` | `AppBuilder` | Names a transport this binary serves no server for. | |
 | `.wire()` | `App<Wired>` | Builds the graph and validates all of it. No instances, no I/O. | `StartupError::Wiring` |
 | `.connect().await` | `App<Connected>` | Builds singletons, runs readiness checks and hooks. | `StartupError::Connect` |
 | `.bind(server)` | `App<Connected>` | Queues a transport. | |
@@ -44,7 +45,7 @@ This is `main` in `examples/02-providers`. Every example that serves HTTP has th
 
 `.runtime(Tokio::current())` supplies the executor and the clock. A clock is a `Timer`. Every wait the core performs is timed by it: construction bounds, hook bounds, readiness backoff, the drain and the shutdown cap. A binding that is read as `Dep<dyn Timer>` or `Dep<dyn Runtime>` gets the same objects, so a service that needs the time reads the app's clock and a test can replace it.
 
-`.timer(t)` sets the clock alone, and is enough for an application that binds no transport. `.runtime(r)` sets both. Each call overrides only what it sets, in order, so `.runtime(r).timer(t)` is `r`'s spawning with `t`'s clock.
+`.timer(t)` sets the clock alone, and is enough for an application that binds no transport. `.runtime(r)` sets both. An explicit `.timer(t)` wins the clock in either order: `.runtime(r).timer(t)` and `.timer(t).runtime(r)` both spawn on `r` and time with `t`, and `Dep<dyn Runtime>` then sleeps and reads the time on `t`. `.runtime(r)` supplies the clock only when no timer was given, and of several `.timer(..)` calls the last wins.
 
 | Knob | Default | Bounds |
 | --- | --- | --- |
@@ -67,27 +68,100 @@ All four are timed by the `Timer`. A knob set on a builder with no timer, or any
 
 The order is stable: among bindings whose dependencies are done, the one with the smallest (module position, declaration position) goes next. Two bindings with no edge between them run in the same order every time.
 
-The first failure stops the walk and `connect()` returns `StartupError::Connect(ConnectError)`. It carries one of:
+The first failure stops the walk and `connect()` returns `StartupError::Connect { error, teardown }`. `error` is a boxed `ConnectError`, one of:
 
 - `Construct { key, module, reason }`: a constructor or factory returned `Err`, panicked or timed out.
 - `Readiness { key, module, attempts, reason }`: a readiness check never passed.
 - `Hook { hook, key, reason }`: an init or bootstrap hook failed.
+- `TraceSource { module, error }`: under `TraceMode::On`, the root module's `dyn TraceSource` could not be read for a reason other than its construction, such as two exports answering it. A source whose construction fails is `Construct`.
 
-`reason` is a `FailureReason`: `Errored` with your error, `Panicked` with the message, or `TimedOut` with the duration and which limit fired. After a failed connect the app is dropped. The singletons built so far run no destroy or shutdown hook, and their resources release as the instances drop.
+`reason` is a `FailureReason`: `Errored` with your error, `Panicked` with the message, or `TimedOut` with the duration and which limit fired. A pattern binds `error` and matches through the box, as `match &**error`, since stable Rust has no pattern through a `Box`, and writes `..` after the fields it names, because each variant is `#[non_exhaustive]`.
+
+After a failed connect the app is dropped, and first the `OnModuleDestroy` hooks run for every binding and module that had initialized, in the reverse of their startup order, each under its bound and all under `shutdown_timeout`. A hook that fails is recorded in `teardown`, beside the original `error`. No before-shutdown or shutdown hook runs. See [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks#a-failed-start).
 
 ## Bind, listen and serve
 
 `bind(server)` queues a transport. Pass several: `Server` for HTTP, and servers from the RPC, WebSocket and gRPC crates. `listen()` then:
 
-1. Refuses an application with no `Runtime` before anything else, as `StartupError::Bind` whose `source` is `RuntimeMissing { transport }`. A runtime is also a timer, so an app given `.timer(..)` alone is refused. A served app with no clock would run a zero-length drain and cut every in-flight request at shutdown.
-2. Calls `prepare` on every server: route tables, duplicate-route checks, TLS loading and similar. Every failure from every server is collected into `StartupError::Configure`, so a configuration error is reported before a port conflict. A `prepare` that panics is reported as that server's entry.
-3. Opens the sockets, in the order queued. If one fails, those already open are closed before the error returns, as `StartupError::Bind`.
+1. Refuses an application with no `Runtime` before anything else, as `StartupError::Bind` whose `source` is `RuntimeMissing`, naming every queued server's transport: the first in `transport`, the rest in `others`. A runtime is also a timer, so an app given `.timer(..)` alone is refused. A served app with no clock would run a zero-length drain and cut every in-flight request at shutdown.
+2. Calls `prepare` on every server: route tables, duplicate-route checks, TLS loading and similar. Every failure from every server is collected into `StartupError::Configure`, so a configuration error is reported before a port conflict. A `prepare` that panics is reported as that server's entry. A controller or gateway whose transport has no server bound is refused as an entry too, naming the controller, its module and the missing server, since its handlers would never run. `AppBuilder::unserved::<T>()` passes a transport's controllers for a binary that serves none of it, as when one set of modules is shared by an HTTP API and an RPC worker.
+3. Opens the sockets, in the order queued. If one fails, or panics, those already open are closed before the error returns, as `StartupError::Bind`. A `bind` that panics is reported with the panic's message as its `source`.
+
+A `listen()` that fails at any step undoes `connect`. The `OnModuleDestroy` hooks run for every binding and module that had initialized, in the order shutdown runs them, each under its bound and all under a `shutdown_timeout` cap that starts with the clean-up. Each close of an already-bound server is bounded by that cap, or by `hook_timeout` when `shutdown_timeout` is unset. A hook or close that fails, panics or overruns is recorded in the `teardown` field of `StartupError::Bind`, or in `ConfigureErrors::teardown()`. No before-shutdown or shutdown hook runs, since the app never served.
 
 `app.addresses()` lists what each server bound. A server given port 0 reports the port the OS chose. `app.handle()` returns an `AppHandle`, a `Clone + Send + Sync` view that outlives `serve`.
 
 `serve(signal)` takes the app by value and runs until the signal future resolves, `handle.close(..)` is called, or one transport's serve loop ends while the app is running. It returns the [`Shutdown` report](/docs/core-concepts/shutdown).
 
-`shutdown_signal()` in `ulo-runtime-tokio` resolves with a `Signal` named after the signal received: `SIGINT` or `SIGTERM` on Unix, and Ctrl-C or Ctrl-Close on Windows (`"SIGTERM"`, `"SIGINT"`, `"CTRL_C"`, `"CTRL_CLOSE"`). The framework installs no signal handler of its own. Passing this future is how a process wires them.
+`shutdown_signal()` in `ulo-runtime-tokio` resolves with a `Signal` named after the first signal received: `SIGINT` or `SIGTERM` on Unix, and Ctrl-C or Ctrl-Close on Windows (`"SIGTERM"`, `"SIGINT"`, `"CTRL_C"`, `"CTRL_CLOSE"`). `ulo-runtime-smol` has one of the same name. The framework installs no signal handler of its own. Passing this future is how a process wires them.
+
+## One call: `run`
+
+`ulo_runtime_tokio::run(root, servers)` and `ulo_runtime_smol::run(root, servers)` perform the whole chain for a `main` that sets no builder knob. `servers` is one `Server` or a tuple of two to eight, bound in the order written. They return `Result<Shutdown, RunError>`, where `RunError::Startup` holds the `StartupError` of a start that served nothing and `RunError::Shutdown` the failures of a shutdown that finished. `RunError::Runtime` is a runtime that could not be started, with nothing wired. On tokio, a signal listener that could not be started is `RunError::Signals`; smol reports it as `Runtime`.
+
+```rust
+use ulo_http_hyper::Server;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(ex_01_hello::AppModule, Server::new("127.0.0.1:3000"))?;
+    Ok(())
+}
+```
+
+`ex_01_hello` is the application's library crate. `run` logs each address it listens on at `info` as `ulo.transport` and `address`, and writes `listening on <address> (<transport>)` to stderr, one line per address, when no `tracing` subscriber is set. Signals and the second-signal exit are described in [Shutdown](/docs/core-concepts/shutdown#run-and-a-second-signal).
+
+## The phases `run` performs
+
+`run` is the startup chain with no setting changed. An application that sets a builder option (`drain_timeout`, `shutdown_timeout`, `unserved`, a test clock), reads the application between two phases, ends on a future of its own or configures its runtime writes the chain itself. This needs `tokio` with the `macros` and `rt-multi-thread` features in `Cargo.toml`:
+
+```rust
+use ulo::App;
+use ulo_http_hyper::Server;
+use ulo_runtime_tokio::{Tokio, shutdown_signal};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app = App::builder(AppModule)
+        .runtime(Tokio::current())
+        .wire()?
+        .connect()
+        .await?
+        .bind(Server::new("127.0.0.1:3000"))
+        .listen()
+        .await?;
+    for bound in app.addresses() {
+        println!("listening on http://{}", bound.addr);
+    }
+    app.serve(shutdown_signal()).await?;
+    Ok(())
+}
+```
+
+`wire()` checks the module graph and reports every problem at once. `connect()` builds the providers and runs their hooks. `bind(..)` registers a server, `listen()` acquires its sockets, and `serve(..)` runs until the signal future resolves. `app.addresses()` returns the addresses bound. `run` panics when it is called inside a tokio runtime, so a `main` written this way is `#[tokio::main]` and does not call `run`.
+
+## Addresses
+
+A server is given where to listen when it is built. Text, a `SocketAddr` or an `Endpoint` all convert into the argument:
+
+```rust
+use ulo_http_hyper::Server;
+use ulo_net::Endpoint;
+
+Server::new("127.0.0.1:3000")                    // an address the app binds itself
+Server::new("127.0.0.1:0")                       // port 0: the OS picks, `app.addresses()` reports it
+Server::new(Endpoint::inherited_index(0))        // the first socket a supervisor handed over
+Server::new(Endpoint::inherited("web"))          // the socket named `web` in LISTEN_FDNAMES
+```
+
+`Server` is `ulo_http_hyper::Server`. Text is parsed when the server prepares, so `main` writes no `?` on an endpoint and one startup reports every configuration failure together. `listen()` binds every server, and `app.addresses()` returns one entry per server with the transport's name, so a port-0 server reports the port the OS chose:
+
+```rust
+for bound in app.addresses() {
+    println!("listening on http://{}", bound.addr);
+}
+```
+
+An inherited endpoint adopts a socket a supervisor opened; see [Socket activation](/docs/deployment/socket-activation). Handing in an already bound `std::net::TcpListener` without the environment protocol has no public path: no server constructor takes one. TLS is configured on the server: see [HTTP Servers](/docs/http-adapters).
 
 ## An application with no server
 
@@ -96,8 +170,3 @@ A job or a command stops after `connect()`, uses `get` or `execute`, and calls `
 ## Phases of a running app
 
 `handle.phase()` reports `Phase::Running`, `Stopping`, `Draining`, `Destroying` or `Closed`. The shutdown page lists what each permits.
-
-## Where the phases are tested
-
-- `examples/02-providers/tests/binary.rs` runs the compiled binary on a free port and ends it with SIGTERM.
-- `crates/ulo/tests/phases.rs` and `startup_errors.rs` cover the typestates and the startup errors.

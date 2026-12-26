@@ -5,7 +5,7 @@ description: Server-side sessions from tower-sessions, read in a handler as Ext<
 
 A cookie-keyed server-side session store for HTTP routes. `SessionManagerLayer` loads the session for each request and puts a `Session` in the request's extensions. `.adopt::<Session>()` copies it into the execution, where a handler, guard or execution-scoped service reads it as `Ext<Session>`.
 
-The recipe builds on `examples/17-http-pre-dispatch`. It compiled and ran on port 0 against `tower-sessions` 0.15.0 with its in-memory store, and `tower` 0.5.3.
+Tested with `ulo` 0.1.0-alpha.4 and `tower-sessions` 0.15.0.
 
 ```toml
 tower-sessions = "0.15"
@@ -55,11 +55,11 @@ pub fn builder() -> AppBuilder {
 
 ## What each seam does
 
-`SessionManagerLayer::new(store)` is a `tower::Layer`. It reads the session id cookie, loads the session from `store`, makes a `Session` handle available to inner services and writes the cookie back on the way out. `with_secure(false)` allows the cookie over plain HTTP for local use. The default is `true`, and the cookie carries `HttpOnly` and `SameSite=Strict` by default (read in the source; the observed cookie has both).
+`SessionManagerLayer::new(store)` is a `tower::Layer`. It reads the session id cookie, loads the session from `store`, makes a `Session` handle available to inner services and writes the cookie back on the way out. `with_secure(false)` allows the cookie over plain HTTP for local use. The default is `true`, and the cookie carries `HttpOnly` and `SameSite=Strict` by default, as the cookie in the table shows.
 
 `.adopt::<Session>()` is an entry written after the layer, at its place in declaration order. It copies the `Session` the layer put into the request's `http::Extensions` into the execution. `Session` is `Clone` and cheap to clone, which `adopt` requires.
 
-Observed with `curl -c jar -b jar` against `GET /visits`:
+With `curl -c jar -b jar` against `GET /visits`:
 
 | Request | Answer |
 |---------|--------|
@@ -70,13 +70,13 @@ Observed with `curl -c jar -b jar` against `GET /visits`:
 
 ## Failure modes
 
-**Omitting `.adopt::<Session>()` fails per request, not at startup.** With the entry removed, every `GET /visits` answered `500` with `internal error`: the `Ext<Session>` lookup finds nothing in the execution, which is `LookupError::NotFound`. The server started and bound normally. A handler that reads the session as `Host<Session>` reads the request's extensions directly (from the `Host` documentation, not run).
+**Omitting `.adopt::<Session>()` fails per request, not at startup.** With the entry removed, every `GET /visits` answered `500` with `internal error`: the `Ext<Session>` lookup finds nothing in the execution, which is `LookupError::NotFound`. The framework logs the miss at `warn` the first time for each handler and parameter, and at `debug` after. The server started and bound normally.
 
-**The in-memory store forgets on restart and is per process.** `MemoryStore` is for development and tests, and a second instance behind a balancer does not share it. Other stores implement the `SessionStore` trait and plug into `SessionManagerLayer::new` unchanged (read in the `tower-sessions` source, not run).
+**The in-memory store forgets on restart and is per process.** `MemoryStore` is for development and tests, and a second instance behind a balancer does not share it. Other stores implement the `SessionStore` trait.
 
 **Session methods are async and fallible.** `get` and `insert` return `Result`, so the handler returns `Result<_, BoxError>` and `?` carries a store failure to the error chain.
 
-**The cookie is set on every response.** The observed replies each carried `set-cookie`, including the ones that renewed an existing session.
+**The cookie is written when the session changes.** Every `/visits` reply carries `set-cookie` because the handler inserts on each call. A handler that only reads the session answers without one.
 
 **A session is not a login.** The recipe stores a counter. Authentication belongs in a [guard](/docs/request-lifecycle/guards) that reads `Ext<Session>`, which is what `adopt` makes possible.
 
@@ -85,3 +85,5 @@ Observed with `curl -c jar -b jar` against `GET /visits`:
 - [Middleware](/docs/request-lifecycle/middleware): `layer`, `adopt` and `Host<T>`.
 - [Core types](/docs/api-reference/core-types): `Ext<T>` and the execution's extensions.
 - [Guards](/docs/request-lifecycle/guards): where a session check belongs.
+
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).

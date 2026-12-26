@@ -5,11 +5,11 @@ description: Many<dyn T> gathers every contribution to a key, and Option<Dep<T>>
 
 `Many<dyn T>` gathers every contribution to a key, and a service reads every plugin without knowing which modules provide them. `Option<Dep<T>>` reads a dependency the application may leave out.
 
-This page follows `examples/04-collections-and-optional`.
-
 ## Contributing to a collection
 
 `into dyn Plugin: [..]` in a `providers` list contributes to the collection under `dyn Plugin`. A module contributes without knowing what else does. A consumer reads the whole collection as `Many<dyn Plugin>`.
+
+An `into` item that names a type the same `providers` list binds unqualified, `Type` or `Type as dyn K`, contributes that binding's instance, in that binding's scope, and its hooks run once. Any other type is contributed as a binding of its own, and its hooks run on it. The two are matched as spelled, so `Alpha` and `crate::Alpha` are two types here.
 
 ```rust
 #[injectable]
@@ -37,7 +37,7 @@ Collections are the exception to module visibility. `Many<T>` gathers contributi
 
 ### Order
 
-The order is one rule for every reader. It is depth-first post-order over imports from the root, imports in the order written, then declaration order inside a module. A module's contributions follow those of everything it imports. For the example the order is `extra, metrics, tracing`, and the test shows that rewriting the module's own list changes it:
+The order is one rule for every reader. It is depth-first post-order over imports from the root, imports in the order written, then declaration order inside a module. A module's contributions follow those of everything it imports. For the listing above the order is `extra, metrics, tracing`. Reordering the module's own list changes it:
 
 ```rust
 #[module(
@@ -60,7 +60,7 @@ A binding of `T` as a single instance and a contribution to `T` cannot share a k
 
 `Option<Dep<T>>` is `None` exactly when `T` would have failed with `LookupError::NotFound`: no module binds the key, or an extension was never written, or an input was not seeded. Every other error still propagates: a construction failure, an ambiguous key, an `ExecutionRequired`.
 
-In the example nothing binds `AuditLog` or `Mailer`, so both reads are `None`. The test then binds them and both become `Some`:
+In the first listing nothing binds `AuditLog` or `Mailer`, so both reads are `None`. With both bound, as in `AuditedModule`, both are `Some`:
 
 ```rust
 assert_eq!(get(server.addr, "/optional").await.body, "audit=false mailer=false");
@@ -69,11 +69,3 @@ assert_eq!(get(server.addr, "/optional").await.body, "audit=true mailer=true");
 ```
 
 `Option` wraps any injection point, so `Option<Ext<T>>` and `Option<Dep<RequestHead>>` work the same way. The second is how a provider shared across transports reads an input that only some of them seed.
-
-## Running the example
-
-```
-cargo run -p ex-04-collections-and-optional
-```
-
-`GET /plugins` answers `extra,metrics,tracing`.

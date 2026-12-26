@@ -5,11 +5,11 @@ description: The pre-dispatch stage on HTTP, where CORS, tower layers and path-s
 
 Middleware is the one role that runs before the handler is chosen. It takes the whole HTTP request and either passes it on or answers it. Anything that needs a route, a context or a typed error belongs in a [guard](/docs/request-lifecycle/guards) or an [interceptor](/docs/request-lifecycle/interceptors) instead.
 
-Middleware is HTTP-specific, and gRPC has a stage of the same shape (`PreDispatch<Grpc>`). The example for this page is `examples/17-http-pre-dispatch`.
+Middleware is HTTP-specific, and gRPC has a stage of the same shape (`PreDispatch<Grpc>`).
 
 ## Writing a middleware
 
-A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`. `Hits` below is the example's own request counter.
+A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`. `Hits` below is the application's own request counter.
 
 ```rust
 use std::sync::atomic::Ordering;
@@ -84,14 +84,14 @@ A scope is a route pattern whose last segment may be `*` or `{*name}`, matching 
 
 The server refuses to start when a scope shares no path with any route: `["/admin/*", "/typo"]` fails for `/typo`. An empty pattern list is refused too.
 
-In the example, `/admin/panel` runs the entry and `/admin/health` skips it. `tests/pre_dispatch.rs` asserts that neither the excluded route nor a route outside `/admin/*` increments the counter.
+With the `ApiKey` entry above, `/admin/panel` runs the entry and `/admin/health` skips it. Neither the excluded route nor a route outside `/admin/*` increments the counter.
 
 ### Two sub-steps
 
 The stage runs in two sub-steps because a path rewrite has to happen before routing, while a scoped entry's failure goes to the matched handler's error tiers.
 
-1. Unscoped entries run first. They can rewrite the path with `req.set_path(..)`, they see misses, and they can answer without calling `next`, which is how a CORS preflight is answered.
-2. The route is matched. Entries whose scope matches the path run next, and a request no route matches runs them too, before its 404 or 405.
+1. Unscoped entries run first. They can rewrite the path with `req.set_path(..)`, and routing reads the rewritten path. The head a handler and the guards see, `HttpCx::head()` and the seeded `Dep<RequestHead>`, carries that rewritten path too. The target as the app received it, before any rewrite, is `HttpCx::received_uri()` or `RequestHead::received_uri()`. They see misses, and they can answer without calling `next`, which is how a CORS preflight is answered.
+2. The route is matched. Entries whose scope matches the path run next, and a request no route matches runs them too, before its 404, 405 or 501.
 
 An unscoped entry's failure reaches only the global error handlers. A scoped entry's failure reaches the matched handler's tiers first.
 
@@ -108,7 +108,7 @@ pub fn served_by() -> tower::util::MapResponseLayer<fn(Response) -> Response> {
 }
 ```
 
-In the example this layer stamps every answer, a 401 refusal, a 404 and a CORS preflight included.
+This layer stamps every answer, a 401 refusal, a 404 and a CORS preflight included.
 
 Two limits come with tower:
 
@@ -147,7 +147,7 @@ fn tenant_or_none(&self, tenant: Option<Host<Tenant>>) -> String {
 
 A request without the header is a 500 for `Host<Tenant>`, because the missing value is a deployment fault and the type stays server-side. `Option<Host<Tenant>>` reads `None` instead.
 
-`.adopt::<T>()` copies a value from the request's extensions into the execution at its place in the declaration order, so downstream code reads it as `Ext<T>`. It adds an entry and does not insert anything itself.
+`.adopt::<T>()` copies a value from the request's extensions into the execution at its place in the declaration order, so downstream code reads it as `Ext<T>`. It adds an entry and does not insert anything itself. A handler parameter or dependency that reads an `Ext<T>` nothing wrote answers 500, a fault in the server rather than in the request. The miss is logged at `warn` the first time for each handler, module and parameter type, and at `debug` after.
 
 ## CORS
 

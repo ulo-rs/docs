@@ -3,35 +3,61 @@ title: RPC controllers
 description: Messages that answer their caller, events that answer nobody, payload extraction, error kinds and guards.
 ---
 
-An RPC controller is a struct marked `#[controller]` whose methods carry `#[ulo_rpc::message("pattern")]` or `#[ulo_rpc::event("pattern")]`, inside an impl marked `#[handlers]`. The example below is `examples/25-rpc-basics`.
+An RPC controller is a struct marked `#[controller]` whose methods carry `#[ulo_rpc::message("pattern")]` or `#[ulo_rpc::event("pattern")]`, inside an impl marked `#[handlers]`. The controller goes in `controllers`, its dependencies and guards in `providers`.
 
-```rust title="src/lib.rs"
-use ulo::{Dep, controller, handlers, module};
-use ulo_rpc::Payload;
+This page adds to the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). It adds a guarded handler, and the sections after it state the rules for messages, events, parameters and errors.
 
-#[controller]
-pub struct Calculator {
-    journal: Dep<Journal>,
+## A guarded handler
+
+A guard that admits a call only when its `x-role` header names the role the handler declares. Create `src/roles.rs`:
+
+```rust title="src/roles.rs"
+use ulo::{BoxError, Guard, injectable};
+use ulo_rpc::{Rpc, RpcCx};
+
+/// Declared on a handler with `#[meta(..)]`.
+pub struct RequiresRole(pub &'static str);
+
+/// Admits a call whose `x-role` header names the role the handler declares. A handler declaring
+/// none is open.
+#[injectable]
+pub struct RoleGuard;
+
+impl Guard<Rpc> for RoleGuard {
+    async fn can_activate(&self, cx: &RpcCx) -> Result<bool, BoxError> {
+        let needed = cx.exec().handler().and_then(|handler| handler.meta::<RequiresRole>()).map(|role| role.0);
+        Ok(needed.is_none_or(|needed| cx.headers().get("x-role") == Some(needed)))
+    }
 }
+```
 
+In `src/lib.rs`, declare the module and re-export the two types after the imports:
+
+```rust
+mod roles;
+pub use roles::{RequiresRole, RoleGuard};
+```
+
+Add a method to `impl Journal`:
+
+```rust
+    pub fn clear(&self) -> usize {
+        std::mem::take(&mut *self.entries.lock().expect("the journal is not poisoned")).len()
+    }
+```
+
+Add the guard to the `#[handlers]` impl, add a `calc.clear` message that declares the role it needs, and list the guard under `providers`. `guards` and `meta` need no import inside a `#[handlers]` impl.
+
+```rust
 #[handlers]
 #[guards(RoleGuard)]
 impl Calculator {
-    #[ulo_rpc::message("calc.divide")]
-    async fn divide(&self, req: Payload<Divide>) -> Result<i64, CalcError> {
-        req.0.dividend.checked_div(req.0.divisor).ok_or(CalcError::DivideByZero)
-    }
+    // `divide` and `note` as before
 
     #[ulo_rpc::message("calc.clear")]
     #[meta(RequiresRole("admin"))]
     async fn clear(&self) -> usize {
         self.journal.clear()
-    }
-
-    #[ulo_rpc::event("calc.note")]
-    async fn note(&self, text: Payload<String>) -> Result<(), CalcError> {
-        self.journal.0.lock().expect("the journal is not poisoned").push(text.0);
-        Ok(())
     }
 }
 
@@ -39,7 +65,20 @@ impl Calculator {
 pub struct AppModule;
 ```
 
-The controller goes in `controllers`, its dependencies and guards in `providers`.
+In `src/bin/client.rs`, add these lines before `client.close()`:
+
+```rust
+    let refused = client.request::<_, usize>("calc.clear", &()).await;
+    if let Err(error) = refused {
+        println!("clear refused: {:?}", error.kind());
+    }
+    let cleared: usize = client.request("calc.clear", &()).header("x-role", "admin").await?;
+    println!("cleared {cleared}");
+```
+
+Restart the server and run the client again. The new lines print `clear refused: Forbidden`, then `cleared N`. `N` depends on timing: `emit` does not wait for its handler, so the count may miss the note just sent.
+
+`x-role` is a header the caller writes. It shows how a guard reads a call and is not authentication; see [Authorization](/docs/recipes/authorization) for that. A guard generic over the transport applies to HTTP routes and RPC messages alike; see [Request lifecycle](/docs/request-lifecycle).
 
 ## Messages and events
 
@@ -47,12 +86,12 @@ The controller goes in `controllers`, its dependencies and guards in `providers`
 | --- | --- | --- |
 | Caller | `request(..)`, `send_stream(..)`, `stream(..)`, `duplex(..)` | `emit(..)` |
 | Answers the caller | with the handler's value or its error | never |
-| Return type | a value, `()`, a stream, or a `Result` of any of those | `Result<(), E>` |
+| Return type | a value, `()`, a stream, or a `Result` of any of those | nothing, a value or a `Result`; never a stream |
 | Shapes | unary, streamed request, streamed reply, duplex | unary only |
 
 A handler with a stream return or an `Inbound<T>` parameter on an `#[event]` is refused: the stream return fails to compile, and a handler mounted by hand with a streamed shape is refused when the server prepares. The shape of a message handler comes from its signature; see [Streaming](/docs/microservices/streaming).
 
-An event's emitter does not wait for the handler. `emit(..)` completes when the link has published the event, and the handler commonly runs after the emitter has finished.
+An event's return value is discarded. An `Err` goes to the error handlers and is logged at `warn` when none recovers it. An event's emitter does not wait for the handler. `emit(..)` completes when the link has published the event, and the handler commonly runs after the emitter has finished.
 
 An event reaches one server instance by default. `#[ulo_rpc::event("pattern", every_instance)]` declares an event every instance receives, such as a cache invalidation or a configuration reload. TCP and UDP refuse that declaration when the server prepares, since the caller names one server. `every_instance` on a `#[message]` is a compile error, since a request reaches one instance and its caller takes one reply. Redis delivers every event to every instance, and a server logs a warning for the ones left at the default. See [Links](/docs/microservices/links).
 
@@ -73,38 +112,30 @@ Every parameter is extracted from the call, in any order:
 
 A handler that needs no payload takes none, as `clear` does above. `ExecutionRef` is how a handler reads its deadline and forwards it; see [Deadlines](/docs/microservices/deadlines).
 
-A payload that does not decode is answered `bad_request`. `Payload<Bytes>` carries raw bytes and needs a link configured with the CBOR codec; a JSON link refuses such a handler when the server prepares.
+A JSON payload that does not fit `T` is answered `unprocessable`, and one that is not JSON, or CBOR that does not decode as `T`, `bad_request`. `Payload<Bytes>` carries raw bytes and needs a link configured with the CBOR codec; a JSON link refuses such a handler when the server prepares, and so it refuses `Inbound<Bytes>` and a handler that declares a `Bytes` reply, bare or in a `Result` or a stream. A handler that declares no binary reply but answers a value writing raw bytes (`Some(Bytes)`, `BytesMut`, a struct holding `Bytes`) fails that call `internal` with the reason `binary_unsupported` on a JSON link, and a CBOR link carries it. An event's value is dropped unwritten and is not checked. `Option<Bytes>` and `Option<Payload<Bytes>>` parameters are refused on a JSON link as `Bytes` is.
 
 ## Errors
 
-A handler fails with any error implementing `Classify`, which requires `std::error::Error`. The derive names the error's kind, and the error also implements `Display` and `Error`, by hand or with `thiserror`:
+A handler fails with any error implementing `Classify`, which requires `std::error::Error`. The derive names the error's kind, and the error also implements `Display` and `Error`, by hand or with `thiserror`. `CalcError` in the overview is one:
 
 ```rust
-use ulo_rpc::Classify;
-
 #[derive(Debug, Classify)]
 pub enum CalcError {
     #[classify(unprocessable)]
     DivideByZero,
 }
-
-impl fmt::Display for CalcError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the divisor is zero")
-    }
-}
-
-impl std::error::Error for CalcError {}
 ```
 
-The caller receives the kind, the error's `Display` text as the message, and any `details` the error carries. From `examples/25-rpc-basics/tests/rpc.rs`:
+The caller receives the kind, the error's `Display` text as the message, and any `details` the error carries. The client in the overview reads them:
 
 ```rust
-let error = client.request::<_, i64>("calc.divide", &Divide { dividend: 1, divisor: 0 }).await.expect_err("refused");
+use ulo_rpc::ErrorKind;
+
+let error = client.request::<_, u64>("calc.divide", &Divide { dividend: 1, divisor: 0 }).await.expect_err("refused");
 assert_eq!((error.kind(), error.message()), (ErrorKind::Unprocessable, "the divisor is zero"));
 ```
 
-An error that is not `Classify` and is not recognised by the framework is answered `internal` with the message withheld. The kind word in `#[classify(..)]` is the wire name:
+An error that is not `Classify` and is not recognised by the framework, but converts into `BoxError`, is answered `internal` with the message withheld. A handler returning `Result<V, E>` whose `E` converts into neither `CallError` nor `BoxError`, such as a type that is only `Serialize` or an `Error` that is not `Send + Sync`, does not compile: rustc reports ``the `Err` type `E` of this handler's `Result` is not an error a reply can carry``. The kind word in `#[classify(..)]` is the wire name:
 
 | `ErrorKind` | Wire `kind` and `#[classify(..)]` word |
 | --- | --- |
@@ -119,6 +150,7 @@ An error that is not `Classify` and is not recognised by the framework is answer
 | `Unavailable` | `unavailable` |
 | `Unimplemented` | `unimplemented` |
 | `Internal` | `internal` |
+| `Cancelled` | `cancelled` |
 
 On the wire a failed call is an `err` frame carrying `{kind, message, details}`. The caller reads it as an `RpcError` with `kind()`, `message()`, `details()` and `reason()`. Conditions the framework raises itself carry a `reason`: a handler that does not exist answers `unavailable` with `pattern_unhandled` (see [Links](/docs/microservices/links) for what brokers do instead), and a server over its in-flight limit answers `unavailable` with a `RetryAfter` detail.
 
@@ -126,25 +158,6 @@ Domain errors, error kinds and error handlers are shared with every transport; s
 
 ## Guards
 
-A guard for RPC implements `Guard<Rpc>` and reads the call through `RpcCx`. `examples/25-rpc-basics/src/roles.rs` admits a call whose `x-role` header names the role the handler declared with `#[meta(..)]`:
+A guard for RPC implements `Guard<Rpc>` and reads the call through `RpcCx`; `RoleGuard` above is one. A guard that returns `Ok(false)` refuses the call with `Forbidden` and the message `forbidden`. The handler does not run. A guard that returns an error fails the call with that error's kind. The caller sets the header on the call: `client.request::<_, usize>("calc.clear", &()).header("x-role", "admin")`.
 
-```rust
-use ulo::{BoxError, Guard, injectable};
-use ulo_rpc::{Rpc, RpcCx};
-
-pub struct RequiresRole(pub &'static str);
-
-#[injectable]
-pub struct RoleGuard;
-
-impl Guard<Rpc> for RoleGuard {
-    async fn can_activate(&self, cx: &RpcCx) -> Result<bool, BoxError> {
-        let needed = cx.exec().handler().and_then(|handler| handler.meta::<RequiresRole>()).map(|role| role.0);
-        Ok(needed.is_none_or(|needed| cx.headers().get("x-role") == Some(needed)))
-    }
-}
-```
-
-A guard that returns `Ok(false)` refuses the call with `Forbidden` and the message `forbidden`. The handler does not run. A guard that returns an error fails the call with that error's kind. The caller sets the header on the call: `client.request::<_, usize>("calc.clear", &()).header("x-role", "admin")`.
-
-`#[guards(..)]` accepts a transport selector, `#[guards(rpc = ServiceTokenGuard)]`, for a guard that should apply to RPC handlers only on an impl that mixes transports. `examples/41-one-guard-two-transports` writes one guard generic over the transport and uses it on an HTTP route and an RPC message. Interceptors and error handlers attach the same way; see [Request lifecycle](/docs/request-lifecycle).
+`#[guards(..)]` accepts a transport selector, `#[guards(rpc = ServiceTokenGuard)]`, for a guard that should apply to RPC handlers only on an impl that mixes transports. Interceptors and error handlers attach the same way; see [Request lifecycle](/docs/request-lifecycle).

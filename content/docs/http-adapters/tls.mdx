@@ -7,7 +7,7 @@ TLS is a property of a server crate. `ulo-net` loads the certificate into a rust
 
 ## PEM files
 
-`examples/20-http-tls`:
+A server built from two PEM files:
 
 ```rust
 use ulo_http_hyper::Server;
@@ -27,7 +27,11 @@ To try it:
 ```
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout key.pem -out cert.pem
-TLS_CERT=cert.pem TLS_KEY=key.pem cargo run -p ex-20-http-tls
+```
+
+Pass `cert.pem` and `key.pem` to `server`, start the application, then:
+
+```
 curl --cacert cert.pem https://localhost:3000/
 ```
 
@@ -35,11 +39,15 @@ curl --cacert cert.pem https://localhost:3000/
 
 PEM cannot ask a client for a certificate. Build a rustls `ServerConfig` yourself, for instance with `with_client_cert_verifier`, a certificate resolver that picks by SNI, or session tickets, and hand it over with `Tls::from_config(Arc<ServerConfig>)`.
 
+A certificate the verifier accepts reaches a guard as `cx.conn().tls`, the `TlsInfo` whose `peer_certificates` holds a `PeerCertificates`: the chain as DER, the client's own certificate first (`leaf()`, `iter()`, `len()`). It is `None` when the client presented none or the server verifies no client. A guard reads a client's identity there and never from a header, which any client can write. A gRPC guard reads the same `TlsInfo` through `GrpcCx::tls()`.
+
 The server still decides the ALPN protocols its transport needs. For HTTP:
 
 - A configuration naming no protocols, or `acme-tls/1` alone, is given `h2` and `http/1.1` (followed by `acme-tls/1` when it named it).
 - A configuration naming both is accepted, and the server offers exactly those two in its order. Any other protocol, `h3` included, is dropped.
 - A configuration naming one of the two without the other fails `listen` as `Configure` (`TlsError::Alpn`).
+
+The protocol ALPN settles is the one served: HTTP/2 after `h2`, HTTP/1.1 after `http/1.1` or when the client named no protocol. A client that then speaks the other protocol has its connection closed.
 
 ## Handshake time
 
@@ -47,4 +55,4 @@ The server still decides the ALPN protocols its transport needs. For HTTP:
 
 ## What a handler sees
 
-The `ConnInfo` of a request on a server crate carries the ALPN protocol and the SNI name of the handshake in `tls`. An embedding reports none, since the host terminated TLS.
+The `ConnInfo` of a request on a server crate carries the ALPN protocol, the SNI name and the client's certificate chain of the handshake in `tls`. An embedding reports none, since the host terminated TLS, and behind a proxy that terminates TLS the chain is `None` for the same reason. A certificate header the proxy forwards is trustworthy only where the proxy overwrites the client's own copy and nothing reaches the app around the proxy.

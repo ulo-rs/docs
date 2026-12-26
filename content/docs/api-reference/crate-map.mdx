@@ -3,30 +3,31 @@ title: Crate map
 description: Every crate in the workspace, grouped by role, with its features, MSRV, runtime level and the Ulo crates it depends on.
 ---
 
-The workspace has 72 member crates besides the examples. 58 are published and 14 are test-only (`publish = false`). Of the published crates, 17 release together as the core under one tag and 41 are leaves. Every member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.3`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
+The workspace has 73 member crates besides the examples. 61 are published and 12 are test-only (`publish = false`). Of the published crates, 17 release together as the core under one tag and 44 are leaves. Every published member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.4`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
 
-The minimum supported Rust version is 1.88, set once in `[workspace.package]`. Five crates carry a higher floor because a dependency does: `ulo-http-salvo` 1.92, `ulo-graphql-async-graphql` 1.89, `ulo-db-diesel` 1.89, and `ulo-db-sqlx` and `ulo-db-seaorm` 1.94. Every other crate keeps 1.88.
+The minimum supported Rust version is 1.88, set once in `[workspace.package]`. Six published crates carry a higher floor because a dependency does: `ulo-http-salvo` 1.92, `ulo-graphql-async-graphql` 1.89, `ulo-db-diesel` 1.89, `ulo-http-rocket` 1.89 (rocket 0.5.4), and `ulo-db-sqlx` and `ulo-db-seaorm` 1.94. Every other published crate keeps 1.88. Two test-only crates set their own: `ulo-capability-table` 1.92 and `ulo-db-sqlx-smol-probe` 1.94.
 
 The columns:
 
 - **Features** lists the crate's own cargo features. `default` is shown after the semicolon. The feature flags are explained on [Features and environment](/docs/api-reference/features-and-environment).
-- **Runtime level** is the level `runtime-levels.txt` assigns and CI checks against `cargo tree`. `runtime-free` means no `tokio` crate anywhere in the dependency tree, so a plug point is implemented without one. `runtime-neutral` means tokio's `sync` arrives through hyper and nothing else of tokio does, so the crate runs on whatever runtime the app is given. `runtime-neutral+http2` adds `io-util` and `bytes`, which `h2` brings. `tokio-bound` runs on tokio. Two levels listed for one crate are two feature sets checked.
+- **Runtime level** is the level each crate is held to and CI checks against `cargo tree`. `runtime-free` means no `tokio` crate anywhere in the dependency tree, so a plug point is implemented without one. `runtime-neutral` means tokio's `sync` arrives through hyper and nothing else of tokio does, so the crate runs on whatever runtime the app is given. `runtime-neutral+http2` adds `io-util` and `bytes`, which `h2` brings. `tokio-bound` runs on tokio. Two levels listed for one crate are two feature sets checked.
 - **Depends on** lists only the `ulo-*` crates among the normal dependencies, including optional ones.
 
 ## What an application depends on
 
-An application depends on the core, one or more transport crates, one server per transport, and a runtime crate. `examples/01-hello` is the smallest:
+An application depends on the core, one or more transport crates, one server per transport, and a runtime crate. The smallest HTTP application on tokio takes these four:
 
 ```toml
 [dependencies]
-ulo = { path = "../../crates/ulo" }
-ulo-http = { path = "../../crates/ulo-http" }
-ulo-http-hyper = { path = "../../crates/ulo-http-hyper" }
-ulo-runtime-tokio = { path = "../../crates/ulo-runtime-tokio" }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 ```
 
 The macros arrive through the crates that re-export them: `ulo` re-exports the core attributes, `ulo-http` the HTTP verbs, `ulo-rpc` `message` and `event`, `ulo-ws` `gateway` and `message`, and `ulo-grpc` `method`. A crate that derives `Classify` or `Validate` needs no dependency beyond the transport it already uses. An application never depends on a `-macros` crate directly.
+
+`ulo_runtime_tokio::run` and `ulo_runtime_smol::run` take the root module and the servers, wire, connect, bind and serve until a shutdown signal, so a plain application needs no hand-written chain. `Servers` is one sealed trait in the core, implemented for a single server and for tuples of two to eight. A test serves an app with `ulo::testing::TestServer`, or with `ulo_runtime_tokio::testing::start` and `ulo_runtime_smol::testing::start`, which set the runtime.
 
 Which server a transport runs on is chosen in `main`, by the value handed to `App::bind`: `ulo_http_hyper::Server` for HTTP, `ulo_ws_hyper::Server` for a WebSocket gateway on its own port, and a link's server for RPC. An HTTP application embedded in a host that owns the sockets uses an embedding crate (`ulo-http-axum`, `-salvo`, `-poem`, `-actix`, `-rocket`) instead.
 
@@ -41,9 +42,9 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | integrations | config, health, db, graphql, otel, `ulo-ws-redis` | the core, and a hub where they mount routes |
 | tooling | `ulo-cli` | nothing in the workspace |
 
-`ulo-transport` contains what no single transport owns: `FromCall`, `IntoReply`, `Classify`, `CallError`, `ErrorKind`, `Details`, `ExtractError`, `Valid` and `Validate`, `Admission` for load shedding, and `TaskSet`. Each transport crate re-exports the part of it that its handler signatures name, so a type a handler takes or returns is reachable from the crate the application already depends on. `scripts/public_reach.py` checks that rule in CI.
+`ulo-transport` contains what no single transport owns: `FromCall`, `IntoReply`, `Classify`, `CallError`, `ErrorKind`, `Details`, `ExtractError`, `Valid` and `Validate`, `Admission` for load shedding and `ShedLog`, which writes at most one `warn` per interval per server with the count shed, and `TaskSet`. Each transport crate re-exports the part of it that its handler signatures name, so a type a handler takes or returns is reachable from the crate the application already depends on.
 
-`ulo-handler-codegen` is a plain library of `syn` functions, not a proc-macro crate. Every transport's attribute macro calls it, and a user-written transport's macro crate can too.
+`ulo-handler-codegen` is a plain library of `syn` functions, not a proc-macro crate. Every transport's attribute macro calls it, and a user-written transport's macro crate can too. The code a macro expands to names doc-hidden items of `ulo` and of the transport crate. That protocol is versioned with the workspace, and any release may change it.
 
 `ulo-rpc-tcp-core` is for link authors, not applications: it is the runtime-free half of the TCP wire that `ulo-rpc-tcp` and `ulo-rpc-tcp-smol` share. An application names `ulo_rpc_tcp::Tcp` or `ulo_rpc_tcp_smol::Tcp`.
 
@@ -53,7 +54,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 | Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
-| `ulo` | The core: keys, bindings, injection points, scopes, executions, modules, lifecycle, errors, the enhancer traits and `TestApp`. | `serde` | 1.88 | runtime-free | `ulo-macros` |
+| `ulo` | The core: keys, bindings, injection points, scopes, executions, modules, lifecycle, errors, the enhancer traits, `TestApp` and `TestServer`. | `serde` | 1.88 | runtime-free | `ulo-macros` |
 | `ulo-macros` | `#[injectable]`, `#[controller]`, `#[construct]`, `#[module]`, `#[handlers]`, `#[guards]`, `#[interceptors]`, `#[error_handlers]` and `#[meta]`. | none | 1.88 | runtime-free | `ulo-handler-codegen` |
 | `ulo-handler-codegen` | The handler protocol every Ulo transport attribute macro is written against | none | 1.88 | runtime-free | none |
 
@@ -61,8 +62,8 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 | Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
-| `ulo-runtime-tokio` | The tokio runtime for Ulo: the core's Runtime and Timer, OS shutdown signals and spawn helpers | none | 1.88 | tokio-bound | `ulo` |
-| `ulo-runtime-smol` | The smol runtime for Ulo: the core's Runtime on an async-executor Executor and async-io's timers | none | 1.88 | runtime-free | `ulo` |
+| `ulo-runtime-tokio` | The tokio runtime for Ulo: the core's Runtime and Timer, OS shutdown signals, `run` and `testing::start` | none | 1.88 | tokio-bound | `ulo` |
+| `ulo-runtime-smol` | The smol runtime for Ulo: the core's Runtime on an async-executor Executor and async-io's timers, `shutdown_signal`, `run` and `testing::start` | none | 1.88 | runtime-free | `ulo` |
 
 ### Transport hubs and their macros
 
@@ -71,7 +72,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | `ulo-transport` | Transport-neutral extraction, replies, errors, validation and load shedding for Ulo transports | `validator` | 1.88 | runtime-free | `ulo`, `ulo-transport-macros` |
 | `ulo-transport-macros` | Derives for Ulo's transport-neutral error and validation traits | none | 1.88 | runtime-free | none |
 | `ulo-net` | Endpoints, socket activation, TLS loading and bound addresses for Ulo transports | none | 1.88 | runtime-free | `ulo` |
-| `ulo-http` | The HTTP transport for Ulo: routing, extractors, responses, SSE, pre-dispatch middleware, the backend SPI and the embedding surface | `tokio-io` | 1.88 | runtime-free | `ulo`, `ulo-http-macros`, `ulo-net`, `ulo-transport` |
+| `ulo-http` | The HTTP transport for Ulo: routing, extractors, responses, SSE, pre-dispatch middleware, the backend SPI and the embedding surface | none | 1.88 | runtime-free | `ulo`, `ulo-http-macros`, `ulo-net`, `ulo-transport` |
 | `ulo-http-macros` | The HTTP handler attributes for Ulo | none | 1.88 | runtime-free | `ulo-handler-codegen` |
 | `ulo-ws` | The WebSocket transport for Ulo: gateways, sessions, rooms and broadcast, on the HTTP server's port or its own | `conformance-probe` | 1.88 | runtime-free | `ulo`, `ulo-http`, `ulo-transport`, `ulo-ws-macros` |
 | `ulo-ws-macros` | The WebSocket gateway and message attributes for Ulo, re-exported by ulo-ws | none | 1.88 | runtime-free | `ulo-handler-codegen` |
@@ -94,7 +95,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | `ulo-http-salvo` | Runs an Ulo application inside a salvo server, nested under a path or as the catch-all | none | 1.92 | tokio-bound | `ulo`, `ulo-http` |
 | `ulo-http-poem` | Runs an Ulo application inside a poem server, nested under a path or as the fallback | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
 | `ulo-http-actix` | Runs an Ulo application inside an actix-web server, as a scope or the default service | `conformance-http2` | 1.88 | tokio-bound | `ulo`, `ulo-http` |
-| `ulo-http-rocket` | Runs an Ulo application inside a rocket server, mounted as catch-all routes | none | 1.88 | tokio-bound | `ulo`, `ulo-http` |
+| `ulo-http-rocket` | Runs an Ulo application inside a rocket server, mounted as catch-all routes | none | 1.89 | tokio-bound | `ulo`, `ulo-http` |
 
 ### RPC links
 
@@ -125,7 +126,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | `ulo-db-mongodb` | MongoDB store for Ulo: a Client with the shared connect and health policy, its mongodb+srv lookup retried under the connect bound | `integration` | 1.88 | tokio-bound | `ulo`, `ulo-config`, `ulo-db` |
 | `ulo-db-redis` | Redis store for Ulo: a ConnectionManager with the shared connect and health policy, tokio-comp alone | `integration`, `tls`, `smol-comp` | 1.88 | tokio-bound | `ulo`, `ulo-config`, `ulo-db` |
 | `ulo-graphql` | Transport-neutral GraphQL for Ulo: the Engine SPI, requests and responses | none | 1.88 | runtime-free | `ulo` |
-| `ulo-graphql-http` | GraphQL over HTTP for Ulo: the endpoint controller, its status rules and the playground | none | 1.88 | runtime-free | `ulo`, `ulo-graphql`, `ulo-graphql-ws`, `ulo-http`, `ulo-transport` |
+| `ulo-graphql-http` | GraphQL over HTTP for Ulo: the endpoint controller, its status rules and the playground | `subscriptions`; default = [`subscriptions`] | 1.88 | runtime-free | `ulo`, `ulo-graphql`, `ulo-graphql-ws`, `ulo-http`, `ulo-transport` |
 | `ulo-graphql-ws` | GraphQL subscriptions for Ulo over graphql-transport-ws, a WebSocket gateway over any engine | none | 1.88 | runtime-free | `ulo`, `ulo-graphql`, `ulo-transport`, `ulo-ws` |
 | `ulo-graphql-async-graphql` | The async-graphql engine for Ulo's GraphQL bindings | none | 1.89 | runtime-free | `ulo`, `ulo-graphql` |
 | `ulo-graphql-juniper` | The juniper engine for Ulo's GraphQL bindings | none | 1.88 | runtime-free | `ulo`, `ulo-graphql` |
@@ -139,6 +140,9 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | --- | --- | --- | --- | --- | --- |
 | `ulo-conformance-support` | The harness pieces the Ulo conformance suites share | `tokio`, `smol` | 1.88 | runtime-free | `ulo`, `ulo-runtime-smol`, `ulo-runtime-tokio` |
 | `ulo-rpc-conformance` | The conformance suite every Ulo RPC link runs | `tokio`, `smol` | 1.88 | runtime-free | `ulo`, `ulo-conformance-support`, `ulo-rpc`, `ulo-transport` |
+| `ulo-http-conformance` | The embedding conformance suite every Ulo HTTP host runs | `tokio`, `smol` | 1.88 | runtime-neutral+http2 | `ulo`, `ulo-conformance-support`, `ulo-http`, `ulo-http-hyper`, `ulo-listener-smol`, `ulo-listener-tokio`, `ulo-runtime-smol`, `ulo-runtime-tokio`, `ulo-server-hyper`, `ulo-transport` |
+| `ulo-ws-conformance` | The conformance suite every Ulo WebSocket server runs, ulo-ws-hyper's standalone server as the reference | none | 1.88 | runtime-free | `ulo`, `ulo-conformance-support`, `ulo-http`, `ulo-transport`, `ulo-ws` |
+| `ulo-db-conformance` | The conformance suite every Ulo database store runs | `tokio` | 1.88 | runtime-free | `ulo`, `ulo-config`, `ulo-conformance-support`, `ulo-db`, `ulo-health` |
 | `ulo-runtime-conformance` | The conformance suite every Ulo runtime runs | none | 1.88 | runtime-free | `ulo`, `ulo-transport` |
 
 ### Tooling
@@ -151,12 +155,11 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 | Crate | Role | Features | Depends on (Ulo crates) |
 | --- | --- | --- | --- |
-| `ulo-bench-overhead` | Framework overhead: one GET / route served by ulo and by bare hyper, driven over loopback by one load loop | none | `ulo`, `ulo-http`, `ulo-http-hyper`, `ulo-runtime-tokio` |
+| `ulo-bench-overhead` | Framework overhead: one GET / route served by ulo and by bare hyper, driven over loopback by one load loop | none | none |
+| `ulo-capability-table` | The table of every host's, backend's and link's declared abilities, generated from the declarations | none | none |
 | `ulo-codegen-tests` | The generated code of ulo-build and `#[ulo_grpc::method]`, compiled and served, and the compile-fail checks the attributes emit; the UI snapshots live here | none | `ulo-grpc` |
-| `ulo-db-conformance` | The conformance suite every Ulo database store runs | `tokio` | `ulo`, `ulo-config`, `ulo-conformance-support`, `ulo-db`, `ulo-health` |
 | `ulo-db-sqlx-smol-probe` | SQLx built with runtime-smol beside runtime-tokio, to measure where a PoolConnection dropped off the runtime returns | none | none |
-| `ulo-grpc-interop` | The gRPC project's interop TestService on ulo-grpc, for the CI job that runs the standard interop client against it | none | `ulo`, `ulo-build`, `ulo-grpc`, `ulo-runtime-tokio`, `ulo-test-certs` |
-| `ulo-http-conformance` | The embedding conformance suite every Ulo HTTP host runs, the hyper backend as the reference | `tokio`, `smol`, `rocket` | `ulo`, `ulo-http`, `ulo-http-hyper`, `ulo-listener-smol`, `ulo-listener-tokio`, `ulo-runtime-smol`, `ulo-runtime-tokio`, `ulo-server-hyper`, `ulo-transport` |
+| `ulo-grpc-interop` | The gRPC project's interop TestService on ulo-grpc, and the client binary that runs its cases, for the CI job that runs the standard interop client against it | none | `ulo`, `ulo-grpc`, `ulo-http`, `ulo-runtime-tokio`, `ulo-test-certs` |
 | `ulo-macro-lints` | Every attribute and derive macro the framework exports, expanded in one crate for CI to lint as a user's crate | none | `ulo`, `ulo-grpc`, `ulo-http`, `ulo-rpc`, `ulo-transport`, `ulo-ws` |
 | `ulo-reexport-facade` | Writes the attributes `#[handlers]`, `#[controller]` and `#[injectable]` remove through a crate re-exporting ulo, with no `ulo` in the manifest | none | `ulo-http`, `ulo-reexport-renamed` |
 | `ulo-reexport-grpc` | Derives Classify and Validate through ulo-grpc alone, to pin the re-exports the derives' output names | none | `ulo-grpc` |
@@ -164,10 +167,10 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 | `ulo-reexport-rpc` | Derives Classify and Validate through ulo-rpc alone, to pin the re-exports the derives' output names | none | `ulo-rpc` |
 | `ulo-reexport-ws` | Derives Classify and Validate through ulo-ws alone, to pin the re-exports the derives' output names | none | `ulo-ws` |
 | `ulo-test-certs` | Test certificates generated at run time for the Ulo crates' TLS tests | none | none |
-| `ulo-ws-conformance` | The conformance suite every Ulo WebSocket server runs, ulo-ws-hyper's standalone server as the reference | none | `ulo`, `ulo-transport`, `ulo-ws` |
 
 ## Notes on the tables
 
+- The dependency column lists the Ulo crates under `[dependencies]`. Build- and dev-dependencies are left out, so a test-only crate that reaches the framework through its tests or benches alone, `ulo-bench-overhead` and `ulo-capability-table`, lists none.
 - A feature named `integration` gates the tests that need a running broker or database. Without it a plain `cargo test` on the crate compiles the integration test target to nothing and reports `0 passed`.
 - A feature named `conformance-probe` exposes counters the conformance suites read. Its items are `#[doc(hidden)]` and outside the crate's semver promise. It is not for applications.
 - `ulo-rpc` and `ulo-ws` also carry `conformance-probe`, which the links and servers forward.

@@ -5,13 +5,11 @@ description: Declaring a provider, injecting it with Dep, and what happens when 
 
 A provider is a type the container builds once and hands to everything that asks for it. You ask by writing `Dep<T>` as a field or a parameter. The container reads the type, finds the binding, and fills it in.
 
-This page follows `examples/02-providers`.
-
 ## Two ways to declare one
 
-Put `#[injectable]` on a struct and every field is injected. A field marked `#[injectable(default)]` is the type's own state and is set from `Default`.
+Put `#[injectable]` on a struct and every field is injected. A field marked `#[construct(default)]` is the type's own state and is set from `Default`.
 
-Put `#[injectable]` on an `impl` block and the constructor is the function named `new`, or the one marked `#[construct]`. Its parameters are injected. It may be `async` and it may return `Self` or `Result<Self, E>`.
+Put `#[injectable]` on an `impl` block and the constructor is the function named `new`, or the one marked `#[construct]`. Its parameters are injected. It may be `async` and it may return `Self` or `Result<Self, E>`. A field or a constructor parameter behind `#[cfg(..)]` is ordinary Rust: with the `cfg` off it declares no dependency, and `wire()` reports none.
 
 ```rust
 use ulo::{App, AppBuilder, Dep, controller, handlers, injectable, module};
@@ -24,7 +22,7 @@ pub struct Settings {
 /// Struct style: every field is injected unless marked `default`, which owns its state.
 #[injectable]
 pub struct Counter {
-    #[injectable(default)]
+    #[construct(default)]
     hits: AtomicU64,
 }
 
@@ -45,7 +43,7 @@ impl Greeter {
 }
 ```
 
-A controller is declared with `#[controller]`, which takes the same field rules with a defaulted field marked `#[controller(default)]`. Its handlers go in a `#[handlers]` impl. It is listed under `controllers`, and providers go under `providers`:
+A controller is declared with `#[controller]`, which takes the same field rules, a defaulted field being marked `#[construct(default)]` there too. Its handlers go in a `#[handlers]` impl. It is listed under `controllers`, and providers go under `providers`:
 
 ```rust
 #[controller]
@@ -76,7 +74,7 @@ pub struct AppModule;
 
 `Dep<T>` holds an `Arc<T>`. Every holder of a binding holds the same `Arc`, whether the binding was aliased, exported or re-exported. A service is never cloned; `Dep` clones the pointer. Mutation goes through interior mutability, which is why `Counter` holds an `AtomicU64`.
 
-The example's test reads the counter from outside the application and checks that it is the instance the requests used:
+After two requests, the counter read from outside the application is the instance they used:
 
 ```rust
 let counter: Dep<Counter> = server.handle.get().await.unwrap();
@@ -89,11 +87,11 @@ assert!(Arc::ptr_eq(counter.arc(), again.arc()));
 
 ## A provider that reads another type
 
-Every injection point is its type. A field of a type the container cannot provide, such as a bare `u32`, is a compile error that tells you to write `Dep<T>` or to mark the field `#[injectable(default)]`. A missing or ambiguous binding is not a compile error, because the compiler sees one type at a time. The container finds those when the application starts, in `wire()`, and reports them all together. See [The wiring report](/docs/core-concepts/wiring-report).
+Every injection point is its type. A field of a type the container cannot provide, such as a bare `u32`, is a compile error that tells you to write `Dep<T>` or to mark the field `#[construct(default)]`. A missing or ambiguous binding is not a compile error, because the compiler sees one type at a time. The container finds those when the application starts, in `wire()`, and reports them all together. See [The wiring report](/docs/core-concepts/wiring-report).
 
 ## When a constructor fails
 
-Singletons are built during `connect()`, after `wire()` has checked the graph. A constructor that returns `Err`, panics or exceeds its time limit fails `connect()` with `StartupError::Connect(ConnectError::Construct { key, module, reason })`.
+Singletons are built during `connect()`, after `wire()` has checked the graph. A constructor that returns `Err`, panics or exceeds its time limit fails `connect()` with `StartupError::Connect { error, .. }`, where `error` is a boxed `ConnectError::Construct { key, module, reason, .. }`.
 
 ```rust
 #[module(
@@ -111,7 +109,10 @@ let Err(error) = ulo::App::builder(EmptySalutationModule)
 else {
     panic!("connect should fail");
 };
-let StartupError::Connect(ConnectError::Construct { key, module, reason }) = &error else {
+let StartupError::Connect { error: connect_error, .. } = &error else {
+    panic!("expected a construct failure, got {error}");
+};
+let ConnectError::Construct { key, module, reason, .. } = &**connect_error else {
     panic!("expected a construct failure, got {error}");
 };
 assert_eq!(key.to_string(), "Greeter");
@@ -122,12 +123,3 @@ assert_eq!(reason.to_string(), "the salutation is empty");
 `StartupError` and `ConnectError` are exported from `ulo`. `error.to_string()` reads ``failed to construct `Greeter` in EmptySalutationModule: the salutation is empty``. The error that comes from your constructor passes through the container's redaction first: a registered `ulo::Secret<_>` (a wrapper for a credential; see [Secrets](/docs/configuration/secrets)) in its text is replaced, and so is the userinfo of anything shaped like a URL.
 
 A constructor's wait is bounded. The default is `construct_timeout`, 30 seconds, set on the builder with `App::builder(..).construct_timeout(..)`, and `#[injectable(timeout = Duration::from_secs(5))]` sets one for a type. Bounds need a clock. See [Application phases](/docs/core-concepts/application-phases).
-
-## Running the example
-
-```
-cargo run -p ex-02-providers
-curl http://127.0.0.1:3000/    # Hello #1, then Hello #2
-```
-
-The server listens on `PORT`, default 3000.

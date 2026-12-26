@@ -5,19 +5,22 @@ description: "Negotiate Accept-Language in an extractor, translate with fluent, 
 
 An API that serves several languages needs the caller's preferred language in every handler and in every error the framework renders. An `Accept-Language` extractor gives handlers the preference. A singleton `Translator` holds the Fluent bundles, and a global error handler replaces the `detail` of the problem document with its translation.
 
-This recipe compiled and ran against `fluent-bundle` 0.16.0, `fluent-langneg` 0.13.1 and `unic-langid` 0.9.6 with `ulo` `0.1.0-alpha.3`.
+Tested with `ulo` 0.1.0-alpha.4, `fluent-bundle` 0.16.0, `fluent-langneg` 0.13.1 and `unic-langid` 0.9.6.
 
 ```toml
 [dependencies]
-ulo = "=0.1.0-alpha.3"
-ulo-http = "=0.1.0-alpha.3"
-ulo-http-hyper = "=0.1.0-alpha.3"
-ulo-runtime-tokio = "=0.1.0-alpha.3"
-ulo-transport = "=0.1.0-alpha.3"
+ulo = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 fluent-bundle = "0.16"
 fluent-langneg = "0.13"
 unic-langid = { version = "0.9", features = ["macros"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false }
+serde_json = "1"
 ```
 
 `fluent-langneg` 0.14 is built on `icu_locid`, whose `LanguageIdentifier` is a different type from the `unic-langid` one that `fluent-bundle` 0.16 uses, and the two do not convert. Use 0.13 until `fluent-bundle` moves.
@@ -32,7 +35,7 @@ use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use ulo::{App, AppBuilder, BoxError, Dep, ErrorHandler, AnyErrorHandler, controller, handlers, injectable, module};
-use ulo_http::{CallError, Classify, ErrorKind, ExtractError, FromCall, Http, HttpCx, HeaderValue};
+use ulo_http::{CallError, Classify, ExtractError, FromCall, Http, HttpCx, HeaderValue};
 use unic_langid::{LanguageIdentifier, langid};
 
 const EN: &str = "
@@ -132,8 +135,9 @@ impl fmt::Display for OutOfStock {
 
 impl std::error::Error for OutOfStock {}
 
-/// Replaces the `detail` of every error with its translation and leaves the kind, details and
-/// challenge as they were. Nothing is claimed: the transport still renders the problem document.
+/// Replaces the `detail` of every error with its translation. The kind, details, challenge and
+/// status overrides stay as they were. Nothing is claimed: the transport still renders the
+/// problem document.
 #[injectable]
 pub struct Localise {
     translator: Dep<Translator>,
@@ -152,16 +156,11 @@ impl ErrorHandler<Http> for Localise {
             None => format!("error-{}", call.kind().as_str().replace('_', "-")),
         };
         let Some(text) = self.translator.say(&locale, &id, Some(&args)) else { return Err(Box::new(call)) };
-        let mut reshaped = match (call.kind(), call.challenge()) {
-            (ErrorKind::Unauthorized, Some(challenge)) => CallError::unauthorized(challenge),
-            (kind, _) => CallError::new(kind, text),
-        };
-        reshaped = reshaped.with_details(call.details().clone());
         let language = self.translator.negotiate(&locale).to_string();
         if let Ok(value) = HeaderValue::from_str(&language) {
             cx.response_headers().insert("content-language", value);
         }
-        Err(Box::new(reshaped))
+        Err(Box::new(call.with_message(text)))
     }
 }
 
@@ -188,7 +187,6 @@ impl ShopController {
 #[module(
     providers = [
         with = || Translator::new(),
-        Localise,
         into AnyErrorHandler<Http>: [Localise],
     ],
     controllers = [ShopController],
@@ -206,55 +204,65 @@ pub fn builder() -> AppBuilder {
 - `by_weight` orders the header by `q` and drops `q=0`. `fluent_langneg::accepted_languages::parse` keeps header order and ignores the weights, so `fr;q=0.2, en;q=0.9` negotiates to French with it. The test below covers that header.
 - `Translator::negotiate` asks `negotiate_languages` with the `Filtering` strategy for the best language that a bundle exists for, and falls back to the default when none matches.
 - `FluentBundle` comes from `fluent_bundle::concurrent`, the variant used for a bundle that a singleton shares across calls. `set_use_isolating(false)` removes the Unicode isolation marks Fluent puts around each argument, which otherwise appear in JSON.
-- `Localise` is registered twice in the module: as a provider, so `Dep<Translator>` is injected, and under `into AnyErrorHandler<Http>`, which makes it the global error handler.
-- The handler never claims an error. It rebuilds the `CallError` with the translated message, the same kind and the same details. It returns the rebuilt error as `Err`, so the transport renders the problem document as it always does, with the status the kind gives. For an `Unauthorized` it rebuilds through `CallError::unauthorized` with the original challenge.
+- `into AnyErrorHandler<Http>: [Localise]` makes `Localise` the global error handler. The container builds it and injects `Dep<Translator>`.
+- The handler never claims an error. `CallError::with_message` returns the same error with the translated message: the kind, details, challenge, status overrides and source are kept. The handler returns it as `Err`, so the transport renders the problem document as it always does, with the status the error carries.
 - The message id comes from the error. A typed domain error (`OutOfStock`, found through `source_as`) names its own id and supplies the arguments. Any other error uses `error-` plus its kind with `_` replaced by `-`. An id the bundle lacks leaves the error as it was.
-- `cx.response_headers()` sets `content-language` on the response. It reached the problem document in the run below.
+- `cx.response_headers()` sets `content-language` on the response. It reaches the problem document, as the answer below shows.
 
 ## Tests
 
-The tests use the example support crate in the repository (`ex_support::start` and `call`); any HTTP client does the same.
+`ulo_runtime_tokio::testing::start` serves a `TestApp` on a port the system chooses and returns a `ulo::testing::TestServer` with `addr()`, `url(path)` and `close()`. Any HTTP client calls it. Append to the file above:
 
 ```rust
-use ex_support::http::{Call, call};
-use ex_support::start;
-use r3::i18n::builder;
+#[cfg(test)]
+mod tests {
+    use ulo::TestApp;
+    use ulo_http_hyper::Server;
 
-async fn answer(addr: std::net::SocketAddr, path: &str, language: Option<&str>) -> (u16, Option<String>, String) {
-    let mut request = Call::get(path);
-    if let Some(language) = language {
-        request = request.header("accept-language", language);
+    use super::*;
+
+    async fn answer(base: &str, path: &str, language: Option<&str>) -> (u16, Option<String>, String) {
+        let mut request = reqwest::Client::new().get(format!("{base}{path}"));
+        if let Some(language) = language {
+            request = request.header("accept-language", language);
+        }
+        let reply = request.send().await.unwrap();
+        let status = reply.status().as_u16();
+        let content_language = reply.headers().get("content-language").map(|value| value.to_str().unwrap().to_owned());
+        (status, content_language, reply.text().await.unwrap())
     }
-    let reply = call(addr, request).await;
-    let content_language = reply.headers.iter().find(|(name, _)| name == "content-language").map(|(_, value)| value.clone());
-    (reply.status, content_language, reply.body)
-}
 
-#[tokio::test]
-async fn a_call_is_answered_in_the_language_it_ranks_highest_among_those_offered() {
-    let server = start(builder()).await;
-    let addr = server.addr;
-    assert_eq!(answer(addr, "/hello/ada", Some("fr-CA,fr;q=0.9,en;q=0.5")).await.2, "Bonjour, ada.");
-    assert_eq!(answer(addr, "/hello/ada", Some("de, fr;q=0.5")).await.2, "Bonjour, ada.");
-    assert_eq!(answer(addr, "/hello/ada", Some("fr;q=0.2, en;q=0.9")).await.2, "Hello, ada.");
-    assert_eq!(answer(addr, "/hello/ada", Some("de")).await.2, "Hello, ada.");
-    assert_eq!(answer(addr, "/hello/ada", None).await.2, "Hello, ada.");
-    server.stop().await.unwrap();
-}
+    async fn serve() -> ulo::testing::TestServer {
+        ulo_runtime_tokio::testing::start(TestApp::of(AppModule), Server::new("127.0.0.1:0")).await.unwrap()
+    }
 
-#[tokio::test]
-async fn the_problem_document_carries_the_translated_detail_and_the_original_status() {
-    let server = start(builder()).await;
-    let (status, language, body) = answer(server.addr, "/stock/7", Some("fr")).await;
-    assert_eq!((status, language.as_deref()), (409, Some("fr")));
-    let document: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(document["detail"], "La référence 7 est épuisée.");
-    assert_eq!(document["title"], "Conflict");
+    #[tokio::test]
+    async fn a_call_is_answered_in_the_language_it_ranks_highest_among_those_offered() {
+        let server = serve().await;
+        let base = format!("http://{}", server.addr());
+        assert_eq!(answer(&base, "/hello/ada", Some("fr-CA,fr;q=0.9,en;q=0.5")).await.2, "Bonjour, ada.");
+        assert_eq!(answer(&base, "/hello/ada", Some("de, fr;q=0.5")).await.2, "Bonjour, ada.");
+        assert_eq!(answer(&base, "/hello/ada", Some("fr;q=0.2, en;q=0.9")).await.2, "Hello, ada.");
+        assert_eq!(answer(&base, "/hello/ada", Some("de")).await.2, "Hello, ada.");
+        assert_eq!(answer(&base, "/hello/ada", None).await.2, "Hello, ada.");
+        server.close().await.unwrap();
+    }
 
-    let (status, _, body) = answer(server.addr, "/nowhere", Some("fr")).await;
-    assert_eq!(status, 404);
-    assert!(body.contains("Rien n'est servi à cette adresse."), "{body}");
-    server.stop().await.unwrap();
+    #[tokio::test]
+    async fn the_problem_document_carries_the_translated_detail_and_the_original_status() {
+        let server = serve().await;
+        let base = format!("http://{}", server.addr());
+        let (status, language, body) = answer(&base, "/stock/7", Some("fr")).await;
+        assert_eq!((status, language.as_deref()), (409, Some("fr")));
+        let document: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(document["detail"], "La référence 7 est épuisée.");
+        assert_eq!(document["title"], "Conflict");
+
+        let (status, _, body) = answer(&base, "/nowhere", Some("fr")).await;
+        assert_eq!(status, 404);
+        assert!(body.contains("Rien n'est servi à cette adresse."), "{body}");
+        server.close().await.unwrap();
+    }
 }
 ```
 
@@ -268,7 +276,6 @@ The French request for `/stock/7` answered:
 ## Failure modes
 
 - The `title` stays English. The transport writes it from the status phrase after the handler returns, and an error carries no field for it. A document with a translated `title` needs the handler to claim the error with a response of its own, which also means mapping the kind to a status in the handler.
-- A status set by `with_http_status` on the original error is not copied into the rebuilt `CallError`: the handler reads the getter only through a doc-hidden method. The rebuilt error renders with its kind's status, so apply `with_http_status` again in the handler for such an error.
 - Only the kinds in the bundle are translated. A kind with no `error-` message keeps its original English text.
 - `Accept-Language: de` with no German bundle answers in the default language. The extractor reports no mismatch.
 - Messages on the success path call `translator.say(..)` and get `None` for a missing id. The example answers an empty string; production code decides its own fallback.

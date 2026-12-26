@@ -16,6 +16,8 @@ The attribute is written by its crate's path, as `#[ulo_http::get("/")]`. The tr
 
 Each handler parameter is either a `FromContainer` type (`Dep`, `Many`, `Ext`, `ModuleRef`, `ExecutionRef`, `Option` of those), which every transport accepts, or a `FromCall<T>` type the transport defines. At most one parameter consumes the body or payload, and the macro checks that at compile time. A handler may return `()`, a value, a stream or any of those inside a `Result`; the error side always reaches the error handlers. The spelling of the return type decides nothing, so a type alias for a `Result` behaves as the `Result`.
 
+A handler returning `Result<V, E>` needs an `E` that converts into `CallError` (a `Classify` error does) or into `BoxError` (an `Error + Send + Sync + 'static` does). Any other `E`, a type that is only `Serialize` for instance, fails to compile with the `Err` type named as no error a reply can carry, on HTTP, RPC and WebSocket alike. A gRPC handler's `E` needs the same conversion and fails to compile without it.
+
 A streaming handler's return type gains `+ use<>` on every opaque type in its return position, so the stream does not capture `&self`. A stream that needs the controller takes `self: Arc<Self>`.
 
 ## HTTP
@@ -32,7 +34,7 @@ impl HelloController {
 }
 ```
 
-From `examples/01-hello`. Handlers with parameters, from `examples/15-http-requests`:
+Handlers with parameters, inside a `#[handlers]` impl:
 
 ```rust
 #[ulo_http::post("/notes")]
@@ -63,6 +65,7 @@ Reasons a pattern is refused:
 
 - ``a pattern starts with `/` ``
 - ``a segment between two `/` is empty``
+- ``` `:id` is matched as literal text, not as a parameter; write `{id}` ``` for a segment beginning with `:`, and ``` `*rest` is matched as literal text, not as a catch-all; write `{*rest}` ``` for one beginning with `*`
 - ``a `{` opens a segment that does not end with `}` ``
 - `` `{*name}` is the last segment only ``
 - `a parameter name appears twice`
@@ -75,7 +78,7 @@ Reasons a pattern is refused:
 
 `#[message("pattern")]` is a request-reply handler in any of the four call shapes. `#[event("pattern")]` is a fire-and-forget handler. An event reaches one instance of the server by default, and `#[event("pattern", every_instance)]` reaches every instance. Redis delivers every event to every subscribed instance and logs a `warn`. TCP and UDP refuse `every_instance` at `prepare`. `every_instance` is written bare, last, and only on `#[event]`. The call shape is read from the signature: an `Inbound<T>` parameter is a streamed request and a stream return is a streamed reply, recorded with `HandlerSpec::shape`. An `#[event]` refuses a stream return at compile time and an `Inbound<T>` parameter at `prepare`.
 
-From `examples/25-rpc-basics`:
+A calculator controller with a request-reply handler and an event handler (cut after the second signature; `Payload` is `ulo_rpc::Payload`, and `Divide` and `CalcError` are the application's own):
 
 ```rust
 #[handlers]
@@ -105,7 +108,7 @@ A pattern is non-empty and contains no whitespace or control character. A contro
 
 `#[gateway(..)]` goes on a `#[handlers]` impl and turns it into `impl GatewayConfig`. `#[message("event")]` goes on its handler methods, one execution per message.
 
-From `examples/23-ws-gateway`:
+A gateway on its own port, with a session built from the upgrade request, a connect guard and a guard on the impl's handlers (a complete gateway is built on [Gateways](/docs/websocket/gateways)):
 
 ```rust
 #[handlers]
@@ -165,30 +168,9 @@ Gateway settings, each at most once:
 
 `#[method(Marker)]` binds a handler to a method marker that `ulo-build` generated from the `.proto`. The marker supplies the path (`Marker::PATH`), the request and response types and the call shape (`Marker::SHAPE`). The attribute checks the handler's signature against the marker through trait bounds at the concrete site, so a mismatch fails to compile.
 
-From `examples/29-grpc-service`:
+A complete service, with its `build.rs`, is on the [Quick start](/docs/grpc/quick-start).
 
-```rust
-#[handlers]
-#[guards(grpc = TokenGuard)]
-impl CatalogService {
-    #[ulo_grpc::method(pb::catalog::GetItem)]
-    async fn get_item(&self, req: Message<pb::GetItemRequest>) -> Result<pb::Item, ItemError> {
-
-    #[ulo_grpc::method(pb::catalog::ListItems)]
-    async fn list_items(&self, req: Message<pb::ListItemsRequest>) -> impl Stream<Item = Result<pb::Item, ItemError>> {
-```
-
-The build script, from `examples/29-grpc-service/build.rs`:
-
-```rust
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    ulo_build::configure().compile(&["proto/catalog.proto"], &["proto"])?;
-    println!("cargo::rerun-if-changed=proto/catalog.proto");
-    Ok(())
-}
-```
-
-`ulo_build::configure()` returns a `Builder` with `out_dir`, `file_descriptor_set_path` and `build_client`. `compile(protos, includes)` runs tonic-prost-build over a vendored `protoc` (the default-on `vendored-protoc` feature; a `PROTOC` environment variable wins) and writes one marker type per RPC method under the service's module. `ulo_grpc::include_proto!("catalog.v1")` includes the output. The crate running the build step depends on `tonic` (with `channel` and `codegen`), `tonic-prost` and `prost` beside `ulo-grpc`, and on `prost-types` where a proto uses a well-known type other than `Empty`.
+`ulo_build::configure()` returns a `Builder` with `out_dir`, `file_descriptor_set_path` and `build_client`. `compile(protos, includes)` runs tonic-prost-build over a vendored `protoc` (the default-on `vendored-protoc` feature; a `PROTOC` environment variable wins) and writes one marker type per RPC method under the service's module. A service named after a Rust keyword gets its marker module as a raw identifier, `r#match`, and one named `Self`, `Super` or `Crate` gets a trailing `_`. `ulo_grpc::include_proto!("catalog.v1")` includes the output. The generated code reaches `prost`, `prost-types`, `tonic` and tonic-prost's codec through `ulo-grpc`'s re-exports, so the crate running the build step names `ulo-grpc` and `ulo-build` and none of them in its manifest.
 
 | Input | Diagnostic |
 | --- | --- |

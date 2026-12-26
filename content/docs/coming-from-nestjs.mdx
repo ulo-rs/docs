@@ -26,7 +26,7 @@ What changes is the language and what the compiler can check. Decorators become 
 | `@GrpcMethod()` | `#[ulo_grpc::method(pb::catalog::GetItem)]` |
 | `@SetMetadata()` + `Reflector` | `#[meta(RequiresRole("admin"))]`, read in an enhancer with `cx.exec().handler().and_then(\|h\| h.meta::<RequiresRole>())` |
 
-Route parameters are spelled `{id}`. A controller takes no route prefix. The prefix is set at registration, in a hand-written module: `m.controller::<UsersController>().at("/api")`. Sources: examples `02-providers`, `15-http-requests`, `16-http-enhancers`, `18-http-streaming`, `23-ws-gateway`, `25-rpc-basics`, `29-grpc-service`.
+Route parameters are spelled `{id}`. A controller takes no route prefix. The prefix is set at registration, in a hand-written module: `m.controller::<UsersController>().at("/api")`.
 
 ### Enhancers
 
@@ -41,7 +41,7 @@ Route parameters are spelled `{id}`. A controller takes no route prefix. The pre
 | `HttpException` | `CallError::new(ErrorKind::NotFound, "..")`, or a domain error implementing `Classify` |
 | `ValidationPipe` | `Valid<Json<T>>` with `#[derive(Validate)]` on `T`; a failure is a `422` |
 
-A guard, interceptor or error handler is a type implementing the trait, and the role is read from the trait, so there is no marker attribute. An enhancer is written by type (`#[guards(AuthGuard)]`), by value (`value = RateLimit::per_second(100)`), or by closure (`with = |t: Dep<Trace>| Stamp::new(t)`). The stack order is global, then controller, then method. The same `impl<T: Transport> Guard<T>` can guard an HTTP route and an RPC message (example `41-one-guard-two-transports`).
+A guard, interceptor or error handler is a type implementing the trait, and the role is read from the trait, so there is no marker attribute. An enhancer is written by type (`#[guards(AuthGuard)]`), by value (`value = RateLimit::per_second(100)`), or by closure (`with = |t: Dep<Trace>| Stamp::new(t)`). The stack order is global, then controller, then method. The same `impl<T: Transport> Guard<T>` can guard an HTTP route and an RPC message (see [Guards](/docs/request-lifecycle/guards#one-guard-for-several-transports)).
 
 ### Reading the request
 
@@ -68,8 +68,6 @@ Extractors are handler parameters, matched by type. See [Extractors](/docs/extra
 | `multi: true` providers | `into dyn Plugin: [MetricsPlugin, TracingPlugin]`, injected as `Many<dyn Plugin>` |
 | `DynamicModule`, `forRoot()` | A module that is a value: `StoreModule::for_root(url)`. Equal values are one module; `.keyed::<Q>()` imports one module twice under two qualifiers |
 
-Sources: examples `02-providers`, `03-traits-and-qualifiers`, `04-collections-and-optional`, `07-configured-modules`.
-
 ### Lifecycle hooks
 
 | NestJS | Ulo |
@@ -79,9 +77,9 @@ Sources: examples `02-providers`, `03-traits-and-qualifiers`, `04-collections-an
 | `OnModuleDestroy` | `OnModuleDestroy` |
 | `BeforeApplicationShutdown` | `BeforeApplicationShutdown`, receiving `&Signal` |
 | `OnApplicationShutdown` | `OnApplicationShutdown`, receiving `&Signal` |
-| `app.enableShutdownHooks()` | Passing a signal future to `serve`: `app.serve(shutdown_signal())` |
+| `app.enableShutdownHooks()` | `ulo_runtime_tokio::run(AppModule, server)` serves until SIGINT or SIGTERM and then runs the shutdown sequence. An application that writes the phases itself passes a signal future to `serve`: `app.serve(shutdown_signal())` |
 
-A hook is a trait implemented on a singleton provider, and `#[injectable]` registers whichever are implemented. A readiness check with retries is written against `ModuleDef` (example `09-lifecycle`). A hook on an `execution` or `transient` type is a compile error. The shutdown order is on [Production](/docs/deployment/production#graceful-shutdown).
+A hook is a trait implemented on a singleton provider, and `#[injectable]` registers whichever are implemented. A readiness check with retries is written against `ModuleDef` (see [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks#readiness-checks)). A hook on an `execution` or `transient` type is a compile error. The shutdown order is on [Shutdown](/docs/core-concepts/shutdown).
 
 ### Platforms, transports and integrations
 
@@ -117,7 +115,7 @@ export class NotesController {
 }
 ```
 
-The same controller in Ulo, from `examples/15-http-requests`, which imports `Dep` and the macros from `ulo`, and `Classify`, `Created`, `Json`, `Path`, `Valid` and `Validate` from `ulo_http`:
+The same controller in Ulo, which imports `Dep` and the macros from `ulo`, and `Classify`, `Created`, `Json`, `Path`, `Valid` and `Validate` from `ulo_http`:
 
 ```rust
 #[derive(Deserialize, Validate)]
@@ -193,7 +191,7 @@ A handler returns `Result<T, E>` where `E` implements `Classify` or is a `CallEr
 
 ### Middleware is one app-wide stage, scoped by path
 
-HTTP middleware is declared in a module's metadata, in a hand-written `Module`, because `#[module]` has no slot for it (example `17-http-pre-dispatch`). Its entries apply to the whole application and are scoped by path pattern, not by module:
+HTTP middleware is declared in a module's metadata, in a hand-written `Module`, because `#[module]` has no slot for it (see [Middleware](/docs/request-lifecycle/middleware#declaring-the-stage)). Its entries apply to the whole application and are scoped by path pattern, not by module:
 
 ```rust
 m.meta::<PreDispatch>()
@@ -214,11 +212,11 @@ An `execution`-scoped provider is built once per execution: one HTTP request, on
 
 ### Startup is in phases
 
-There is no `app.listen(port)`. Building, wiring, connecting, binding servers, listening and serving are separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` returns, and `serve` returns when its signal future resolves or `close` is called. See [Deployment](/docs/deployment).
+There is no `app.listen(port)`. Building, wiring, connecting, binding servers, listening and serving are separate steps, and the server is a choice made in `main` (`Server::new("0.0.0.0:8080")`). `ulo_runtime_tokio::run(AppModule, Server::new(..))` performs all of them on a runtime it starts, for an application that sets no builder option and needs nothing between the phases. `wire()` and `listen()` each report all their problems together, and `listen()` reports configuration problems before port conflicts. Shutdown hooks run when `serve` returns, and `serve` returns when its signal future resolves or `close` is called. `run` supplies the signal future. See [Shutdown](/docs/core-concepts/shutdown) and [Deployment](/docs/deployment).
 
 ### Macros are optional
 
-Every macro expands to calls on a public value API (`impl Module for X`, `ModuleDef::provide`, `Mount::handler`). The lifecycle readiness checks, pre-dispatch metadata and keyed imports have no macro spelling and use it directly. Example `14-without-macros` is example 06 written that way.
+Every macro expands to calls on a public value API (`impl Module for X`, `ModuleDef::provide`, `Mount::handler`). The lifecycle readiness checks, pre-dispatch metadata and keyed imports have no macro spelling and use it directly.
 
 ## Next
 

@@ -13,9 +13,9 @@ From the project root:
 ulo dev
 ```
 
-`ulo dev` builds with `cargo build`, starts the binary, and rebuilds on every change to a `.rs` or `.toml` file. Paths in `.gitignore`, `target/` and `.git/` are not watched, and changes are throttled at 250 ms.
+`ulo dev` builds with `cargo build`, starts the binary, and rebuilds on every change to a `.rs`, `.toml` or `.proto` file. Paths in `.gitignore`, `target/` and `.git/` are not watched, and changes are throttled at 250 ms.
 
-The running application keeps serving while a rebuild runs. Only a build that succeeds stops it: the process gets SIGTERM, then SIGKILL after 2 seconds, and the new binary starts. A build that fails prints cargo's errors and leaves the running application in place. The 2-second window can be shorter than the application's own drain (10 seconds unless set), so a restart under `ulo dev` can cut an in-flight request that a production shutdown would have finished (see [Graceful shutdown](/docs/deployment/production#graceful-shutdown)).
+The running application keeps serving while a rebuild runs. Only a build that succeeds stops it: the process gets SIGTERM, then SIGKILL after 2 seconds, and the new binary starts. A build that fails prints cargo's errors and leaves the running application in place. The 2-second window can be shorter than the application's own drain (10 seconds unless set), so a restart under `ulo dev` can cut an in-flight request that a production shutdown would have finished (see [Shutdown](/docs/core-concepts/shutdown)).
 
 Options select what cargo builds; every flag is on [CLI Commands](/docs/cli/commands#ulo-dev).
 
@@ -27,13 +27,13 @@ Between the old process stopping and the new one binding, nothing listens, and c
 ulo dev --listen 127.0.0.1:3000
 ```
 
-The application's `main` does not change. Under `ulo dev`, a server written with the held address, as in `examples/01-hello`:
+The application's `main` does not change. Under `ulo dev`, a server written with the held address:
 
 ```rust
 Server::new(format!("127.0.0.1:{port}"))
 ```
 
-adopts the held socket in place of binding its own, so `ulo dev --listen 127.0.0.1:3000 -p ex-01-hello` restarts without refusing a connection. An application that names its socket explicitly, as `examples/40-socket-activation` does with `Endpoint::inherited_index(0)`, adopts descriptor 3 whatever the address. See [Socket activation](/docs/deployment/socket-activation).
+adopts the held socket in place of binding its own, so `ulo dev --listen 127.0.0.1:3000` restarts without refusing a connection. An application that names its socket explicitly, with `Endpoint::inherited_index(0)`, adopts descriptor 3 whatever the address. See [Socket activation](/docs/deployment/socket-activation).
 
 `--listen` takes an address with a host (`0.0.0.0:8080`), not a bare port, and holds TCP sockets only: a UDP link binds its address itself. Holding needs Unix file-descriptor passing, so on other platforms the flag is ignored with a warning.
 
@@ -43,7 +43,7 @@ adopts the held socket in place of binding its own, so `ulo dev --listen 127.0.0
 
 ```bash
 cargo install watchexec-cli
-watchexec -r -e rs,toml -- cargo run
+watchexec -r -e rs,toml,proto -- cargo run
 ```
 
 [bacon](https://dystroy.org/bacon/) is a terminal UI built around compile feedback. `bacon run` rebuilds and restarts the application on save, and plain `bacon` runs `cargo check` on save.
