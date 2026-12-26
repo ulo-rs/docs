@@ -5,8 +5,6 @@ description: Declaring a provider, injecting it with Dep, and what happens when 
 
 A provider is a type the container builds once and hands to everything that asks for it. You ask by writing `Dep<T>` as a field or a parameter. The container reads the type, finds the binding, and fills it in.
 
-This page follows `examples/02-providers`.
-
 ## Two ways to declare one
 
 Put `#[injectable]` on a struct and every field is injected. A field marked `#[construct(default)]` is the type's own state and is set from `Default`.
@@ -76,7 +74,7 @@ pub struct AppModule;
 
 `Dep<T>` holds an `Arc<T>`. Every holder of a binding holds the same `Arc`, whether the binding was aliased, exported or re-exported. A service is never cloned; `Dep` clones the pointer. Mutation goes through interior mutability, which is why `Counter` holds an `AtomicU64`.
 
-The example's test reads the counter from outside the application and checks that it is the instance the requests used:
+After two requests, the counter read from outside the application is the instance they used:
 
 ```rust
 let counter: Dep<Counter> = server.handle.get().await.unwrap();
@@ -125,12 +123,3 @@ assert_eq!(reason.to_string(), "the salutation is empty");
 `StartupError` and `ConnectError` are exported from `ulo`. `error.to_string()` reads ``failed to construct `Greeter` in EmptySalutationModule: the salutation is empty``. The error that comes from your constructor passes through the container's redaction first: a registered `ulo::Secret<_>` (a wrapper for a credential; see [Secrets](/docs/configuration/secrets)) in its text is replaced, and so is the userinfo of anything shaped like a URL.
 
 A constructor's wait is bounded. The default is `construct_timeout`, 30 seconds, set on the builder with `App::builder(..).construct_timeout(..)`, and `#[injectable(timeout = Duration::from_secs(5))]` sets one for a type. Bounds need a clock. See [Application phases](/docs/core-concepts/application-phases).
-
-## Running the example
-
-```
-cargo run -p ex-02-providers
-curl http://127.0.0.1:3000/    # Hello #1, then Hello #2
-```
-
-The server listens on `PORT`, default 3000.

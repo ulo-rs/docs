@@ -3,7 +3,7 @@ title: Validation
 description: Declarative rules on a request type, checked by Valid before the handler runs.
 ---
 
-Validation is opt-in through the parameter type. `Valid<P>` extracts `P`, runs `P`'s rules, and fails the call with a 422 that names each failing field. The example is `examples/15-http-requests`.
+Validation is opt-in through the parameter type. `Valid<P>` extracts `P`, runs `P`'s rules, and fails the call with a 422 that names each failing field.
 
 ```rust
 use serde::Deserialize;
@@ -56,7 +56,7 @@ content-type: application/problem+json
 }
 ```
 
-The `violations` entries also carry a `description`. `detail` names the outermost extractor, `Json` for `Valid<Json<NewNote>>`. The refusal happens before the handler and before any per-execution controller is built, so a refused note is never created. `tests/requests.rs` lists the notes afterwards and finds none.
+The `violations` entries also carry a `description`. `detail` names the outermost extractor, `Json` for `Valid<Json<NewNote>>`. The refusal happens before the handler runs, so a refused note is never created.
 
 An error handler sees the failure as `ExtractError::Invalid { param, violations, .. }` through `CallError::source_as`, and can reshape it. See [Error Handling](/docs/request-lifecycle/error-handling).
 

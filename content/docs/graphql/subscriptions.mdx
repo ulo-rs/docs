@@ -7,7 +7,7 @@ description: Serve GraphQL subscriptions over graphql-transport-ws beside the HT
 
 The gateway is behind `ulo-graphql-http`'s default `subscriptions` feature, which brings the WebSocket transport. The application imports `WsModule` once, because the gateway is reachable through it. `GraphqlModule` does not import it, since a second import would make a second `WsModule` identity beside the application's.
 
-```rust title="examples/32-graphql-subscriptions/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo::module;
 use ulo_graphql_http::{GraphqlConfig, GraphqlModule};
 use ulo_ws::WsModule;
@@ -22,7 +22,7 @@ pub struct AppModule;
 
 The subscription reads from a provider, so anything that can reach the provider feeds every open subscription. Here `Ticker` wraps a `tokio::sync::broadcast` channel:
 
-```rust title="examples/32-graphql-subscriptions/src/lib.rs"
+```rust title="src/lib.rs"
 use async_graphql::{Context, Subscription};
 use futures_util::{Stream, stream};
 use ulo_graphql_async_graphql::dep;
@@ -39,13 +39,13 @@ impl Subscriptions {
 }
 ```
 
-`Ticker` is exported from `ApiModule` so `dep::<Ticker>` finds it. The example binary has nothing that publishes; `tests/subscriptions.rs` calls `Ticker::publish`.
+`Ticker` is exported from `ApiModule` so `dep::<Ticker>` finds it. `sender` is the channel's `broadcast::Sender<u64>`. Nothing in the listing publishes: any provider or handler that reads `Dep<Ticker>` and sends on it feeds the subscription.
 
 ## The protocol
 
 A client opens the socket offering the `graphql-transport-ws` subprotocol, sends `connection_init`, and receives `connection_ack`. Each `subscribe` message starts one execution under its own `id`:
 
-```json title="examples/32-graphql-subscriptions/tests/subscriptions.rs"
+```json
 { "type": "subscribe", "id": "t", "payload": { "query": "subscription { ticks }" } }
 ```
 

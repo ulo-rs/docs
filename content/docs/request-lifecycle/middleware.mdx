@@ -5,11 +5,11 @@ description: The pre-dispatch stage on HTTP, where CORS, tower layers and path-s
 
 Middleware is the one role that runs before the handler is chosen. It takes the whole HTTP request and either passes it on or answers it. Anything that needs a route, a context or a typed error belongs in a [guard](/docs/request-lifecycle/guards) or an [interceptor](/docs/request-lifecycle/interceptors) instead.
 
-Middleware is HTTP-specific, and gRPC has a stage of the same shape (`PreDispatch<Grpc>`). The example for this page is `examples/17-http-pre-dispatch`.
+Middleware is HTTP-specific, and gRPC has a stage of the same shape (`PreDispatch<Grpc>`).
 
 ## Writing a middleware
 
-A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`. `Hits` below is the example's own request counter.
+A middleware implements `Middleware`, takes the request and a `Next`, and answers a `Result<Response, BoxError>`. It is an ordinary container binding, so it takes dependencies with `Dep<T>`. `Hits` below is the application's own request counter.
 
 ```rust
 use std::sync::atomic::Ordering;
@@ -84,7 +84,7 @@ A scope is a route pattern whose last segment may be `*` or `{*name}`, matching 
 
 The server refuses to start when a scope shares no path with any route: `["/admin/*", "/typo"]` fails for `/typo`. An empty pattern list is refused too.
 
-In the example, `/admin/panel` runs the entry and `/admin/health` skips it. `tests/pre_dispatch.rs` asserts that neither the excluded route nor a route outside `/admin/*` increments the counter.
+With the `ApiKey` entry above, `/admin/panel` runs the entry and `/admin/health` skips it. Neither the excluded route nor a route outside `/admin/*` increments the counter.
 
 ### Two sub-steps
 
@@ -108,7 +108,7 @@ pub fn served_by() -> tower::util::MapResponseLayer<fn(Response) -> Response> {
 }
 ```
 
-In the example this layer stamps every answer, a 401 refusal, a 404 and a CORS preflight included.
+This layer stamps every answer, a 401 refusal, a 404 and a CORS preflight included.
 
 Two limits come with tower:
 

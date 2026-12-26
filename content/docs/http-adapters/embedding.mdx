@@ -17,7 +17,7 @@ Routing, extraction, pre-dispatch, dispatch and error rendering run inside the a
 
 ## Example
 
-`examples/21-http-in-axum` answers `/api/*` from an Ulo app and `/health` from axum, on one socket.
+This program answers `/api/*` from an Ulo app and `/health` from axum, on one socket.
 
 ```rust
 use axum::Router;
@@ -51,7 +51,7 @@ async fn main() -> Result<(), ulo::BoxError> {
 }
 ```
 
-`AppModule` in the host pages' mounting snippets is the application's root module. Routes in the controller are written as in any Ulo app. The host strips `/api` before the app sees the path, and `nested_at` tells the app which prefix that was.
+`ex_21_http_in_axum` is the name of the application's library crate, which holds the two functions above and a `builder()` returning `App::builder(AppModule)`. `AppModule` in the host pages' mounting snippets is the application's root module. Routes in the controller are written as in any Ulo app. The host strips `/api` before the app sees the path, and `nested_at` tells the app which prefix that was.
 
 The order is the same as for a server: `Embedded::new()` is the server given to `bind`, and `server.handle()` is taken before `bind` consumes it. `listen` still prepares the server: it builds the route table, checks CORS and path parameters, and checks the app against the host's declared limits. Nothing is bound, so `app.addresses()` is empty. Port 0, inherited sockets and TLS are set on the host.
 
@@ -122,4 +122,4 @@ The app writes `Routing` into the response's extensions so host middleware can r
 
 ## Conformance
 
-`ulo-http-conformance` runs one scenario list against the hyper server and against every adapter, nested and as fallback. It asserts byte-identical responses wherever a scenario depends on no declared limit, and checks each declared limit in both directions: a host that passes a scenario it declares unsupported fails. The crate is published, so a host outside this repository runs the same suite; `crates/ulo-codegen-tests/fixtures/community-host` is one written against the public API alone. A scenario a host declares not applicable is reported ignored with the reason exactly as declared.
+`ulo-http-conformance` runs one scenario list against the hyper server and against every adapter, nested and as fallback. It asserts byte-identical responses wherever a scenario depends on no declared limit, and checks each declared limit in both directions: a host that passes a scenario it declares unsupported fails. The crate is published, so a host written outside the framework runs the same suite. A scenario a host declares not applicable is reported ignored with the reason exactly as declared.

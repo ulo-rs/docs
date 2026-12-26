@@ -3,7 +3,7 @@ title: Logging and Tracing
 description: The tracing spans every transport opens, W3C trace context across transports, and exporting both with OpenTelemetry.
 ---
 
-Ulo emits `tracing` events and spans and installs no subscriber. The subscriber is the application's: `tracing_subscriber::fmt` for logs on stdout, an OpenTelemetry layer for traces, or both on one registry. The example is `examples/38-tracing`.
+Ulo emits `tracing` events and spans and installs no subscriber. The subscriber is the application's: `tracing_subscriber::fmt` for logs on stdout, an OpenTelemetry layer for traces, or both on one registry.
 
 ## One span per call
 
@@ -66,9 +66,9 @@ fn traceparent(exec: &ExecutionRef) -> String {
 
 `AppBuilder::trace(TraceMode::Off)` turns it all off: nothing is read or written, and `traceparent` is an ordinary header.
 
-### What the example shows
+### Across three hops
 
-In `examples/38-tracing`, an HTTP edge calls an RPC service, which calls a gRPC service, as three apps in one process. A request carrying `traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01` is answered with the `traceparent` each hop saw. `tests/chain.rs` asserts:
+Take an HTTP edge that calls an RPC service, which calls a gRPC service, as three apps in one process. A request carrying `traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01` is answered with the `traceparent` each hop saw. The trace that results:
 
 - the trace id is the one the caller sent, on all three hops;
 - each hop has a span of its own, and each span's parent is the span that called it;
@@ -94,10 +94,10 @@ Import its module in the root module, `m.import(otel.module())`. The module bind
 
 - `OtelOptions::from_env` reads `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG`. `OtelOptions::from_config(&config, path)` reads the same fields from a configuration section.
 - Sampling is parent-based: a remote parent whose sampled flag is clear exports nothing. `OTEL_TRACES_SAMPLER` accepts `parentbased_always_on`, `parentbased_always_off` and `parentbased_traceidratio`.
-- Filter the subscriber. The layer exports every span it is given, and h2 and hyper open trace-level spans. One request through the example chain exported 170 spans without the `INFO` filter.
+- Filter the subscriber. The layer exports every span it is given, and h2 and hyper open trace-level spans. One request through the three hops above exported 170 spans without the `INFO` filter.
 - The flush runs in the application-shutdown hook, after the sockets close, so the last spans are included. It needs a `Timer`: an app without one that imports the module is refused at startup.
 
-The exporter takes an `Exporter`, and the example's tests replace the OTLP one with an in-memory exporter (`tests/support/memory.rs`, about 20 lines).
+`Otel::new` takes any `Exporter`, so a test can pass an in-memory one in place of `OtlpExporter`.
 
 ## Logs
 

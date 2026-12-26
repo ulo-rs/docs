@@ -5,8 +5,6 @@ description: Global modules, modules that take a value, and one module imported 
 
 A module often needs a value from the application: a database URL, a feature flag. The module takes the value as a struct field, and two different values are two modules. `.keyed::<Q>()` imports one module twice under two qualifiers, and a global module's exports are visible without an import.
 
-This page follows `examples/07-configured-modules`.
-
 ## A module that takes a value
 
 A module can be a struct with fields. Its identity is its type and its value: two values of one type are two modules, and the same value imported twice is one. The struct derives `Clone, PartialEq, Eq, Hash`, and `#[module]` can read `self` in its lists.
@@ -109,7 +107,7 @@ pub struct AppConfig {
 pub struct ConfigModule;
 ```
 
-The global module still has to be imported once, somewhere, so that it registers: the example's `AppModule` lists `ConfigModule` in `imports`. The test shows `Banner`'s module reaching `AppConfig` without importing it:
+The global module still has to be imported once, somewhere, so that it registers: the `AppModule` above lists `ConfigModule` in `imports`. `Banner`'s module reaches `AppConfig` without importing it:
 
 ```rust
 /// Reads `AppConfig` without importing `ConfigModule`: only a global export reaches it.
@@ -128,11 +126,3 @@ struct WithBanner;
 A global module is a way to share configuration and cross-cutting services. Prefer ordinary imports where a dependency is specific to a few modules, because an import documents who depends on whom.
 
 The core itself binds `dyn Timer` and `dyn Runtime` in a global module, so any provider can read them as `Dep<dyn Timer>`. A module that binds `dyn Timer` itself is refused as two sources for one key.
-
-## Running the example
-
-```
-cargo run -p ex-07-configured-modules
-```
-
-`GET /config` answers `ledger`, `GET /primary` answers `postgres://primary`, `GET /replica` answers `postgres://replica`.

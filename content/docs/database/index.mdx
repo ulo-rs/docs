@@ -21,9 +21,9 @@ Every store crate needs the application to run on tokio. An application on anoth
 
 ## One database
 
-This is `examples/35-db-sqlx`. The module reads the `database` section, applies the migrations in `migrations/`, and binds SQLx's own `PgPool`:
+The module reads the `database` section, applies the migrations in `migrations/`, and binds SQLx's own `PgPool`:
 
-```rust title="examples/35-db-sqlx/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo::{Module, ModuleDef, ModuleIdentity, controller};
 use ulo_db_sqlx::sqlx::{self, PgPool};
 use ulo_db_sqlx::{Postgres, SqlxModule};
@@ -42,7 +42,7 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 
 A provider takes the pool as a dependency, and queries go through the library:
 
-```rust title="examples/35-db-sqlx/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo::{BoxError, Dep, injectable};
 
 #[injectable]
@@ -58,9 +58,9 @@ impl Notes {
 }
 ```
 
-The options come from the [configuration](/docs/configuration) the application loaded in `main`. The example uses the environment alone:
+The options come from the [configuration](/docs/configuration) the application loaded in `main`. This one uses the environment alone:
 
-```rust title="examples/35-db-sqlx/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_config::{Config, Env, Values};
 
 pub fn config(env: Env, explicit: Values) -> Config {
@@ -68,8 +68,10 @@ pub fn config(env: Env, explicit: Values) -> Config {
 }
 ```
 
+`register` belongs to the `impl Module for AppModule` of a root that holds the `Config` in a field, `config`, and `Note` and `NotesController` are the application's own. `main` is the one from the [Quick Start](/docs/getting-started/quick-start) with `AppModule { config: config(Env::process(), Values::new()) }` as the root. `ulo new my-app --db sqlx-postgres` writes a project of this shape, without the migrations.
+
 ```bash
-APP_DATABASE__URL=postgres://postgres:pw@127.0.0.1/postgres APP_DATABASE__MAX_CONNECTIONS=5 cargo run -p ex-35-db-sqlx
+APP_DATABASE__URL=postgres://postgres:pw@127.0.0.1/postgres APP_DATABASE__MAX_CONNECTIONS=5 cargo run
 ```
 
 A module built in code, without a `Config`, uses `from_options(options)` instead of `from_config(&config, path)`.

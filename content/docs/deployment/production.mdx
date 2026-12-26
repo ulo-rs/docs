@@ -21,8 +21,6 @@ APP_SERVER__ADDRESS=0.0.0.0:8080 ./my-app
 
 The `config/` directory has to be present in the working directory at run time. A source that cannot be read is reported by `wire()` with every other problem, and the process exits before any socket opens. See [Configuration](/docs/configuration) and [Project Structure](/docs/getting-started/project-structure).
 
-The examples read a single `PORT` variable instead and bind `127.0.0.1`.
-
 ## Listening on all interfaces
 
 A server binds the endpoint it is given. Inside a container or behind a proxy, bind `0.0.0.0`:
@@ -37,50 +35,21 @@ use ulo_http_hyper::Server;
 
 ## Graceful shutdown
 
-`ulo_runtime_tokio::run(root, servers)` (and `ulo_runtime_smol::run`) serves until SIGINT or SIGTERM (Ctrl-C and Ctrl-Close on Windows on tokio) and then runs the sequence below. `docker stop`, systemd and Kubernetes all send SIGTERM first, so `run` is the whole wiring. Its signal handlers are installed before `wire`, so a SIGTERM that arrives while `connect` runs hooks and readiness checks is held: the application finishes starting and then shuts down, where the default action would end the process with no hook run.
+Serve with `ulo_runtime_tokio::run(root, servers)` (or `ulo_runtime_smol::run`), or pass `shutdown_signal()` to `serve`. `docker stop`, systemd and Kubernetes all send SIGTERM first, and both resolve on it. Set `drain_timeout`, the window in-flight requests get, and `shutdown_timeout`, the cap on the whole sequence. The sequence, the triggers and the report are on [Shutdown](/docs/core-concepts/shutdown).
 
-A second signal, from the first on until `run` returns, ends the process at once: `run` writes `shutdown cut short by a second signal, <signal>` to stderr and exits with status 130 (SIGINT) or 143 (SIGTERM). No hook runs and no server closes. A supervisor reads the status as a failure.
-
-An application that sets `drain_timeout` or `shutdown_timeout` writes the chain itself and passes `serve(signal)` a future. `serve` runs until that future resolves or `close` is called. `ulo_runtime_tokio::shutdown_signal()` resolves on the first SIGINT or SIGTERM and yields a `Signal` named after it, but installs its handlers when first polled and does not end the process on a second signal. `examples/10-shutdown` shows the knobs and the report:
-
-```rust title="examples/10-shutdown/src/lib.rs"
-pub fn builder() -> AppBuilder {
-    App::builder(AppModule).drain_timeout(DRAIN).shutdown_timeout(SHUTDOWN_CAP)
-}
-```
-
-```rust title="examples/10-shutdown/src/main.rs"
-use ulo_runtime_tokio::shutdown_signal;
-
-let shutdown = app.serve(shutdown_signal()).await?;
-println!("closed on {}: {} abandoned", shutdown.signal, shutdown.abandoned);
-```
-
-The example sets `DRAIN` to 5 seconds and `SHUTDOWN_CAP` to 25 seconds.
-
-The sequence runs once per application, started by whichever trigger arrives first: the signal future, `close(signal)` on the application or on an `AppHandle`, or a server's `serve` ending while the application runs.
-
-1. `BeforeApplicationShutdown` hooks run in reverse connect order, while the application still serves normally. A service that deregisters from discovery does it here.
-2. Servers stop accepting. HTTP/2 and gRPC send GOAWAY, HTTP/1 closes idle keep-alive connections, and WebSocket closes idle connections with code 1001.
-3. The application waits for live executions to end on their own, up to `drain_timeout` (10 seconds when unset). Nothing is cancelled in this window, and new executions are refused.
-4. At the timeout, cancellation fires on every execution still alive. Those whose answer is not yet committed are counted as abandoned. A request still held is answered `503` with `the server is shutting down`.
-5. `OnModuleDestroy` hooks run.
-6. Servers close their sockets, concurrently, each bounded by what is left of `shutdown_timeout`.
-7. `OnApplicationShutdown` hooks run.
-
-A handler can end its own work early by awaiting `ExecutionRef::draining()` (the `/watch` route of example 10).
+`run` takes no builder settings, so an application that sets `shutdown_timeout` writes the chain by hand (see [Application Phases](/docs/core-concepts/application-phases#the-phases-run-performs)), and a second signal during its drain does not end the process.
 
 ### Sizing the timeouts
 
-`drain_timeout` bounds step 3. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period. The process is then killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, so the example uses 25. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
+`drain_timeout` bounds the drain. `shutdown_timeout` caps the whole sequence, counted from the trigger, and is unset by default. Hooks run one after another, so twenty hooks at the default 10-second `hook_timeout` can outlast an orchestrator's grace period. The process is then killed mid-hook and nothing is reported. Set `shutdown_timeout` a few seconds under the grace period: Kubernetes defaults to 30 seconds, and 25 leaves a margin. When the cap expires, hooks not yet run are skipped, a drain still open cancels and abandons at once, and each server's `close` still starts with what time is left.
 
 ### The exit status
 
-`serve` returns `Result<Shutdown, ShutdownError>`. `Shutdown` carries the trigger's `signal`, the count of `abandoned` executions and `terminal_skipped`. Abandoned executions alone do not make the result an `Err`. A failure in the sequence does: a hook that timed out or panicked, a server whose `close` failed, or a server whose `serve` ended while the application was running. `run` answers such a shutdown as `RunError::Shutdown`, and `main` in the examples returns `Result` and ends with `?` on `run` or `app.serve(..)`, so such a shutdown exits non-zero.
+`serve` returns `Result<Shutdown, ShutdownError>`. `Shutdown` carries the trigger's `signal`, the count of `abandoned` executions and `terminal_skipped`. Abandoned executions alone do not make the result an `Err`. A failure in the sequence does: a hook that timed out or panicked, a server whose `close` failed, or a server whose `serve` ended while the application was running. `run` answers such a shutdown as `RunError::Shutdown`, and `main` returns `Result` and ends with `?` on `run` or `app.serve(..)`, so such a shutdown exits non-zero. Under `run`, a second signal during the drain ends the process with status 130 (SIGINT) or 143 (SIGTERM), which a supervisor reads as a failure: see [Shutdown](/docs/core-concepts/shutdown#run-and-a-second-signal).
 
-A server that dies at runtime starts the same sequence a signal would. The healthy servers drain, and `serve` returns `Err` naming the dead transport. `examples/10-shutdown` exercises this with a hand-written server (`src/dying.rs`).
+A server that dies at runtime starts the same sequence a signal would. The healthy servers drain, and `serve` returns `Err` naming the dead transport.
 
-A `Restart=on-failure` policy therefore restarts an application whose transport died. A panic inside a server's `serve` is the exception: it is caught and starts the shutdown, as an `Err` does.
+A `Restart=on-failure` policy therefore restarts an application whose transport died. A panic inside a server's `serve` is caught and starts the same shutdown, and `serve` returns `Err` with `ServeEnd::Panicked` holding the redacted message, so the policy restarts the application then too.
 
 ### Detached tasks
 
@@ -100,7 +69,7 @@ m.import(HealthModule::new());
 m.import(HealthHttp::new());
 ```
 
-When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness false, then waits its `lag` before servers stop accepting, so a load balancer can stop routing first. The lag defaults to zero. Leave it at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. `examples/34-health` shows the module, `lag` and the checks. See [Health checks](/docs/techniques/health).
+When a shutdown begins, `HealthModule`'s before-shutdown hook turns readiness false, then waits its `lag` before servers stop accepting, so a load balancer can stop routing first. The lag defaults to zero. Leave it at zero when the pod has a `preStop` sleep, and set it to a few seconds when it has none. See [Health checks](/docs/techniques/health).
 
 ## Load limits
 
@@ -185,4 +154,4 @@ fn who(&self, cx: HttpCx) -> String {
 
 The header is walked from the right, past each hop inside a trusted range, and the first address outside them is the answer, so an address a client wrote at the left of the list is never reached through a proxy that appends. A request from a peer outside every trusted range is answered as that peer with its headers unread. `client_addr()` is always the connecting peer. `client_ip()` is `None` only on an embedding whose host supplies no peer address.
 
-TLS can end at the proxy, or at the application with `Server::tls` (see [HTTP Servers](/docs/http-adapters) and `examples/20-http-tls`).
+TLS can end at the proxy, or at the application with `Server::tls` (see [HTTP Servers](/docs/http-adapters) and [TLS](/docs/http-adapters/tls)).

@@ -7,7 +7,7 @@ TLS is a property of a server crate. `ulo-net` loads the certificate into a rust
 
 ## PEM files
 
-`examples/20-http-tls`:
+A server built from two PEM files:
 
 ```rust
 use ulo_http_hyper::Server;
@@ -27,7 +27,11 @@ To try it:
 ```
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
   -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout key.pem -out cert.pem
-TLS_CERT=cert.pem TLS_KEY=key.pem cargo run -p ex-20-http-tls
+```
+
+Pass `cert.pem` and `key.pem` to `server`, start the application, then:
+
+```
 curl --cacert cert.pem https://localhost:3000/
 ```
 

@@ -9,9 +9,9 @@ A supervisor (systemd, `ulo dev --listen`, a test) binds and listens, then start
 
 ## In the application
 
-`examples/40-socket-activation` chooses between an address and an inherited socket in one function:
+One function chooses between an address and an inherited socket:
 
-```rust title="examples/40-socket-activation/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_http_hyper::Server;
 use ulo_net::Endpoint;
 
@@ -26,7 +26,7 @@ pub fn server(activated: bool, port: &str) -> Server {
 }
 ```
 
-```rust title="examples/40-socket-activation/src/main.rs"
+```rust title="src/main.rs"
 let port = std::env::var("PORT").unwrap_or_else(|_| "3000".into());
 let activated = std::env::var_os("LISTEN_FDS").is_some();
 let app = ex_40_socket_activation::builder()
@@ -39,7 +39,7 @@ let app = ex_40_socket_activation::builder()
     .await?;
 ```
 
-Keeping the address branch lets the binary run on its own, from `cargo run` or a test. The dependencies are `ulo`, `ulo-http`, `ulo-http-hyper`, `ulo-net` and `ulo-runtime-tokio`.
+`ex_40_socket_activation` is the name of the application's library crate, and its `builder()` returns `App::builder(AppModule)`. Keeping the address branch lets the binary run on its own, from `cargo run` or a test. The dependencies are `ulo`, `ulo-http`, `ulo-http-hyper`, `ulo-net` and `ulo-runtime-tokio`. `Server::new(..)` takes text, a `SocketAddr` or an `Endpoint`; see [Addresses](/docs/core-concepts/application-phases#addresses).
 
 `Endpoint::inherited_index(0)` takes the first inherited socket. `Endpoint::inherited("name")` takes the one whose `LISTEN_FDNAMES` entry matches, which is how a service with several sockets tells them apart.
 
@@ -74,10 +74,10 @@ systemd starts `myapp.service` on the first connection and sets `LISTEN_PID` to 
 `ulo dev --listen 127.0.0.1:3000` is a supervisor that follows the same protocol and holds the socket across rebuilds:
 
 ```bash
-ulo dev --listen 127.0.0.1:3000 -p ex-40-socket-activation
+ulo dev --listen 127.0.0.1:3000
 ```
 
-Under `ulo dev --listen ADDR`, an application that never names an inherited socket adopts the held one too: every child runs with `ULO_DEV=1`, and a plain `Server::new("ADDR")` resolves to the held socket. Example 01 therefore restarts under `ulo dev --listen 127.0.0.1:3000 -p ex-01-hello` without refusing a connection. See [Development Workflow](/docs/getting-started/development-workflow).
+Under `ulo dev --listen ADDR`, an application that never names an inherited socket adopts the held one too: every child runs with `ULO_DEV=1`, and a plain `Server::new("ADDR")` resolves to the held socket. Such an application therefore restarts under `ulo dev --listen 127.0.0.1:3000` without refusing a connection. See [Development Workflow](/docs/getting-started/development-workflow).
 
 ## What is refused
 
@@ -87,8 +87,16 @@ Adoption is checked in `listen()` before any socket is used, and a failure stops
 - `LISTEN_PID` names another process: `PidMismatch`. An application whose servers all use plain addresses is not affected by a stale value.
 - The index or name nobody handed over: `StartupError::Configure` naming it.
 
-These cases are pinned by `examples/40-socket-activation/tests/binary.rs` and `tests/refusal.rs`.
+A refusal reads:
+
+```text
+endpoint `web`: inherited descriptor #3 is not a listening TCP socket
+no inherited socket #0
+no inherited socket is named `web`
+```
+
+A descriptor no endpoint names fails nothing, and the sockets beside it are served. These are `StartupError::Configure`, reported before any port conflict. The variables stay in the environment after adoption. A child spawned later fails the `LISTEN_PID` check, so no cleanup is needed.
 
 Socket activation is Unix only. Off Unix an inherited endpoint fails startup as unsupported, and an address endpoint works as usual. UDP sockets are not adopted: a UDP RPC link binds its own address.
 
-The example does not show handing in an already-bound `std::net::TcpListener` without the environment protocol; the public API has no such path.
+The public API has no path for handing in an already-bound `std::net::TcpListener` without the environment protocol.

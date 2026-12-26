@@ -14,7 +14,7 @@ sea-orm = "2.0"
 The features are `postgres`, `mysql`, `sqlite` and `tls`, the last on by default and shared with `ulo-db-sqlx`. With no engine feature the crate accepts no URL. The application depends on `sea-orm` itself for entities and queries, with the SQLx the build already holds.
 
 
-```rust title="crates/ulo-db-seaorm/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_db_seaorm::{SeaOrmMigrations, SeaOrmModule};
 
 m.import(SeaOrmModule::from_config(&config, "database").migrate(SeaOrmMigrations::<Migrator>::new()));

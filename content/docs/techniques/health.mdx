@@ -13,9 +13,9 @@ description: Liveness, readiness and startup probes over HTTP and gRPC, fed by c
 
 ## Setup
 
-This is `examples/34-health`. The app imports the health module and one or both transports, and a module that owns a dependency contributes a check about it.
+The app imports the health module and one or both transports, and a module that owns a dependency contributes a check about it.
 
-```rust title="examples/34-health/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo::{injectable, module};
 use ulo_health::{Check, HealthModule};
 use ulo_health_grpc::HealthGrpc;
@@ -39,7 +39,7 @@ pub struct AppModule;
 
 A check is a named question about one dependency:
 
-```rust title="examples/34-health/src/lib.rs"
+```rust title="src/lib.rs"
 impl Check for CacheCheck {
     fn name(&self) -> &str {
         "cache"
@@ -75,7 +75,7 @@ A module loaded lazily cannot contribute a check, because the collection is read
 
 Nothing answers a probe before `listen`. `connect` and `listen` are the [application phases](/docs/core-concepts/application-phases). Before `listen`, readiness is read in process, through `Dep<Readiness>`:
 
-```rust title="examples/34-health/tests/probes.rs"
+```rust title="tests/probes.rs"
 let readiness = connected.get::<Readiness>().await.unwrap();
 let before = readiness.readiness().await;
 assert!(!before.is_up());
@@ -97,7 +97,7 @@ A route answers 200 when its probe passes and 503 when it does not. Kubernetes c
 
 By default the body carries nothing else, because a list of failing checks tells an outsider about internals. `.detail(true)` adds a `checks` object mapping each check's name to an array of results, each down check with its redacted reason:
 
-```json title="examples/34-health/tests/probes.rs"
+```json
 { "status": "fail", "checks": { "cache": [{ "status": "fail", "output": "the cache is cold" }] } }
 ```
 
@@ -113,9 +113,9 @@ The overall status is `NOT_SERVING` while any readiness check is down and turns 
 
 tonic-health answers a `Watch` on a name nobody registered with `NOT_FOUND`, where the protocol streams `SERVICE_UNKNOWN` and keeps the call open. Kubernetes' gRPC probe sends `Check` with the service name defaulting to `""`.
 
-The example binds both servers and warms the cache after `listen`. `/health/ready` answers 503 until that line has run:
+This part of `main` binds both servers and warms the cache after `listen`. `connected` is the application `connect()` returned. `/health/ready` answers 503 until that line has run:
 
-```rust title="examples/34-health/src/main.rs"
+```rust title="src/main.rs"
 let app = connected
     .bind(Server::new(format!("127.0.0.1:{port}")))
     .bind(ulo_grpc::Server::new(format!("127.0.0.1:{grpc_port}")))

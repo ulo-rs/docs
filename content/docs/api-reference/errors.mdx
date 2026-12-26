@@ -59,7 +59,7 @@ impl WiringErrors {
 }
 ```
 
-From `examples/11-wiring-report`, the report as a human reads it contains these lines:
+The report as a human reads it contains lines such as these:
 
 ```text
 wiring failed with 5 errors
@@ -73,7 +73,7 @@ dependency cycle: Chicken → Egg → Chicken
 scope violation: singleton `Directory` in BrokenModule depends on per-execution data
 ```
 
-Each failure is also data. The example matches `WiringError::DuplicateBinding { key, module, first, second }` and reads `first` and `second` as `Location`s, one line apart.
+Each failure is also data. `WiringError::DuplicateBinding { key, module, first, second, .. }`, for instance, holds the two registration sites in `first` and `second` as `Location`s.
 
 ### Pass 1: module graph
 
@@ -418,7 +418,7 @@ The macros raise `syn::Error`s spanned on the offending token and emit one asser
 
 The `Send + Sync` case has no Ulo note because rustc reports the unsatisfied auto trait from the bound's where-clause and drops any wrapper trait's note. The fix, `Send + Sync` as supertraits of the trait, is documented here and not diagnosed.
 
-The snapshot of each diagnostic is `crates/ulo-codegen-tests/tests/ui/*.stderr`, compared in CI. Wording that rustc itself writes follows the toolchain version. The ulo-written lines are stable.
+Wording that rustc itself writes follows the toolchain version. The ulo-written lines are stable.
 
 ## What is refused, and when
 

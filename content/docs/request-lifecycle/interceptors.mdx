@@ -3,7 +3,7 @@ title: Interceptors
 description: Wrap the handler, run code on both sides of it, or answer in its place.
 ---
 
-An interceptor wraps the handler, which suits work that needs both the call and its result, such as timing, logging or mapping a reply. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back. The example for this page is `examples/16-http-enhancers`.
+An interceptor wraps the handler, which suits work that needs both the call and its result, such as timing, logging or mapping a reply. It runs once an admitted call has built its interceptors, calls `next.run()` to reach the rest of the chain and the handler, and sees the result on the way back.
 
 ## The trait
 
@@ -15,7 +15,7 @@ pub trait Interceptor<T: Transport>: Send + Sync + 'static {
 
 `next.run()` consumes the `Next`, so the rest of the chain runs at most once. An interceptor that returns without calling it answers the call itself and the handler never runs.
 
-`Stamp` is the example's own type: a tier name and a `Dep<Trace>`, where `Trace` is a provider that records what ran.
+`Stamp` is an application type: a tier name and a `Dep<Trace>`, where `Trace` is a provider that records what ran.
 
 ```rust
 use ulo::{BoxError, Interceptor, Next};
@@ -31,11 +31,11 @@ impl Interceptor<Http> for Stamp {
 }
 ```
 
-`Stamp` in the example implements `Guard<Http>` as well, so one type serves both roles. A type implements a role for each transport it serves: `Interceptor<Http>` and `Interceptor<Rpc>` on one struct make it usable on handlers of both.
+`Stamp` implements `Guard<Http>` as well where [Guards](/docs/request-lifecycle/guards#declaring-guards) uses it, so one type serves both roles. A type implements a role for each transport it serves: `Interceptor<Http>` and `Interceptor<Rpc>` on one struct make it usable on handlers of both.
 
 ## Nesting order
 
-Interceptors nest in the same order guards run. Global is outermost, then controller, then method, and within a tier the order written. For `/reports/payroll` the example's trace reads:
+Interceptors nest in the same order guards run. Global is outermost, then controller, then method, and within a tier the order written. With a `Stamp` at each tier, `/reports/payroll` records:
 
 ```text
 global in, controller in, method in, handler, method out, controller out, global out

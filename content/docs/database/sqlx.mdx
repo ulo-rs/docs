@@ -16,7 +16,7 @@ The feature flags are `postgres`, `mysql` and `sqlite`, which select engines, an
 
 `sqlx::migrate!` expands to paths that resolve only in a crate that depends on `sqlx` under that name, so the application depends on `sqlx` directly with `features = ["macros"]`. Cargo unifies that with the `sqlx` that `ulo-db-sqlx` re-exports as `ulo_db_sqlx::sqlx`, so the build holds one SQLx. Import SQLx's types through that re-export:
 
-```rust title="examples/35-db-sqlx/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_db_sqlx::sqlx::{self, PgPool};
 use ulo_db_sqlx::{Postgres, SqlxModule};
 ```
@@ -56,10 +56,12 @@ A `PoolConnection` returns to its pool through a task SQLx spawns in its `Drop`,
 
 SQLx's Postgres driver derives its SCRAM key on the thread that polls the connect. Measured against `postgres:18` with `scram-sha-256`, the longest gap between two ticks of a 5 ms ticker on a one-thread runtime was 6.6 to 7.6 ms, so the derivation costs the thread about 2 ms.
 
-## Run the example
+## Run it
+
+The application is the one on [Database](/docs/database#one-database), with a `POST /notes` handler that inserts a row and a `main` that listens on `PORT`:
 
 ```bash
 docker run --rm -p 5432:5432 -e POSTGRES_PASSWORD=pw postgres:18
-APP_DATABASE__URL=postgres://postgres:pw@127.0.0.1/postgres APP_DATABASE__MAX_CONNECTIONS=5 PORT=7000 cargo run -p ex-35-db-sqlx
+APP_DATABASE__URL=postgres://postgres:pw@127.0.0.1/postgres APP_DATABASE__MAX_CONNECTIONS=5 PORT=7000 cargo run
 curl -d '{"title":"first"}' -H 'content-type: application/json' http://127.0.0.1:7000/notes
 ```

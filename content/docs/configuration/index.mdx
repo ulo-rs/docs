@@ -12,9 +12,9 @@ ulo-config = "=0.1.0-alpha.4"
 
 ## Layers
 
-This is `examples/33-config`. Each source overrides the ones added before it:
+Each source overrides the ones added before it:
 
-```rust title="examples/33-config/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_config::{Config, Defaults, DotEnv, Env, File, Values};
 
 pub fn config(dir: &Path, env: Env, explicit: Values) -> Config {
@@ -32,18 +32,18 @@ pub fn config(dir: &Path, env: Env, explicit: Values) -> Config {
 
 `main` decides where the process environment and the explicit values enter. No source finds the environment on its own, and a `.env` file is read into the layer and never into the process environment:
 
-```rust title="examples/33-config/src/main.rs"
+```rust title="src/main.rs"
 // The process environment is read here and nowhere else: no source finds it by itself.
 let config = ex_33_config::config(&dir, Env::process(), Values::new().set("http.host", "127.0.0.1").set("http.port", port));
 ```
 
-A test passes `Env::from_map([...])` instead.
+`ex_33_config` is the name of the application's library crate, `dir` the directory holding the files and `port` a port `main` chose. The rest of `main` builds the root module from `config` and serves it; [Project Structure](/docs/getting-started/project-structure#the-entry-point) shows a complete one. A test passes `Env::from_map([...])` in place of `Env::process()`.
 
 ## Reading the configuration
 
 `ConfigModule::<T>::new(&config)` registers the whole tree as one binding of type `T` and exports it. The module that imports it holds the `Config`, because `ConfigModule` reads its sections while the module registers:
 
-```rust title="examples/33-config/src/lib.rs"
+```rust title="src/lib.rs"
 use serde::Deserialize;
 use ulo::{controller, module};
 use ulo_config::{Config, ConfigModule};

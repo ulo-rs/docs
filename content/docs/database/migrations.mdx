@@ -5,11 +5,11 @@ description: Run migrations at startup, once across replicas, under a lock the s
 
 Migrations never run implicitly. `.migrate(migrator)` on a store module runs them in the module's init hook, after connecting, under a lock. MongoDB and Redis have no migrator and no `.migrate`.
 
-```rust title="examples/35-db-sqlx/src/lib.rs"
+```rust title="src/lib.rs"
 m.import(store.migrate(sqlx::migrate!("./migrations")));
 ```
 
-```sql title="examples/35-db-sqlx/migrations/0001_notes.sql"
+```sql title="migrations/0001_notes.sql"
 create table notes (
     id bigserial primary key,
     title text not null

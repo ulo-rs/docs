@@ -3,7 +3,7 @@ title: Limits and Timeouts
 description: Body limits, route timeouts, in-flight limits and the other HTTP server settings.
 ---
 
-The HTTP server carries its limits as settings on `Server`, and a route can override two of them with metadata. A setting that has no limit is named explicitly, so no setting is an `Option`: a count is `Count { Default, Max(n), Unlimited }` and a timeout is `Bound { Default, After(d), Unbounded }`.
+The HTTP server carries its limits as settings on `Server`, and a route can override two of them with metadata. A setting that has no limit is named explicitly, so no setting is an `Option`: a count is `Count { Default, Max(n), Unlimited }` and a timeout is `Bound { Default, After(d), Unbounded }`. Both are imported from `ulo_http::config`.
 
 ## Body limit
 
@@ -11,11 +11,11 @@ The HTTP server carries its limits as settings on `Server`, and a route can over
 Server::new(endpoint).max_body(SERVER_LIMIT)
 ```
 
-The default is 2 MiB. A body over the limit fails with 413 before it is deserialised. The limit holds every read of the body: the extractors, a guard's `HttpCx::take_body`, a middleware's `Request::body` and an upgrade handler's. A read past it ends with `ExtractError::TooLarge`, which answers 413 when returned. An unscoped pre-dispatch entry reads before routing, under the largest limit any route declares or the server's when that is larger. A scoped entry reads under the matched route's limit. `#[meta(MaxBody(..))]` overrides it for one route (`examples/19-http-uploads`; see [Multipart](/docs/extractors/multipart#limits)).
+The default is 2 MiB. A body over the limit fails with 413 before it is deserialised. The limit holds every read of the body: the extractors, a guard's `HttpCx::take_body`, a middleware's `Request::body` and an upgrade handler's. A read past it ends with `ExtractError::TooLarge`, which answers 413 when returned. An unscoped pre-dispatch entry reads before routing, under the largest limit any route declares or the server's when that is larger. A scoped entry reads under the matched route's limit. `#[meta(MaxBody(..))]` overrides it for one route (see [Multipart](/docs/extractors/multipart#limits)).
 
 ## Route timeouts
 
-`Timeout` is declared metadata on a handler or on a `#[handlers]` impl, as in `crates/ulo-http/tests/hand_written.rs`:
+`Timeout` is declared metadata on a handler or on a `#[handlers]` impl:
 
 ```rust
 use ulo_http::Timeout;

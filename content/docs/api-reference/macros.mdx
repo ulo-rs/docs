@@ -42,7 +42,7 @@ No scope word means `Auto`: a provider is a singleton, and an enhancer is a sing
 
 A type whose handlers a transport calls is a controller and takes `#[controller]` instead. An `#[injectable]` type is not a `Controller`, so `#[handlers]` on it and `#[module]`'s `controllers` both refuse it.
 
-Struct form and impl form, from `examples/05-scopes`:
+Struct form and impl form:
 
 ```rust
 #[injectable]
@@ -97,7 +97,7 @@ On an impl block, `#[controller]` and `#[handlers]` stack in either order, so th
 
 A controller whose handlers are mounted by hand implements `Handlers` itself. `Controller` is then the mark, with no methods, and `Handlers::mount` registers the handlers. See [Without macros](/docs/core-concepts/without-macros).
 
-From `examples/01-hello`:
+A controller with one route:
 
 ```rust
 #[controller]
@@ -174,7 +174,7 @@ A closure's body extends as far as it can, which is why the key comes first in `
 
 `#[module]` has no spelling for a readiness check (`.ready(..)`), a closure hook (`.on_init(..)`, `.on_destroy(..)`), a qualified closure binding, the `enhancer` mark or module metadata. A module that needs one implements `Module` by hand. It imports and is imported by attribute-written modules like any other. See [Without macros](/docs/core-concepts/without-macros).
 
-Unit module, qualified values and exports, from `examples/03-traits-and-qualifiers`:
+Unit module, qualified values and exports (`Db`, `Primary`, `Replica`, `PgUserRepo` and `UserController` are the application's own):
 
 ```rust
 #[module(
@@ -191,7 +191,7 @@ pub struct DbModule;
 pub struct AppModule;
 ```
 
-Global flag and `keyed` instances of a configured module, from `examples/07-configured-modules`:
+Global flag and `keyed` instances of a configured module (`primary()` and `replica()` build two `StoreModule` values; their definitions are omitted):
 
 ```rust
 #[module(global, providers = [AppConfig { name: "ledger" }], exports = [AppConfig])]
@@ -207,7 +207,7 @@ pub struct StoreModule {
 pub struct AppModule;
 ```
 
-Collection contributions from two modules, from `examples/04-collections-and-optional`:
+Collection contributions from two modules (`Plugin` is a trait and the three plugins implement it):
 
 ```rust
 #[module(providers = [into dyn Plugin: [ExtraPlugin]])]
@@ -293,7 +293,7 @@ Stacking is global, then controller, then method, and within a tier the order wr
 
 A controller-level entry is strict. `#[guards(AuthGuard)]` on an impl that mounts an HTTP and an RPC handler requires `Guard<Http>` and `Guard<Rpc>` for `AuthGuard`. A guard that guards three of four handlers is the bug the check exists to prevent. `http = AuthGuard` limits the entry to the HTTP handlers and checks only their role.
 
-One guard serving two transports, from `examples/41-one-guard-two-transports`:
+One guard serving two transports (`Shut` is a metadata type the application defines):
 
 ```rust
 impl<T: Transport> Guard<T> for Maintenance
@@ -316,13 +316,7 @@ impl ShopHttp {
 }
 ```
 
-Transport-scoped entry, from `examples/29-grpc-service`:
-
-```rust
-#[handlers]
-#[guards(grpc = TokenGuard)]
-impl CatalogService {
-```
+A transport key scopes an entry to one transport's handlers on an impl that mixes transports: `#[guards(grpc = TokenGuard)]` applies `TokenGuard` to gRPC handlers only. See [Enhancers](/docs/grpc/enhancers#where-they-attach).
 
 A closure is written synchronously, and the macro wraps a synchronous body in `async move`. `with = ..` is built once unless what its parameters read needs an execution, then per execution. A closure that creates per-call state but reads nothing per call must be written `with(execution) = ..`.
 
@@ -359,7 +353,7 @@ From `ulo-transport-macros`, re-exported by `ulo-transport` and by each transpor
 
 On a struct, one `#[classify(..)]` on the type. On an enum, one on each variant, or one on the enum as the default for variants that carry none. The generated impl names the first of `ulo-transport`, `ulo-rpc`, `ulo-http`, `ulo-ws` and `ulo-grpc` that the deriving crate depends on, so a crate needs no dependency beyond the transport it already uses.
 
-From `examples/25-rpc-basics`:
+A domain error that classifies as unprocessable:
 
 ```rust
 #[derive(Debug, Classify)]

@@ -3,7 +3,7 @@ title: Core types
 description: The types of the ulo crate an application names, with their signatures and when to use each.
 ---
 
-Signatures are copied from `crates/ulo/src`. Each type is re-exported at the crate root, so `use ulo::{App, Dep, Many}` is the import. Nothing here needs a runtime crate: the core uses `std::future`, a `BoxFuture` alias and the pluggable `Timer`, `Spawn` and `Runtime` traits.
+Signatures are copied from the `ulo` crate's source. Each type is re-exported at the crate root, so `use ulo::{App, Dep, Many}` is the import. Nothing here needs a runtime crate: the core uses `std::future`, a `BoxFuture` alias and the pluggable `Timer`, `Spawn` and `Runtime` traits.
 
 ## The application
 
@@ -18,7 +18,7 @@ App::builder(root) -> AppBuilder
   .serve(signal) -> Shutdown    until the signal, a close, or a transport ending
 ```
 
-The sequence as `main` writes it, from `examples/01-hello`:
+The sequence as `main` writes it. `ex_01_hello` is the name of the application's library crate, and its `builder()` returns `App::builder(AppModule)`:
 
 ```rust
 let app = ex_01_hello::builder()
@@ -224,7 +224,7 @@ A typed view of per-execution data: the extension of type `T` that a guard or ot
 
 ### `Option`
 
-`Option<S>` is `None` exactly when `S` would fail with `LookupError::NotFound`: a key no module binds, an extension no guard wrote, an input this execution was not seeded with. Every other error propagates: a construction failure, `ExecutionRequired`, an ambiguous key. From `examples/04-collections-and-optional`:
+`Option<S>` is `None` exactly when `S` would fail with `LookupError::NotFound`: a key no module binds, an extension no guard wrote, an input this execution was not seeded with. Every other error propagates: a construction failure, `ExecutionRequired`, an ambiguous key:
 
 ```rust
 #[injectable]
@@ -364,8 +364,6 @@ pub trait OnApplicationShutdown: Construct<Scope: HookCapable> {
 ```
 
 The five hooks, in the order they run. `connect` builds the singletons in dependency order, running each binding's readiness check right after it, then every `OnModuleInit` hook, then every `OnApplicationBootstrap` hook. Shutdown runs `BeforeApplicationShutdown` while the app still serves, then stops accepting and drains, then `OnModuleDestroy`, then closes the sockets, then `OnApplicationShutdown`, all in reverse connect order. `TIMEOUT` is per trait, so a type implementing two hooks bounds each separately. `Default` is the app's `hook_timeout`. `on_bootstrap` is the closure form of `OnApplicationBootstrap`, on a handle or on `ModuleDef`: it runs after every init hook, and its `Err` fails `connect` as `ConnectError::Hook` naming `HookKind::OnApplicationBootstrap`. A hook that returns `Err` during `connect` fails the start as `StartupError::Connect`. A failing shutdown step is recorded and never stops the sequence.
-
-From `examples/09-lifecycle`:
 
 ```rust
 impl OnModuleInit for Cache {
@@ -515,8 +513,6 @@ impl Handle<'_, T, ..> {
 
 The signatures are abbreviated. The generic parameters carry the typestate. `ready`, `on_init`, `on_bootstrap` and the other hooks exist on singleton and `Auto` handles only, not on execution-scoped or transient ones. `timeout` and `unbounded` bound whatever item was written last, the construction right after the factory, the check after `ready`, the hook after `on_destroy`. A bound is written once per item: a second `timeout`, or `unbounded` beside a bound, is E0599 at the second call. `retries`, `backoff` and `attempt_timeout` exist on a readiness item. A check that writes no bound takes `construct_timeout` for each attempt when a `Timer` exists. `also_as` binds a second key under another type, as in `m.provide::<RedisCache>().also_as::<dyn Cache>(|a| a)`.
 
-From `examples/09-lifecycle`:
-
 ```rust
 m.singleton(move || async move { Link { fail_first, attempts: AtomicU32::new(0) } })
     .ready(|link: Dep<Link>, journal: Dep<Journal>| async move { link.ping(&journal) })
@@ -544,7 +540,7 @@ impl DynamicModule {
 }
 ```
 
-A module built at runtime from a value with no struct of its own. Its identity is the owner type `O` plus the configuration `C`. What the closure captures beside the configuration is opaque to the graph. `with_settings` names it. From `examples/08-dynamic-and-lazy`:
+A module built at runtime from a value with no struct of its own. Its identity is the owner type `O` plus the configuration `C`. What the closure captures beside the configuration is opaque to the graph. `with_settings` names it:
 
 ```rust
 pub fn feature_module(name: String) -> DynamicModule {
@@ -627,7 +623,7 @@ impl Extensions {
 
 The typed bag an execution carries. A guard writes an extension with `cx.extensions().insert(CurrentUser(user))` and a later injection point reads it as `Ext<CurrentUser>`. Every method takes `&self`. The bag is an `Arc<Mutex<..>>` handle.
 
-`execute` opens a standalone execution, from `examples/12-standalone`:
+`execute` opens a standalone execution:
 
 ```rust
 app.execute(ExecOptions::new(), async |exec| {
@@ -738,8 +734,6 @@ A `Transport` is a marker type from a transport crate (`ulo_http::Http`, `ulo_rp
 
 A role comes only from a trait implementation, and which contributions are enhancers is decided by `TypeId` at freeze. The role keys are `AnyGuard<T>`, `AnyInterceptor<T>` and `AnyErrorHandler<T>`, the sealed `Role` trait's implementors. A global enhancer is a contribution under one:
 
-From `examples/16-http-enhancers`:
-
 ```rust
 into AnyErrorHandler<Http>: [order::Shape],
 into AnyGuard<Http>: [with = |trace: Dep<Trace>| Stamp::new("global", trace)],
@@ -805,8 +799,6 @@ Override rules:
 - It cannot change a key's kind. `override_many` replaces a whole collection.
 - `replace_module` swaps by identity. The replacement must export a superset of the original's keys, or wiring reports `ReplacementMissingExports`.
 - The `Timer` and the `Runtime` are configuration, not bindings: `override_value::<dyn Timer>` is `TimerOverride` and `override_value::<dyn Runtime>` is `RuntimeOverride`. Set them with `TestApp::timer(..)` and `TestApp::runtime(..)`.
-
-From `examples/13-testing`:
 
 ```rust
 let app = test_app()

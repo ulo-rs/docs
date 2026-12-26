@@ -5,7 +5,7 @@ description: "The value API the macros expand to: Construct, Module and ModuleDe
 
 Every macro in `ulo` expands to calls on a public value API. An integration crate calls that API directly to register its bindings.
 
-This page follows `examples/14-without-macros`, which writes example 06's providers, controller and modules by hand.
+This page writes a set of providers, a controller and modules by hand.
 
 ## A provider by hand
 
@@ -76,7 +76,7 @@ Identity comes from `ModuleIdentity::of_type::<Self>()` for a unit module, `Modu
 
 ## A controller by hand
 
-The imports for these listings are at the top of `examples/14-without-macros/src/lib.rs`: the core types come from `ulo`, `ulo::scope::Auto` is the scope marker, and `Http`, `HttpCx`, `HttpHandler`, `Method` and `Response` come from `ulo_http`.
+The listings take the core types from `ulo`, `ulo::scope::Auto` is the scope marker, and `Http`, `HttpCx`, `HttpHandler`, `Method` and `Response` come from `ulo_http`.
 
 A controller is three impls. `Construct` builds it, and its `dependencies` calls `d.mark::<Self>()` so that `wire()` knows the type is a controller. `impl Controller for X {}` is the mark and writes nothing else. `impl Handlers for X` declares the handlers in `mount`, which is where `#[handlers]` writes each handler. The transport's own crate provides the handler value:
 
@@ -175,7 +175,7 @@ Each scope has a plain and a fallible method: `singleton`/`try_singleton`, `exec
 
 ## The two spellings answer alike
 
-The example's test runs one assertion body against example 06 and this example. They give the same answer through a `ModuleRef`, the same reply to `GET /` with the same handler reported for it, and the same refusal when a module reads the unexported binding:
+The macro spelling and the by-hand spelling give the same answer through a `ModuleRef`, the same reply to `GET /` with the same handler reported for it, and the same refusal when a module reads the unexported binding. One assertion holds for both:
 
 ```rust
 fn refusal(builder: AppBuilder, key: &str, consumer: &str, module: &str) {
@@ -188,11 +188,3 @@ fn refusal(builder: AppBuilder, key: &str, consumer: &str, module: &str) {
     assert_eq!(reading.to_string(), module);
 }
 ```
-
-## Running the example
-
-```
-cargo run -p ex-14-without-macros
-```
-
-It prints `invoice for ada registered with hashed:secret`.

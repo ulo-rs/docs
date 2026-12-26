@@ -5,9 +5,9 @@ description: Two databases of one kind in one application, told apart by a quali
 
 An application can read from a primary and a replica, or write to two databases of one engine. Each is a store module imported once, from its own configuration section, and made distinct with `.keyed::<Q>()`, where `Q` is a type you declare.
 
-This is `examples/36-db-two-instances`:
+A primary and a replica, each keyed by its own type:
 
-```rust title="examples/36-db-two-instances/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo_db_sqlx::{Postgres, SqlxModule};
 use ulo_health::HealthModule;
 use ulo_health_http::HealthHttp;
@@ -30,7 +30,7 @@ fn register(&self, m: &mut ModuleDef<'_>) {
 
 `keyed::<Q>()` requalifies the module's exports as `T @ Q`. A provider asks for the one it wants:
 
-```rust title="examples/36-db-two-instances/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo::{Dep, injectable};
 use ulo_db_sqlx::sqlx::PgPool;
 
@@ -45,11 +45,11 @@ pub struct ReplicaNotes {
 }
 ```
 
-The configuration names the sections, here from the environment:
+The configuration names the sections, here from the environment. `main` is the one described on [Database](/docs/database#one-database), listening on `PORT`:
 
 ```bash
 APP_PRIMARY__URL=postgres://postgres:pw@127.0.0.1/postgres APP_PRIMARY__MAX_CONNECTIONS=5 \
-APP_REPLICA__URL=postgres://postgres:pw@127.0.0.1/replica PORT=7000 cargo run -p ex-36-db-two-instances
+APP_REPLICA__URL=postgres://postgres:pw@127.0.0.1/replica PORT=7000 cargo run
 ```
 
 ## What is kept apart

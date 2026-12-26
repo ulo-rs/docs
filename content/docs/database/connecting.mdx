@@ -37,7 +37,7 @@ Diesel's errors lose the SQLSTATE, so the store matches the message against frag
 
 `.lazy()` omits the wait. `connect` returns at once, readiness is false, and the store's check stays down until the first ping succeeds.
 
-```rust title="examples/35-db-sqlx/src/lib.rs"
+```rust title="src/lib.rs"
 // `connect` does not wait for the database, and the migrations need it, so a lazy
 // store runs none: the schema is the deployment's.
 m.import(store.lazy());

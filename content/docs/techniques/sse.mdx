@@ -3,7 +3,7 @@ title: Streaming and SSE
 description: Server-Sent Events and streamed response bodies, resumption, keep-alive, and ending with the drain.
 ---
 
-A handler can answer with a stream: Server-Sent Events for a long-lived feed, or a streamed body for a large or paced download. Both are written to the client while the handler's stream is polled. The example is `examples/18-http-streaming`.
+A handler can answer with a stream: Server-Sent Events for a long-lived feed, or a streamed body for a large or paced download. Both are written to the client while the handler's stream is polled.
 
 ## Server-Sent Events
 
@@ -22,7 +22,7 @@ fn events(&self, last: Option<LastEventId>, exec: ExecutionRef) -> Sse<BoxStream
 }
 ```
 
-`ExecutionRef` is the handle to the running call (its cancellation and drain signals); `Feed` is the example's own log of numbered messages that readers wait on, and `KEEP_ALIVE` a `Duration`. An `Event` carries `data`, `id`, `event` and `retry`, built with a chain:
+`ExecutionRef` is the handle to the running call (its cancellation and drain signals); `Feed` is the application's own log of numbered messages that readers wait on, and `KEEP_ALIVE` a `Duration`. An `Event` carries `data`, `id`, `event` and `retry`, built with a chain:
 
 ```rust
 let id = EventId::new((next + 1).to_string()).expect("digits are a valid id");
@@ -33,14 +33,14 @@ Event::default().id(id).data(text)
 
 ### Resuming after a disconnect
 
-A reconnecting client sends the last id it saw in `Last-Event-ID`. `LastEventId` wraps the header's value as a `String`. The bare extractor fails as `Missing` (400) on a request without the header, so a handler that also serves first connections takes `Option<LastEventId>`, `None` there. A value that is not UTF-8 fails extraction as `ExtractError::Malformed`. The handler decides where to resume. The example numbers messages from 1 and starts after the id the client names:
+A reconnecting client sends the last id it saw in `Last-Event-ID`. `LastEventId` wraps the header's value as a `String`. The bare extractor fails as `Missing` (400) on a request without the header, so a handler that also serves first connections takes `Option<LastEventId>`, `None` there. A value that is not UTF-8 fails extraction as `ExtractError::Malformed`. The handler decides where to resume. This one numbers messages from 1 and starts after the id the client names:
 
 ```text
 GET /events                       -> id: 1 / data: a, id: 2 / data: b, ...
 GET /events, Last-Event-ID: 2     -> id: 3 / data: c, ...
 ```
 
-`tests/streaming.rs` asserts that ids 1 and 2 are not sent again, and that a request with no header starts at the beginning.
+Ids 1 and 2 are not sent again, and a request with no header starts at the beginning.
 
 ### Keep-alive
 
@@ -48,7 +48,7 @@ GET /events, Last-Event-ID: 2     -> id: 3 / data: c, ...
 
 ### Ending with the drain
 
-An open stream would hold the shutdown until the drain window ends. `take_until(exec.draining())` ends it cleanly when the drain starts: the stream finishes with its chunked terminator and no error event, and the shutdown report counts nothing abandoned. See [Graceful Shutdown](/docs/techniques/graceful-shutdown).
+An open stream would hold the shutdown until the drain window ends. `take_until(exec.draining())` ends it cleanly when the drain starts: the stream finishes with its chunked terminator and no error event, and the shutdown report counts nothing abandoned. See [Shutdown](/docs/core-concepts/shutdown).
 
 `Sse::end_event(name)` writes a final event named `name` with empty data when the stream returns `None`. SSE has no end marker, so a client cannot tell a clean end from a cut-off without one. It is off by default.
 
@@ -84,7 +84,7 @@ fn export(&self) -> Body {
 }
 ```
 
-The example paces rows with a semaphore so a test can read each frame as it is written: row 2 is written only after row 1 has been read and the pace allows it.
+The handler paces rows with a semaphore: row 2 is written only after row 1 has been read and the pace allows it.
 
 ## Disconnects
 

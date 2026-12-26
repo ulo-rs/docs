@@ -15,9 +15,9 @@ GraphQL in Ulo is an engine bound under one key and a module that serves it. The
 
 ## A first endpoint
 
-This is `examples/31-graphql`. The module binds the schema, the context type and the engine, and exports the engine so `GraphqlModule` can read it.
+The module binds the schema, the context type and the engine, and exports the engine so `GraphqlModule` can read it.
 
-```rust title="examples/31-graphql/src/lib.rs"
+```rust title="src/lib.rs"
 use async_graphql::{EmptySubscription, Schema};
 use ulo::module;
 use ulo_graphql::Engine;
@@ -43,8 +43,10 @@ pub struct AppModule;
 
 `engine_from(ApiModule)` names the module that binds and exports `dyn Engine`. `GraphqlModule` imports it. A module sees its own bindings, its imports' exports and the globals' exports. `AppModule`, which imports `GraphqlModule`, is none of those, so without `engine_from` the engine would have to be exported from a global module.
 
+`Notes`, `Query` and `Mutation` are the application's own: a service, and two async-graphql root objects, `Query` with a `greeting(name)` resolver that answers `hello <name>`. `main` is the one from the [Quick Start](/docs/getting-started/quick-start), and the dependencies are its own plus `ulo-graphql`, `ulo-graphql-http`, `ulo-graphql-async-graphql` and `async-graphql` 7.
+
 ```bash
-cargo run -p ex-31-graphql
+cargo run
 curl -H 'content-type: application/json' \
   -d '{"query":"{ greeting(name: \"ulo\") }"}' http://127.0.0.1:3000/graphql
 ```
@@ -55,7 +57,7 @@ The response is `{"data":{"greeting":"hello ulo"}}`.
 
 The second type parameter of `AsyncGraphql<Api, Gql>` is the schema's context. It is an ordinary injectable with execution scope, built once for each request:
 
-```rust title="examples/31-graphql/src/lib.rs"
+```rust title="src/lib.rs"
 use ulo::{Dep, injectable};
 
 /// Built once per GraphQL execution, so every field of one request reads the same `id`.
@@ -73,7 +75,7 @@ impl Gql {
 
 Two fields of one request read the same instance, and the next request gets a new one. A resolver reads the context with `ctx.data::<Dep<Gql>>()`, and any other provider with `ulo_graphql_async_graphql::dep::<T>(ctx)`:
 
-```rust title="examples/31-graphql/src/lib.rs"
+```rust title="src/lib.rs"
 use async_graphql::Context;
 use ulo_graphql_async_graphql::dep;
 

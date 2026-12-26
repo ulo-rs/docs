@@ -3,7 +3,7 @@ title: Multipart
 description: Read file uploads part by part, under a server body limit and a tighter per-route one.
 ---
 
-`Multipart` reads a `multipart/form-data` body one part at a time, so a handler never holds the whole upload. The example is `examples/19-http-uploads`.
+`Multipart` reads a `multipart/form-data` body one part at a time, so a handler never holds the whole upload.
 
 ```rust
 use ulo_http::{Bytes, CallError, Created, ErrorKind, KB, MaxBody, Multipart, Path};
@@ -59,7 +59,7 @@ async fn avatar(&self, parts: Multipart) -> Result<Created<&'static str>, BoxErr
 
 `KB` and `MB` are byte constants for the builder, as in `.max_body(2 * MB)`. The server's limit is 2 MiB unless set. The route's limit replaces the server's for that route.
 
-`tests/uploads.rs` asserts the answers:
+The answers:
 
 | Request | Answer |
 |---------|--------|

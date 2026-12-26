@@ -20,15 +20,15 @@ A server crate does not pick a runtime. The app has one, set with `AppBuilder::r
 
 ## tokio
 
-Every example except `examples/22-http-on-smol` runs here. `examples/01-hello` calls `ulo_runtime_tokio::run(AppModule, server)` from a plain `fn main`: `run` starts a multi-threaded runtime with its I/O and time drivers, performs the startup chain with no builder setting changed and serves until the first SIGINT or SIGTERM. It panics when called inside a tokio runtime. An application that sets a builder knob, reads the app between two phases or ends on a future of its own writes the chain itself. The runtime is then `Tokio::current()`, taken inside `#[tokio::main]`, and `shutdown_signal()` resolves on SIGINT or SIGTERM (Ctrl-C or Ctrl-Close on Windows).
+A plain `fn main` calls `ulo_runtime_tokio::run(AppModule, server)`: `run` starts a multi-threaded runtime with its I/O and time drivers, performs the startup chain with no builder setting changed and serves until the first SIGINT or SIGTERM. It panics when called inside a tokio runtime. An application that sets a builder knob, reads the app between two phases or ends on a future of its own writes the chain itself. The runtime is then `Tokio::current()`, taken inside `#[tokio::main]`, and `shutdown_signal()` resolves on SIGINT or SIGTERM (Ctrl-C or Ctrl-Close on Windows).
 
-The signal handlers are installed before `wire`, so a signal that arrives while `connect` runs hooks is held: the app finishes starting and then shuts down. A second signal, from the first until `run` returns, ends the process at once with the status a shell reports for it (130 for SIGINT, 143 for SIGTERM) and runs no hook.
+`run` holds the signals it handles; see [Shutdown](/docs/core-concepts/shutdown#run-and-a-second-signal).
 
 A tokio listener adopts its sockets into tokio's reactor, so a tokio runtime must be running when the server binds. An app whose runtime is not `ulo_runtime_tokio::Tokio` and that binds a tokio-listener server is refused at `bind`, with an error naming the listener.
 
 ## smol
 
-`examples/22-http-on-smol` is the same controller as example 01 on smol. `ulo-runtime-smol` provides `run(root, servers)`, which builds an `async-executor` `Executor`, runs it on the calling thread and on one worker for each further thread `available_parallelism` reports, and serves until the first SIGINT or SIGTERM. No tokio runtime is in the dependency tree.
+The same controller runs on smol. `ulo-runtime-smol` provides `run(root, servers)`, which builds an `async-executor` `Executor`, runs it on the calling thread and on one worker for each further thread `available_parallelism` reports, and serves until the first SIGINT or SIGTERM. No tokio runtime is in the dependency tree.
 
 ```rust
 pub fn server(endpoint: &str) -> ulo_http_hyper::ServerOn<ulo_listener_smol::SmolListener> {
@@ -45,7 +45,7 @@ fn main() -> Result<(), ulo::BoxError> {
 }
 ```
 
-An application that sets a builder knob, reads the app between two phases or sizes its own executor writes the chain inside `Smol::block_on`, on an executor it owns and runs:
+`ex_22_http_on_smol` is the name of the application's library crate. An application that sets a builder knob, reads the app between two phases or sizes its own executor writes the chain inside `Smol::block_on`, on an executor it owns and runs:
 
 ```rust
 let smol = Smol::new(Arc::new(Executor::new()));
@@ -59,12 +59,12 @@ smol.block_on(async {
 
 `Smol::block_on` answers `io::Result<F::Output>`: the outer `?` takes the `io::Error` the OS gives when it refuses a worker thread (`with_workers(n)` sets how many start beside the caller; none unset), and the inner one takes the application's own error. `run` wraps the outer one as `RunError::Runtime`.
 
-The example's Cargo manifest turns the tokio feature off:
+The manifest turns the tokio feature off:
 
 ```toml
-ulo-http-hyper = { path = "../../crates/ulo-http-hyper", default-features = false }
-ulo-listener-smol = { path = "../../crates/ulo-listener-smol" }
-ulo-runtime-smol = { path = "../../crates/ulo-runtime-smol" }
+ulo-http-hyper = { version = "=0.1.0-alpha.4", default-features = false }
+ulo-listener-smol = "=0.1.0-alpha.4"
+ulo-runtime-smol = "=0.1.0-alpha.4"
 ```
 
 `ulo_runtime_smol::shutdown_signal()` resolves on the first SIGINT or SIGTERM (Ctrl-C on Windows) as a `ulo::Signal`, through `async-signal` on the `async-io` reactor, so it runs on any executor.

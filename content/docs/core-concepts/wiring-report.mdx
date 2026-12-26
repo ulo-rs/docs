@@ -5,7 +5,7 @@ description: "Every startup refusal in one pass: what wire() checks, how the rep
 
 `wire()` checks the whole application before any instance is built. It collects every problem it finds and returns them in one report, so one run shows the missing dependency, the cycle and the scope mistake.
 
-This page follows `examples/11-wiring-report`, whose `BrokenModule` has one mistake of each of five kinds.
+`BrokenModule` below has one mistake of each of five kinds.
 
 ## The five mistakes
 
@@ -51,7 +51,7 @@ pub struct BrokenModule;
 
 `TwiceModule` binds `u32` twice with `m.value(7_u32); m.value(8_u32);`. It is written against the value API (`impl Module`, see [Without macros](/docs/core-concepts/without-macros)) so that it can register the same key twice.
 
-`main` prints the report on standard error and exits with status 1:
+`main` prints the report on standard error and exits with status 1. `ex_11_wiring_report` is the name of the application's library crate, and its `builder()` returns `App::builder(BrokenModule)`:
 
 ```rust
 match ex_11_wiring_report::builder().wire() {
@@ -95,7 +95,7 @@ error: wiring failed with 5 errors
        help: declare Directory #[injectable(execution)], or inject a factory
 ```
 
-`LINE` stands for the line of the registration call. The example's test checks each headline.
+`LINE` stands for the line of the registration call.
 
 - A type name is cut to its last path segment, inside generic arguments too: `Arc<PgPool>`, not `alloc::sync::Arc<my_app::db::PgPool>`.
 - Where one report would print two different types alike, `a::Config` and `b::Config`, it prints those two with their full paths and the rest short. The same rule applies to module names.
@@ -165,8 +165,6 @@ A per-execution service that reads a transport's execution input, such as the HT
     └─ help: read it as `Option<Dep<RequestHead>>` where the path is shared across transports
 ```
 
-The wording is that of `InputNotSeeded` in `crates/ulo/src/error/wiring.rs`.
-
 ## After `wire()`: runtime errors
 
 Wiring cannot see everything. These arrive later, as values:
@@ -183,9 +181,3 @@ Wiring cannot see everything. These arrive later, as values:
 ## Compile-time diagnostics
 
 Whatever is local to one type is checked by the compiler, with messages written as instructions. A field that is not an injection point says to write `Dep<T>` or mark the field `#[construct(default)]`. A provider in a `providers` list that does not implement `Construct` points at the entry. A bound on a role says what to implement. `Dep<T>` with a `T` that is not `Send + Sync` gets the auto trait's own error with no hint.
-
-## Running the example
-
-```
-cargo run -p ex-11-wiring-report
-```

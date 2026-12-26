@@ -3,7 +3,7 @@ title: Responses
 description: What an HTTP handler may return, and what each value becomes on the wire.
 ---
 
-A handler returns `()`, a value, a stream, or any of those inside a `Result`. The `Ok` side must implement `IntoReply<Http>`; the `Err` side goes to the [error handlers](/docs/request-lifecycle/error-handling). The examples are `examples/15-http-requests` and `examples/18-http-streaming`.
+A handler returns `()`, a value, a stream, or any of those inside a `Result`. The `Ok` side must implement `IntoReply<Http>`; the `Err` side goes to the [error handlers](/docs/request-lifecycle/error-handling).
 
 | Return | Answer |
 |--------|--------|
@@ -35,7 +35,7 @@ fn list(&self, Query(page): Query<Page>) -> WithHeaders<Json<Vec<Note>>> {
 }
 ```
 
-`NewNote`, `Page` and `Note` are the example's own types. `POST /notes` answers 201 with `Location: /notes/1`. `GET /notes?limit=2` carries `x-total-count` beside the two notes. A `Location` or header value that does not parse as a header fails the reply as an `IntoReplyError`, which is classified `Internal`.
+`NewNote`, `Page` and `Note` are the application's own types. `POST /notes` answers 201 with `Location: /notes/1`. `GET /notes?limit=2` carries `x-total-count` beside the two notes. A `Location` or header value that does not parse as a header fails the reply as an `IntoReplyError`, which is classified `Internal`.
 
 ## Fallible handlers
 
@@ -49,4 +49,4 @@ An alias takes the same path as the plain `Result`, because the generated code l
 
 ## Handler forms
 
-A handler is a method with `&self` or `self: Arc<Self>`, sync or `async`. Both forms are covered in `crates/ulo-http/tests/handlers.rs`. A handler with a type or const parameter of its own is refused at compile time.
+A handler is a method with `&self` or `self: Arc<Self>`, sync or `async`. A handler with a type or const parameter of its own is refused at compile time.

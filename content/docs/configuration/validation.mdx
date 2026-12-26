@@ -18,9 +18,9 @@ database.pool_size at <file>:7:13: <what was expected>
 
 A source that fails, a file that does not parse for instance, belongs to the whole `Config`, not to a path: every section read from that configuration fails, since a section cannot know which keys the source would have supplied. Each module that read a section yields one `ValueFailed` entry, but the source's problems are reported once. The first section to register carries them, and the first problem of each failed source ends with the sections it blocked, ``(blocked: `database`, `http`)``; every other section's entry holds one problem, ``blocked by `<source>`, which failed to load``, then its own problems. `ConfigError::problems()` answers the list without the suffix.
 
-The structured list stays reachable. `examples/33-config` reads it back from the wiring error:
+The structured list stays reachable. A test reads it back from the wiring error:
 
-```rust title="examples/33-config/tests/layers.rs"
+```rust title="tests/layers.rs"
 use ulo_config::ConfigError;
 
 let problems = failed[0].downcast_ref::<ConfigError>().expect("the structured list stays reachable").problems();
@@ -46,7 +46,7 @@ At most 2048 sections and missing fields are reported together. A longer report 
 
 `ConfigModule::validate` takes a closure that runs on the loaded value. Each `p.at(path, message)` joins the report:
 
-```rust title="crates/ulo-config/tests/layers.rs"
+```rust title="tests/layers.rs"
 use ulo_config::{ConfigModule, Problems};
 
 m.import(ConfigModule::<Whole>::new(&self.0).validate(|whole: &Whole, p: &mut Problems| {
@@ -65,7 +65,7 @@ The hook runs only when the value loaded. Source failures, value problems and th
 
 At `connect`, `ConfigModule` logs at `warn` every key that a source supplied and no section read, with its origin. `.deny_unread()` refuses `connect` instead (over an `Env::process()` with no prefix, `wire()` refuses it with `` give `Env::process()` a prefix to combine it with `deny_unread` ``):
 
-```rust title="examples/33-config/src/lib.rs"
+```rust title="src/lib.rs"
 m.import(ConfigModule::<AppConfig>::new(&self.config).deny_unread());
 ```
 

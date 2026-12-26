@@ -3,7 +3,7 @@ title: Guards
 description: Admit or refuse a call before the interceptors and the handler are built.
 ---
 
-A guard decides whether a call proceeds. It runs after pre-dispatch and before any interceptor, and it sees the call's context but not a reply. The examples for this page are `examples/16-http-enhancers` and `examples/41-one-guard-two-transports`.
+A guard decides whether a call proceeds. It runs after pre-dispatch and before any interceptor, and it sees the call's context but not a reply.
 
 ## The trait
 
@@ -22,11 +22,11 @@ A guard answers with one of these:
 | `Err(CallError::unauthorized(..))` | a caller that has not authenticated | 401 with the challenge | `UNAUTHENTICATED` |
 | any other `Err` | a failure | offered to the error handlers as it stands | same |
 
-`crates/ulo-http/tests/guard_refusals.rs` pins the 403 and the 401. `Ok(false)` reaches the error handlers as `GuardRejected { guard }`, so a handler can reshape the refusal per route. Unclaimed, the transport renders its forbidden status.
+`Ok(false)` reaches the error handlers as `GuardRejected { guard }`, so a handler can reshape the refusal per route. Unclaimed, the transport renders its forbidden status.
 
 ## Writing one
 
-A guard is a type that implements `Guard<Http>` and is registered like any other binding. `Dep<Trace>` injects the example's `Trace`, a provider that records what ran ([Providers](/docs/core-concepts/providers)). `HttpCx` is the HTTP call's context. This one admits a call whose `x-role` header names the role the handler declared with `#[meta(RequiresRole(..))]`:
+A guard is a type that implements `Guard<Http>` and is registered like any other binding. `Dep<Trace>` injects `Trace`, an application provider that records what ran ([Providers](/docs/core-concepts/providers)). `HttpCx` is the HTTP call's context. This one admits a call whose `x-role` header names the role the handler declared with `#[meta(RequiresRole(..))]`:
 
 ```rust
 use ulo::{BoxError, Dep, Guard, injectable};
@@ -82,17 +82,17 @@ impl ReportsController {
 pub struct AppModule;
 ```
 
-`Stamp` is the example's type that writes a trace line as a guard and as an interceptor. The three spellings of an entry (type, `value =`, `with =`) and the three tiers are described in [Request Lifecycle](/docs/request-lifecycle#tiers-and-how-they-are-declared).
+`Stamp` is an application type that writes a trace line as a guard and as an interceptor. The three spellings of an entry (type, `value =`, `with =`) and the three tiers are described in [Request Lifecycle](/docs/request-lifecycle#tiers-and-how-they-are-declared). A guard named by type in `#[guards(..)]` is also listed in `providers`. [Authentication](/docs/request-lifecycle/authentication) builds a login route, a bearer guard and a role guard in one application.
 
 ## Order and lazy construction
 
-Guards run global, then controller, then method, and within a tier in the order written. In the example's controller, `RoleGuard` is written before the closure, so the trace for an admitted `/reports/payroll` call is:
+Guards run global, then controller, then method, and within a tier in the order written. In the controller above, `RoleGuard` is written before the closure, so the trace for an admitted `/reports/payroll` call is:
 
 ```text
 guard global, guard role: admitted, guard controller, guard method
 ```
 
-A guard is built only once the one before it has admitted. `examples/16-http-enhancers/src/order.rs` records construction as well as execution:
+A guard is built only once the one before it has admitted. A guard that records construction as well as execution shows the order:
 
 ```rust
 #[ulo_http::get("/lazy/closed")]
@@ -102,7 +102,7 @@ fn closed(&self) -> &'static str { /* .. */ }
 
 For `/lazy/closed` the trace is `built first`, `ran first`, and then the refusal: the second guard is never built, no interceptor is built, and the handler does not run. The order is a security property: an authentication guard written before a role guard always runs first.
 
-A refusal still goes through the error handlers. In the same example `Refusals` is an error handler on the controller, and it answers the 403 in its own words:
+A refusal still goes through the error handlers. `Refusals`, an [error handler](/docs/request-lifecycle/error-handling) declared on the controller, answers the 403 in its own words:
 
 ```text
 GET /reports/payroll          -> 403 "RoleGuard needs role admin"
@@ -110,7 +110,7 @@ GET /reports/payroll          -> 403 "RoleGuard needs role admin"
 
 ## One guard for several transports
 
-A guard written `impl<T: Transport> Guard<T>` serves every transport whose context it can read. `examples/41-one-guard-two-transports` refuses any handler that declares `#[meta(Shut)]`, on HTTP and on RPC alike:
+A guard written `impl<T: Transport> Guard<T>` serves every transport whose context it can read. This guard refuses any handler that declares `#[meta(Shut)]`, on HTTP and on RPC alike:
 
 ```rust
 use ulo::{BoxError, ExecutionRef, Guard, Transport, injectable};
@@ -157,7 +157,7 @@ impl ShopRpc {
 }
 ```
 
-The refusal is the same event rendered by each transport's own rules. `tests/guard.rs` asserts both:
+The refusal is the same event rendered by each transport's own rules:
 
 - HTTP: status 403, `content-type: application/problem+json`, `title` `Forbidden`, `detail` `forbidden`.
 - RPC: an error of kind `ErrorKind::Forbidden` with message `forbidden`.

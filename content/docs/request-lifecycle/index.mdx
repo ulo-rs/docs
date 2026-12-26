@@ -14,18 +14,20 @@ For an HTTP request:
 3. **Routing.** The router picks the handler, or none.
 4. **Pre-dispatch, scoped entries.** Entries whose path scope matches the request run next, still before any guard.
 5. **Guards.** Global, then controller, then method, in the order written within each tier. Each guard is built only once the one before it admits.
-6. **Interceptors.** Built after every guard has admitted, then nested around the handler in the same order: the global interceptor is outermost.
-7. **The handler.** The controller is built, extraction runs for each parameter in order, and the method runs.
+6. **Interceptors and the controller.** Built after every guard has admitted. The interceptors nest around the handler in the same order: the global interceptor is outermost.
+7. **The handler.** Inside the interceptors, each parameter is extracted in order and the method runs.
 8. **Error handlers.** An error from any of steps 2 to 7, a guard's refusal and a caught panic included, is offered to the error handlers: method tier, then controller tier, then global tier, the last declared first within a tier. The first handler that answers `Ok` claims the error.
 
 <RequestPipeline />
 
-Both pre-dispatch sub-steps run inside the error chain, so an entry's `Err` reaches the error handlers. On a request no route matches, only the global tier applies. The order of steps 5 to 8 is pinned by `tests/enhancers.rs` in `examples/16-http-enhancers`:
+Both pre-dispatch sub-steps run inside the error chain, so an entry's `Err` reaches the error handlers. On a request no route matches, only the global tier applies. With a stamp at every tier, one call records:
 
 ```text
 guard global, guard role: admitted, guard controller, guard method,
 global in, controller in, method in, handler, method out, controller out, global out
 ```
+
+An extraction error passes back through the interceptors. An error constructing the controller does not, since they have not been entered.
 
 An error no handler claims is rendered by the transport. [Error Handling](/docs/request-lifecycle/error-handling) lists the renderings.
 
@@ -42,7 +44,7 @@ Each role is generic over the transport:
 | Interceptor | `Interceptor<T>` | around the handler; sees the reply on the way out |
 | Error handler | `ErrorHandler<T>` | on any error, method tier first |
 
-`Guard`, `Interceptor` and `ErrorHandler` are imported from `ulo`, and `Middleware` from `ulo_http`. A type implements the role for each transport it serves. A handler's enhancers are checked against the handler's own transport at compile time, so a guard that does not implement `Guard<Rpc>` cannot be named on an RPC handler. [Guards](/docs/request-lifecycle/guards#one-guard-for-several-transports) shows one type guarding an HTTP route and an RPC message (`examples/41-one-guard-two-transports`).
+`Guard`, `Interceptor` and `ErrorHandler` are imported from `ulo`, and `Middleware` from `ulo_http`. A type implements the role for each transport it serves. A handler's enhancers are checked against the handler's own transport at compile time, so a guard that does not implement `Guard<Rpc>` cannot be named on an RPC handler. [Guards](/docs/request-lifecycle/guards#one-guard-for-several-transports) shows one type guarding an HTTP route and an RPC message.
 
 ## Tiers and how they are declared
 
@@ -60,7 +62,7 @@ Each entry is written one of three ways, and the written order is the run order 
 | a value | `#[guards(value = RateLimit::per_second(100))]` | once, shared by every call |
 | a closure | `#[guards(with = \|trace: Dep<Trace>\| Stamp::new("method", trace))]` | by the closure, its parameters resolved from the container; per call when a parameter reads execution data such as `Ext<T>`, and `with(execution) = \|\| ..` forces it |
 
-`Dep<T>` injects a provider the container builds ([Providers](/docs/core-concepts/providers)). `examples/16-http-enhancers/src/lib.rs` uses all three tiers, and `crates/ulo-codegen-tests/tests/enhancers.rs` contains the `value =` form.
+`Dep<T>` injects a provider the container builds ([Providers](/docs/core-concepts/providers)).
 
 ## In this chapter
 

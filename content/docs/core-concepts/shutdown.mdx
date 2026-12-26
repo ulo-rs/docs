@@ -3,9 +3,7 @@ title: Shutdown
 description: "What happens between the signal and the exit: before-shutdown hooks, draining, the timeout cap and the report."
 ---
 
-A deploy sends SIGTERM while requests are in flight. The questions are what those requests get, how long they have, and which of your hooks run.
-
-This page follows `examples/10-shutdown`.
+A deploy sends SIGTERM while requests are in flight. The questions are what those requests get, how long they have, and which hooks run.
 
 ## Three triggers, one shutdown
 
@@ -16,6 +14,14 @@ Shutdown is one event per application. The first of three triggers starts it:
 - A transport's `serve` ends while the app is running.
 
 The winner's `Signal` is the one `BeforeApplicationShutdown` and `OnApplicationShutdown` hooks receive. A `close` called during a running shutdown starts nothing: it waits for the same shutdown and returns the same outcome.
+
+An `AppHandle`, taken before `serve`, ends the app from code:
+
+```rust
+handle.close(Signal::new("deploy")).await
+```
+
+It starts the same sequence, and `serve` returns its report.
 
 ## The sequence
 
@@ -40,6 +46,17 @@ A step counts as done once it has completed. If the future running a shutdown is
 
 `is_draining()` is false throughout Stopping. A stream told to end during step 1 would end before the discovery hook had deregistered the instance, which is what that hook's position prevents. For early notice, use `BeforeApplicationShutdown`.
 
+## What HTTP does
+
+| Step | HTTP |
+| --- | --- |
+| before-shutdown hooks | the server serves normally |
+| stop accepting | HTTP/2 GOAWAY; idle HTTP/1.1 keep-alive connections closed; busy ones get `Connection: close` on their next response |
+| drain window | requests finish; an SSE handler sees `draining()` and ends its stream |
+| a request arriving once new executions are refused | 503 with `Retry-After` and `Connection: close`, answered directly: the pre-dispatch stage does not run for it |
+| window ends | executions still running are cancelled with reason `Drain`; those with no committed answer are counted as abandoned and answered 503 `the server is shutting down` |
+| close | listeners and connections closed |
+
 ## Bounds
 
 ```rust
@@ -48,7 +65,7 @@ pub fn builder() -> AppBuilder {
 }
 ```
 
-`DRAIN` is 5 seconds and `SHUTDOWN_CAP` 25 seconds in the example.
+Here `DRAIN` is 5 seconds and `SHUTDOWN_CAP` 25 seconds.
 
 - `drain_timeout` (10 s unless set) is the window in-flight executions get.
 - `shutdown_timeout` caps the whole sequence from its trigger. It is unset by default.
@@ -88,7 +105,7 @@ async fn watch(&self, exec: ExecutionRef) -> &'static str {
 }
 ```
 
-The test releases `/work` inside the window and `/watch` ends on its own:
+`/work` is held and released by the application, and `/watch` ends on its own when the drain starts:
 
 ```rust
 let closing = tokio::spawn(server.handle.close(Signal::new("deploy")));
@@ -131,17 +148,17 @@ A background loop that holds an `AppHandle`, such as a queue consumer, reads `ha
 - `Serve { transport, end }`: a transport's `serve` ended while the app ran.
 - `Dropped`: the `App` was dropped before its shutdown closed the servers, so no hook ran.
 
-The example's binary prints `closed on SIGINT: 1 abandoned` when interrupted with a request held.
+A `main` that prints the report, as under [Wiring signals](#wiring-signals), writes `closed on SIGINT: 1 abandoned` when interrupted with a request held past the window.
 
 ## `run` and a second signal
 
-`ulo_runtime_tokio::run` and `ulo_runtime_smol::run` (see [One call: `run`](/docs/core-concepts/application-phases#one-call-run)) hold a signal that arrives during `connect` and run this sequence when the app has started. A second signal, from the first on until `run` returns, ends the process at once: `run` writes `shutdown cut short by a second signal, <signal>` to stderr and exits with 130 for SIGINT and 143 for SIGTERM, and no hook, `close` or destructor runs. A supervisor reads that status as a failure, where a shutdown that finished is `Ok`.
+`ulo_runtime_tokio::run` and `ulo_runtime_smol::run` (see [One call: `run`](/docs/core-concepts/application-phases#one-call-run)) hold a signal that arrives during `connect` and run this sequence when the app has started. A second signal, from the first on until `run` returns, ends the process at once: `run` writes `shutdown cut short by a second signal, <signal>` to stderr and exits with 130 for SIGINT and 143 for SIGTERM, and no hook, `close` or destructor runs. A supervisor reads that status as a failure, where a shutdown that finished is `Ok`. A chain written by hand with `shutdown_signal()` does not end on a second signal, and `run` takes no builder settings: an application that sets `shutdown_timeout` writes the chain by hand.
 
 ## A transport that dies
 
 If one transport's `serve` returns, fails or panics before any other trigger, the app does not go on serving the others while reporting healthy. That end is the third trigger. The signal names the transport, for example ``transport `Doomed` failed: the listener was lost``. The healthy servers drain, the phase reaches `Closed`, and `serve` returns `Err` whose first failure is `ShutdownFailure::Serve` with a `ServeEnd` of `Errored`, `Panicked` or `Returned`.
 
-The example's `src/dying.rs` is a hand-written `Server` whose `serve` fails on command, with the `Transport` marker it needs. A held request on the healthy HTTP server still finishes inside the window:
+Below, `Doomed` is the `Transport` marker of a hand-written `Server` whose `serve` fails with `the listener was lost`. A held request on the healthy HTTP server still finishes inside the window:
 
 ```rust
 let [ShutdownFailure::Serve { transport, end: ServeEnd::Errored(reason), .. }] = &*error.failures else {
@@ -157,20 +174,13 @@ A transport opens a cleanup execution for a connection that ends during the drai
 
 ## Wiring signals
 
-The framework installs no signal handler. Pass a future that resolves with a `Signal` to `serve`. `ulo_runtime_tokio::shutdown_signal()` does this for SIGINT and SIGTERM on Unix, and `ulo_runtime_smol::shutdown_signal()` on smol. On Unix a second SIGINT during the sequence does not end it when the chain is written this way.
+The framework installs no signal handler. Pass a future that resolves with a `Signal` to `serve`. `ulo_runtime_tokio::shutdown_signal()` does this for SIGINT and SIGTERM on Unix, and `ulo_runtime_smol::shutdown_signal()` on smol. Its handlers are installed when `serve` first polls it, so a signal that arrives before then, during `connect` for example, takes its default action and ends the process with no hook run. A chain written this way does not end on a second signal: see [`run` and a second signal](#run-and-a-second-signal).
 
 ```rust
 let shutdown = app.serve(shutdown_signal()).await?;
 println!("closed on {}: {} abandoned", shutdown.signal, shutdown.abandoned);
 ```
 
-## Running the example
+## Testing the window
 
-```
-cargo run -p ex-10-shutdown
-curl http://127.0.0.1:3000/work    # held: nothing in the running binary releases it
-```
-
-Interrupt the server while the `curl` waits. After the 5-second window the `curl` gets 503 `the server is shutting down`, and the server prints `closed on SIGINT: 1 abandoned`.
-
-The tests run the window on a scripted clock (`ulo::testing::ScriptedTimer`), not tokio's paused one. See [Clocks in tests](/docs/testing/clocks).
+A test runs the window on a scripted clock (`ulo::testing::ScriptedTimer`), not tokio's paused one. See [Clocks in tests](/docs/testing/clocks).

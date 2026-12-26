@@ -3,7 +3,7 @@ title: Error Handling
 description: Classified domain errors, the problem-details body, and the error handlers that can claim, pass on or reshape an error.
 ---
 
-One error model serves every transport. A domain error is an error type of your own, such as `NoteNotFound` below, and says what kind of failure it is. Each transport renders that kind its own way, and error handlers can intercept the error before it is rendered. The examples are `examples/15-http-requests` (classification and rendering) and `examples/16-http-enhancers` (error handlers).
+One error model serves every transport. A domain error is an error type of your own, such as `NoteNotFound` below, and says what kind of failure it is. Each transport renders that kind its own way, and error handlers can intercept the error before it is rendered.
 
 ## Classifying a domain error
 
@@ -86,7 +86,7 @@ impl Classify for Throttled {
 }
 ```
 
-This is from `crates/ulo-http/tests/errors.rs`. The response is a 429 with `Retry-After: 2` (rounded up to whole seconds) and a `details` entry `{"type": "retry_after", "seconds": 2}`. The `Detail` variants are `FieldViolations`, `ErrorInfo`, `RetryAfter`, `Help` and `Json`.
+The response is a 429 with `Retry-After: 2` (rounded up to whole seconds) and a `details` entry `{"type": "retry_after", "seconds": 2}`. The `Detail` variants are `FieldViolations`, `ErrorInfo`, `RetryAfter`, `Help` and `Json`.
 
 ## The HTTP body is problem details
 
@@ -114,7 +114,7 @@ An HTTP failure is an RFC 9457 document served as `application/problem+json`:
 }
 ```
 
-`examples/15-http-requests/tests/requests.rs` asserts the 404 document, the 422 document and the field name. See [Validation](/docs/extractors/validation) for how a rule failure becomes a 422.
+See [Validation](/docs/extractors/validation) for how a rule failure becomes a 422.
 
 Extraction failures are classified too. A body that does not parse is 400, content that parses and does not fit its type is 422, an unsupported media type is 415 with an `Accept` header naming the one expected, a body over its limit is 413, and a caller that left before the last byte is 499. A parameter read from the container takes the status of the lookup error it holds, which is how one fails with 401, 403 or 404. See [Built-in Extractors](/docs/extractors/built-in#when-extraction-fails).
 
@@ -153,7 +153,7 @@ impl ErrorHandler<Http> for Refusals {
 }
 ```
 
-It is declared with `#[error_handlers(Refusals)]` on the impl, or on a handler, or as an `into AnyErrorHandler<Http>: [Refusals]` entry in the module's `providers` for the global tier.
+It is declared with `#[error_handlers(Refusals)]` on the impl, or on a handler, or as an `into AnyErrorHandler<Http>: [Refusals]` entry in the module's `providers` for the global tier. A handler under `into AnyErrorHandler<Http>` needs no other entry. One named in `#[error_handlers(..)]` is also listed in `providers`.
 
 ### What a handler receives
 
@@ -170,7 +170,7 @@ The error is a `BoxError`. What it holds depends on where the failure happened:
 | a known path with a method no route of the application answers | a `CallError` of kind `Unimplemented` whose source is `ulo_http::MethodNotImplemented`; unclaimed it renders 501 |
 | a middleware or tower layer `Err` | the `BoxError` it returned |
 
-`CallError::from_boxed(err)` recognises all of these and gives a `CallError` with a `kind()`. It names no transport's own error type, so an error handler on a gRPC or WebSocket handler calls `ulo_grpc::call_error(err)` or `ulo_ws::call_error(err)` instead: each also reads that transport's own errors, a `tonic::Status` or a `ConnectRefused`, and keeps their codes, and falls back to `from_boxed` for the rest. The global handler in `examples/16-http-enhancers/src/order.rs` uses it to answer one domain error and leave the rest:
+`CallError::from_boxed(err)` recognises all of these and gives a `CallError` with a `kind()`. It names no transport's own error type, so an error handler on a gRPC or WebSocket handler calls `ulo_grpc::call_error(err)` or `ulo_ws::call_error(err)` instead: each also reads that transport's own errors, a `tonic::Status` or a `ConnectRefused`, and keeps their codes, and falls back to `from_boxed` for the rest. A global handler uses it to answer one domain error and leave the rest:
 
 ```rust
 impl ErrorHandler<Http> for Shape {
@@ -193,7 +193,7 @@ impl ErrorHandler<Http> for Shape {
 
 Handlers are asked method tier first, then controller, then global, and within a tier the last declared first. The first to answer `Ok` claims the error and the rest never see it. A handler that returns `Err` hands the next one the error it returned. That lets a handler reshape an error for the tiers after it, or observe one and pass it on unchanged.
 
-`order.rs` registers `Telemetry` and `Method` on one handler, in that order, and a controller and a global handler beside them. For `GET /stock/7` the handlers run:
+With `#[error_handlers(Telemetry, Method)]` on a handler, and a controller and a global handler beside them, `GET /stock/7` runs them in this order:
 
 ```text
 method, telemetry: sku 7 is out of stock, controller, global
@@ -209,7 +209,7 @@ An error no handler claims is rendered by the transport:
 
 ## Panics
 
-A panic in a guard, an interceptor, the handler or an error handler is caught at its own stage and offered to the error handlers as `PanicRecovered`. The next request is served normally. The panic message is redacted before it reaches a handler, and an unclaimed panic renders a 500 that withholds it. The default panic hook prints the raw message to stderr before any of this runs. `ulo::panic::install_redacting_hook()` in `main` replaces it with one that prints the message redacted. `crates/ulo-http/tests/errors.rs` asserts that a handler's panic text never appears in the response and that the app keeps serving.
+A panic in a guard, an interceptor, the handler or an error handler is caught at its own stage and offered to the error handlers as `PanicRecovered`. The next request is served normally. The panic message is redacted before it reaches a handler, and an unclaimed panic renders a 500 that withholds it. The default panic hook prints the raw message to stderr before any of this runs. `ulo::panic::install_redacting_hook()` in `main` replaces it with one that prints the message redacted.
 
 A panic while the container builds an enhancer or the controller arrives as a lookup error rather than `PanicRecovered`; `is_panic` recognises both.
 

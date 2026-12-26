@@ -5,8 +5,6 @@ description: Modules built at runtime from a value, module handles, and modules 
 
 A module can have a shape that depends on a value known only at runtime, so there is no struct to write. A module can also be built only when something asks for it.
 
-This page follows `examples/08-dynamic-and-lazy`.
-
 ## A module built at runtime
 
 `DynamicModule::new::<Owner, _>(config, closure)` builds a module from a value. Its identity is the owner type plus the configuration value. The closure receives a `ModuleDef` and registers bindings and exports with the [value API](/docs/core-concepts/without-macros). It runs once, after identities are deduplicated.
@@ -111,11 +109,3 @@ assert_eq!(module.to_string(), "RoutesModule");
 Printed: ``cannot load RoutesModule: it declares controllers, and routes are already bound``.
 
 Other `load` failures: `LoadError::Wiring` for the module's wiring errors, `LoadError::Connect` when a construction, readiness check or init hook fails, and `LoadError::Closed` once shutdown has begun. A failed load first runs the `OnModuleDestroy` hooks of what it had initialized, in reverse, and records a failing one in the `teardown` field of `LoadError::Connect`; it then restores the previous graph and removes the singletons it built, so a retry wires again from the start. See [A failed start](/docs/core-concepts/lifecycle-hooks#a-failed-start). Loads are serialised.
-
-## Running the example
-
-```
-cargo run -p ex-08-dynamic-and-lazy
-```
-
-`GET /feature` answers the value of `FEATURE`, default `alpha`.

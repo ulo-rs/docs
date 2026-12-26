@@ -3,8 +3,6 @@ title: Built-in Extractors
 description: The HTTP extractors, what each reads, and the status each answers when the call does not fit.
 ---
 
-The code on this page is from `examples/15-http-requests`.
-
 ```rust
 use ulo::{controller, handlers};
 use ulo_http::headers::UserAgent;
@@ -26,7 +24,7 @@ impl NotesController {
 }
 ```
 
-`NotesController` is a `#[controller]` struct; `NewNote`, `Page`, `Note` and `Found` (`Result<Json<Note>, NoteNotFound>`) are the example's own types. A handler is a method. One without `&self` (or `self: Arc<Self>`) is refused at compile time.
+`NotesController` is a `#[controller]` struct; `NewNote`, `Page`, `Note` and `Found` (`Result<Json<Note>, NoteNotFound>`) are the application's own types. A handler is a method. One without `&self` (or `self: Arc<Self>`) is refused at compile time.
 
 ## The extractors
 
@@ -53,7 +51,7 @@ A name written more than once in a query string or a form fills a `Vec` field wi
 
 ### Reading the body as it arrives
 
-`BodyStream` yields chunks without holding the body whole. A bare `BodyStream` reads none of the body before its handler runs, so the handler runs before the first byte arrives. This handler counts what arrives (`examples/15-http-requests/src/intake.rs`):
+`BodyStream` yields chunks without holding the body whole. A bare `BodyStream` reads none of the body before its handler runs, so the handler runs before the first byte arrives. This handler counts what arrives:
 
 ```rust
 #[ulo_http::post("/count")]
@@ -110,7 +108,7 @@ A `Mismatched` message names the parameter, then the path of the value that fail
 
 `Dependency` is the route to a 401, 403 or 404 from a parameter: the parameter reads a container type whose constructor returns a `CallError` of that kind, and the failure takes its kind, message and challenge. No other variant classifies as `Unauthorized`, `Forbidden` or `NotFound`.
 
-What `examples/15-http-requests/tests/requests.rs` asserts:
+The answers:
 
 - `{not json` is a 400 whose `detail` starts with ``"`body` could not be decoded"``, and `text/plain` is a 415 with `accept: application/json`.
 - `GET /notes/seven` for a `Path<u32>` is a 400, and the handler never runs.
