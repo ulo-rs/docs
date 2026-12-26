@@ -3,44 +3,101 @@ title: Client
 description: A tonic-generated client registered as an ordinary provider, a lazily connected channel, and deadlines forwarded with each call.
 ---
 
-There is no Ulo client type for gRPC. `ulo-build` generates a tonic client per service and implements `ulo_grpc::GrpcClient` for it. `GrpcClientModule` binds that client under its own type, and a service injects it like any other dependency. This page follows `examples/30-grpc-client`: `Front` is a gRPC service that calls `Clock` and forwards its own deadline.
+There is no Ulo client type for gRPC. `ulo-build` generates a tonic client per service and implements `ulo_grpc::GrpcClient` for it. `GrpcClientModule` binds that client under its own type, and a service injects it like any other dependency.
 
-## Registering a client
+## An injected client
 
-```rust title="src/lib.rs"
-use ulo::{Dep, Module, ModuleDef, ModuleIdentity, controller};
+This page adds to the crate from [Quick start](/docs/grpc/quick-start). The example is an HTTP service on port 3000 that calls the catalog on 50051 and forwards the caller's deadline. It lives in the same crate, so the generated client needs no second proto. Add the HTTP crates to `[dev-dependencies]`:
+
+```toml title="Cargo.toml"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+```
+
+```rust title="examples/storefront.rs"
+use catalog::pb::GetItemRequest;
+use catalog::pb::catalog_client::CatalogClient;
+use ulo::{Dep, ExecutionRef, controller, handlers, module};
+use ulo_grpc::tonic::Request;
+use ulo_grpc::tonic::metadata::AsciiMetadataValue;
 use ulo_grpc::tonic::transport::Channel;
-use ulo_grpc::{GrpcClientModule, GrpcEndpoint};
-
-use pb::clock_client::ClockClient;
+use ulo_grpc::{CallError, GrpcClientModule, GrpcEndpoint, from_status, outgoing};
+use ulo_http::Path;
 
 #[controller]
-pub struct Front {
-    clock: Dep<ClockClient<Channel>>,
+pub struct StorefrontController {
+    catalog: Dep<CatalogClient<Channel>>,
 }
 
-impl Module for FrontModule {
-    fn identity(&self) -> ModuleIdentity {
-        ModuleIdentity::of_type::<Self>()
-    }
+#[handlers]
+impl StorefrontController {
+    #[ulo_http::get("/items/{id}")]
+    async fn show(&self, Path(id): Path<String>, exec: ExecutionRef) -> Result<String, CallError> {
+        let mut request = outgoing(&exec, Request::new(GetItemRequest { id })).map_err(from_status)?;
+        request.metadata_mut().insert("authorization", AsciiMetadataValue::from_static("Bearer open"));
 
-    fn register(&self, m: &mut ModuleDef<'_>) {
-        m.import(GrpcClientModule::<ClockClient<Channel>>::for_root(GrpcEndpoint::new(self.callee.clone())));
-        m.controller::<Front>();
+        let mut catalog = (*self.catalog).clone();
+        let item = catalog.get_item(request).await.map_err(from_status)?.into_inner();
+        Ok(item.name)
     }
+}
+
+#[module(
+    imports = [GrpcClientModule::<CatalogClient<Channel>>::for_root(GrpcEndpoint::new("http://127.0.0.1:50051"))],
+    controllers = [StorefrontController],
+)]
+pub struct StorefrontModule;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(StorefrontModule, ulo_http_hyper::Server::new("127.0.0.1:3000"))?;
+    Ok(())
 }
 ```
 
-The URI is parsed when the app wires, and a bad one is reported with the other wiring errors. The TLS roots are loaded and the channel is built when the app connects, and a failure there fails `connect()`. The channel opens its connection on the first call, so the app starts whether or not the callee is up. Two imports with the same client type and endpoint are one module, and two endpoints are two. A callee that is down fails the first call with `UNAVAILABLE`. `examples/30-grpc-client/tests/client.rs` pins this.
+Run the catalog in one terminal and the storefront in a second:
+
+```bash
+cargo run
+cargo run --example storefront
+```
+
+```bash
+curl http://127.0.0.1:3000/items/a1
+```
+
+```text
+anvil
+```
+
+```bash
+curl -i http://127.0.0.1:3000/items/zz
+```
+
+```text
+HTTP/1.1 404 Not Found
+content-type: application/problem+json
+
+{"type":"about:blank","title":"Not Found","status":404,"detail":"no item `zz`"}
+```
+
+The generated client's methods take `&mut self`, and the injected one is shared, so each call clones it. A service in a crate of its own compiles the same proto with the same `build.rs`.
+
+`from_status` passes the upstream's status message on to the caller. To withhold it, answer `CallError::new(ErrorKind::Unavailable, "the catalog is unavailable").with_source(status)`.
+
+The URI is parsed when the app wires. A URI that does not parse is reported with the other wiring errors. A URI missing its scheme or host, with no `tls` set, passes `wire()` and `connect()` and fails every call with `UNKNOWN` and the message `transport error`, so write both, as in `http://127.0.0.1:50051`. The TLS roots are loaded and the channel is built when the app connects, and a failure there fails `connect()`. The channel opens its connection on the first call, so the app starts whether or not the callee is up. Two imports with the same client type and endpoint are one module, and two endpoints are two. A callee that is down fails the first call with `UNAVAILABLE`.
 
 Two endpoints of one service coexist by keying the module with a marker type, as with RPC clients:
 
 ```rust
-m.import(GrpcClientModule::<KnownGrpc>::for_root(GrpcEndpoint::new(primary)).keyed::<Primary>());
-m.import(GrpcClientModule::<KnownGrpc>::for_root(GrpcEndpoint::new(secondary)).keyed::<Secondary>());
+pub struct Primary;
+pub struct Secondary;
+
+// in a hand-written module's `register`
+m.import(GrpcClientModule::<CatalogClient<Channel>>::for_root(GrpcEndpoint::new(primary)).keyed::<Primary>());
+m.import(GrpcClientModule::<CatalogClient<Channel>>::for_root(GrpcEndpoint::new(secondary)).keyed::<Secondary>());
 ```
 
-The injected client is then `Dep<KnownGrpc, Primary>`. This form is from `crates/ulo-codegen-tests/tests/clients.rs`.
+The injected client is then `Dep<CatalogClient<Channel>, Primary>`.
 
 ## TLS
 
@@ -52,25 +109,15 @@ use ulo_grpc::{ClientTls, GrpcEndpoint};
 GrpcEndpoint::new("https://users:443").tls(ClientTls::system_roots())
 ```
 
-
 `ClientTls::ca_pem(pem)` trusts the CA certificates in `pem`, for a service whose certificate a private CA signed. `ClientTls::from_config(Arc<ClientConfig>)` takes a rustls configuration as built, for a client certificate or a custom verifier. A configuration that names ALPN protocols without `h2` is refused when the app connects.
 
 ## Forwarding the deadline
 
 Nothing forwards a deadline on its own: there is no ambient execution. `ulo_grpc::outgoing(&exec, request)` sets `grpc-timeout` from the execution's remaining time and writes its trace context as `traceparent` and `tracestate`.
 
-```rust title="src/lib.rs"
-use ulo::ExecutionRef;
-use ulo_grpc::tonic::{Request, Status};
+`show` in the storefront does this with `outgoing(&exec, Request::new(..))`, where `exec` is the handler's `ExecutionRef`.
 
-pub async fn remaining(&self, exec: &ExecutionRef) -> Result<pb::Left, Status> {
-    let request = ulo_grpc::outgoing(exec, Request::new(pb::Probe {}))?;
-    let mut clock = (*self.clock).clone();
-    Ok(clock.remaining(request).await?.into_inner())
-}
-```
-
-The callee opens its execution with that much time left, so it stops when its caller gives up. `examples/30-grpc-client/tests/client.rs` calls `Front` with deadlines of 5 s and 2 s and checks the callee sees the matching time left. A caller with no deadline gives the callee none.
+The callee opens its execution with that much time left, so it stops when its caller gives up. A caller with no deadline gives the callee none.
 
 A deadline that has already passed is refused in `outgoing` with `DEADLINE_EXCEEDED` and the message "the calling execution's deadline has passed". No request is built and nothing reaches the callee. `outgoing` returns a `tonic::Status` (`ulo_grpc::tonic::Status`). The call itself fails with the same type, so `outgoing(..)?` and the call's own `?` are one error type in a handler.
 
@@ -80,15 +127,13 @@ A request that sets `traceparent` itself on an execution that carries a trace co
 
 ## From a test or a script
 
-A generated client also works on its own, with any tonic channel:
+A generated client also works on its own, with any tonic channel. `examples/client.rs` in the [Quick start](/docs/grpc/quick-start#7-a-client) does this with `CatalogClient::connect`, or with an explicit channel:
 
 ```rust
 use ulo_grpc::tonic::transport::Endpoint;
 
-let channel = Endpoint::from_shared(format!("http://{}", served.addr))?.connect().await?;
+let channel = Endpoint::from_static("http://127.0.0.1:50051").connect().await?;
 let mut client = CatalogClient::new(channel);
 ```
-
-as in `examples/29-grpc-service/tests/service.rs`.
 
 The RPC counterpart is [Deadlines](/docs/microservices/deadlines).

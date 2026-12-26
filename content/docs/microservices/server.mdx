@@ -5,40 +5,28 @@ description: Binding an RPC server to a link, its limits, what it refuses at sta
 
 `ulo_rpc::Server::new(link)` is the server for any link. It is attached to the app with `bind` after `connect`, and `listen` acquires the sockets or broker sessions.
 
-```rust
-use ulo_rpc::Server;
-use ulo_rpc_tcp::Tcp;
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
+The overview's `main` serves without printing an address. TCP and UDP report the address they bound, and a broker link reports none. To print it, add this between `listen` and `serve`:
 
-let app = builder()
-    .runtime(Tokio::current())
-    .wire()?
-    .connect()
-    .await?
-    .bind(Server::new(Tcp::new("127.0.0.1:7000")))
-    .listen()
-    .await?;
+```rust
 for bound in app.addresses() {
     println!("listening on tcp://{}", bound.addr);
 }
-app.serve(shutdown_signal()).await?;
 ```
-
-This is `examples/25-rpc-basics/src/main.rs`, trimmed. Broker links report no address.
 
 ## Limits
 
 ```rust
-use ulo_rpc::config::{Bound, Count};
+use std::time::Duration;
 
-Server::new(Tcp::new("127.0.0.1:7000"))
+use ulo_rpc::Server;
+use ulo_rpc::config::{Bound, Count};
+use ulo_rpc_tcp::Tcp;
+
+Server::new(Tcp::new("127.0.0.1:7070"))
     .max_inflight(Count::Max(256))
     .max_queued_items(Count::Max(64))
     .timeout_grace(Bound::After(Duration::from_secs(2)))
 ```
-
-
-`Count` and `Bound` come from `ulo_rpc::config`.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
@@ -81,7 +69,7 @@ A server on Redis, whose link delivers every request and every event left at one
 
 A link can lose a request that is already on its way when the drain begins, and the caller then sees its own `Timeout` instead of `Unavailable`. NATS and UDP declare that their drain is unconfirmed in this way. [Links](/docs/microservices/links) lists which links hold unserved requests instead (RabbitMQ and Kafka keep them for the next instance).
 
-A link that keeps its connection or socket past `close` (TCP, UDP, NATS, MQTT and RabbitMQ) keeps it at most two seconds, the one bound `ulo_transport::CUT_GRACE`, to write what it still has queued. TCP and MQTT also read what the peer still sends in that time, so a peer that is still writing receives a FIN rather than a reset.
+A link that keeps its connection or socket past `close` (TCP, UDP, NATS, MQTT and RabbitMQ) keeps it at most two seconds to write what it still has queued. TCP and MQTT also read what the peer still sends in that time, so a peer that is still writing receives a FIN rather than a reset.
 
 A link whose inbound stream ends before the drain, because its connection or session was lost for good, ends `serve` with an error, which shuts the app down. Each call in flight is cancelled and answered `unavailable` with the phrase "the server is shutting down", and `serve` waits for those answers for up to the app's drain window before it returns. A call that has not written its answer by then is aborted unanswered and logged at `warn`, and an event's handler still running is aborted. A request the server refuses without running its handler, over `max_inflight`, during the drain or for a `deadline-ms` that is unreadable or spent, has its delivery acknowledged once the refusal is sent, so a broker does not redeliver it. A refusal that could not be sent leaves its delivery unsettled.
 

@@ -3,47 +3,98 @@ title: Message handlers with DI
 description: What a WebSocket handler can take as parameters and return, and how dependencies reach a gateway.
 ---
 
+This page adds a second gateway to the program from [Gateways](/docs/websocket/gateways). It shows a field dependency, a typed payload, a `Result` error, a stream and a handler that returns nothing.
+
 A gateway is a `#[controller]`. Its fields are filled by DI. Each message handler is a method that runs in a fresh execution (one message, see [Scopes](/docs/core-concepts/scopes)), so execution-scoped providers are built per message.
 
-## Dependencies
+## A counter gateway
 
-Constructor dependencies are fields, as in an HTTP controller (`examples/23-ws-gateway`):
+Move `futures-util` from `[dev-dependencies]` to `[dependencies]` in `Cargo.toml`, with the same line:
 
-```rust
-#[controller]
-pub struct Chat {
-    journal: Dep<Journal>,
-}
+```toml
+futures-util = { version = "0.3", features = ["sink"] }
 ```
 
-A handler can also take a dependency as a parameter. `examples/24-ws-rooms` takes `Dep<Rooms>` that way:
+Add `src/counter.rs`:
 
-```rust
-use ulo::{Dep, handlers};
-use ulo_ws::{BroadcastError, Payload, Rooms, WsCx};
+```rust title="src/counter.rs"
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use futures_util::stream::{self, Stream};
+use serde::Deserialize;
+use ulo::{Dep, controller, handlers, injectable};
+use ulo_ws::{CallError, ErrorKind, Payload};
+
+/// One instance for the application, shared by every connection.
+#[injectable]
+pub struct Tally {
+    #[construct(default)]
+    total: AtomicU64,
+}
+
+#[derive(Deserialize)]
+struct Add {
+    by: u64,
+}
+
+#[controller]
+pub struct Counter {
+    tally: Dep<Tally>,
+}
 
 #[handlers]
-#[ulo_ws::gateway(path = "/rooms")]
-impl Lobby {
-    #[ulo_ws::message("join")]
-    async fn join(&self, room: Payload<String>, cx: WsCx) {
-        cx.conn().join(room.0).await;
+#[ulo_ws::gateway(path = "/counter")]
+impl Counter {
+    /// A value: one reply frame. An `Err` answers the error envelope.
+    #[ulo_ws::message("add")]
+    fn add(&self, add: Payload<Add>) -> Result<u64, CallError> {
+        let Add { by } = add.0;
+        if by == 0 {
+            return Err(CallError::new(ErrorKind::BadRequest, "`by` is at least 1"));
+        }
+        Ok(self.tally.total.fetch_add(by, Ordering::Relaxed) + by)
     }
 
-    /// To every member of the room, whichever process holds the connection.
-    #[ulo_ws::message("shout")]
-    async fn shout(&self, shout: Payload<Shout>, rooms: Dep<Rooms>) -> Result<(), BroadcastError> {
-        rooms.to_room(shout.0.room).emit("shouted", &shout.0.text).await
+    /// A stream: one frame per item, then `complete`.
+    #[ulo_ws::message("countdown")]
+    fn countdown(&self, from: Payload<u32>) -> impl Stream<Item = Result<u32, CallError>> {
+        stream::iter((1..=from.0).rev().map(Ok))
     }
 
-    #[ulo_ws::message("ping")]
-    fn ping(&self) -> &'static str {
-        "pong"
+    /// Nothing: `complete` alone. The dependency arrives as a parameter here.
+    #[ulo_ws::message("reset")]
+    fn reset(&self, tally: Dep<Tally>) {
+        tally.total.store(0, Ordering::Relaxed);
     }
 }
 ```
 
-`Shout` in that handler is the example's payload struct, a room and a text. `Rooms` is covered in [Rooms and broadcast](/docs/websocket/rooms).
+`Tally` is a provider shared by every connection, and `Counter` takes it as a field. `reset` takes the same provider as a parameter instead. Register both by replacing the `#[module]` line of `src/main.rs` with these lines:
+
+```rust
+mod counter;
+use counter::{Counter, Tally};
+
+#[module(imports = [WsModule::for_root()], providers = [Tally], controllers = [Chat, Counter])]
+pub struct AppModule;
+```
+
+Run `cargo run`, then `cargo run --example client -- ws://127.0.0.1:3000/counter` and type the `→` lines:
+
+```text
+→ {"event":"add","id":1,"data":{"by":2}}
+← {"id":1,"data":2}
+→ {"event":"add","id":2,"data":{"by":0}}
+← {"id":2,"error":{"kind":"bad_request","message":"`by` is at least 1","details":[]}}
+→ {"event":"countdown","id":3,"data":2}
+← {"id":3,"data":2}
+← {"id":3,"data":1}
+← {"id":3,"complete":true}
+→ {"event":"reset","id":4}
+← {"id":4,"complete":true}
+```
+
+The messages run concurrently, so the replies to messages typed in quick succession can arrive in either order. Each reply carries its message's `id`. `Rooms` is a provider taken the same way: see [Rooms and broadcast](/docs/websocket/rooms).
 
 ## Parameters
 
@@ -65,7 +116,7 @@ A handler is a method: `&self` or `self: Arc<Self>`.
 
 A handler's return value becomes the reply under the message's `id`:
 
-- A plain value, such as the `String` in `say` above, is one reply frame. Anything serialisable works.
+- A plain value, such as the `String` in `say` on the [Gateways](/docs/websocket/gateways#declaring-a-gateway) page, is one reply frame. Anything serialisable works.
 - `()` sends no data. A message that carried an `id` is answered `{"id":..,"complete":true}`.
 - `Result<V, E>` puts an error on the error side. `E` converts into `CallError`, as every `Classify` type does, and `Classify` decides the error `kind` the client sees. An `E` that converts into neither `CallError` nor `BoxError` fails to compile, naming the `Err` type, even when it is `Serialize`.
 - A stream of `Result<T, E>` items, `T` serialisable and `E` converting into `CallError`, sends one frame per item and ends with `complete`. An `Err` item ends the stream with the error frame. A stream needs the message's `id`: one sent without it is refused `bad_request` before the handler runs.
@@ -74,4 +125,4 @@ A stream handler that borrows `self` is written with `self: Arc<Self>`, since th
 
 ## Enhancers
 
-`#[guards(..)]`, `#[interceptors(..)]` and `#[meta(..)]` apply to gateway handlers as they do to HTTP ones, by type or by value (`#[guards(value = Stamp)]`). Guards for the connection phase are separate, in the gateway attribute's `connect_guards(..)`. See [Request lifecycle](/docs/request-lifecycle).
+`#[guards(..)]`, `#[interceptors(..)]` and `#[meta(..)]` apply to gateway handlers as they do to HTTP ones, by type or by value (`#[guards(value = Quota)]`). Guards for the connection phase are separate, in the gateway attribute's `connect_guards(..)`. See [Request lifecycle](/docs/request-lifecycle).

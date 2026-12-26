@@ -3,66 +3,89 @@ title: Call shapes
 description: Unary, server-streaming, client-streaming and bidirectional handlers, the extractors they take and the replies they return.
 ---
 
-The method marker fixes the call shape, and the handler's signature must agree with it. A mismatch is a compile error spelling what the handler declares beside what the marker requires.
+This page adds to the crate from [Quick start](/docs/grpc/quick-start).
+
+The method marker fixes the call shape, and the handler's signature must agree with it. A mismatch does not compile.
 
 | Shape | Proto | Request parameter | Return |
 | --- | --- | --- | --- |
 | unary | `rpc M(Req) returns (Res)` | `Message<Req>` or `Request<Req>` | a reply, or a `Result` of one |
 | server streaming | `rpc M(Req) returns (stream Res)` | `Message<Req>` or `Request<Req>` | a stream of `Result<Res, E>`, or a `Result` of one |
 | client streaming | `rpc M(stream Req) returns (Res)` | `Streaming<Req>` | a reply, or a `Result` of one |
-| bidirectional | `rpc M(stream Req) returns (stream Res)` | `Streaming<Req>` | a stream of `Result<Res, E>` |
+| bidirectional | `rpc M(stream Req) returns (stream Res)` | `Streaming<Req>` | a stream of `Result<Res, E>`, or a `Result` of one |
 
-The handlers below are from `crates/ulo-codegen-tests/tests/grpc.rs`, which serves one method of each shape and calls it through the generated client. The proto:
+The quick start has the first two. The proto below adds the other two to the same service:
 
-```proto
-service Counter {
-  rpc Add(AddRequest) returns (Sum);
-  rpc Count(CountRequest) returns (stream Number);
-  rpc Total(stream Number) returns (Sum);
-  rpc Double(stream Number) returns (stream Number);
+```proto title="proto/catalog.proto"
+service Catalog {
+  rpc GetItem(GetItemRequest) returns (Item);
+  rpc ListItems(ListItemsRequest) returns (stream Item);
+  rpc ImportItems(stream Item) returns (ImportSummary);
+  rpc FindItems(stream GetItemRequest) returns (stream Item);
+}
+
+message ImportSummary {
+  uint32 received = 1;
 }
 ```
 
-```rust
+In `src/lib.rs`, replace the `futures_util` and `ulo_grpc` import lines with these three:
+
+```rust title="src/lib.rs"
 use futures_util::{Stream, StreamExt, stream};
-use ulo::handlers;
-use ulo_grpc::{Message, Request, Response, Streaming};
-
-#[handlers]
-impl CounterService {
-    #[ulo_grpc::method(pb::counter::Add)]
-    async fn add(&self, req: Request<AddRequest>) -> Result<Response<Sum>, Refusal> {
-        let AddRequest { a, b } = *req.message();
-        if a < 0 || b < 0 {
-            return Err(Refusal);
-        }
-        let echo = req.metadata().get(ECHO).unwrap_or("").to_owned();
-        Ok(Response::new(Sum { sum: a + b }).metadata(ECHO, &echo))
-    }
-
-    #[ulo_grpc::method(pb::counter::Count)]
-    async fn count(&self, req: Message<CountRequest>) -> impl Stream<Item = Result<Number, Refusal>> {
-        stream::iter((1..=i64::from(req.0.up_to)).map(|value| Ok(Number { value })))
-    }
-
-    #[ulo_grpc::method(pb::counter::Total)]
-    async fn total(&self, items: Streaming<Number>) -> Result<Sum, Refusal> {
-        let mut items = items;
-        let mut sum = 0;
-        while let Some(item) = items.next().await {
-            sum += item.map_err(|_| Refusal)?.value;
-        }
-        Ok(Sum { sum })
-    }
-
-    #[ulo_grpc::method(pb::counter::Double)]
-    fn double(&self, items: Streaming<Number>) -> impl Stream<Item = Result<Number, Refusal>> {
-        items.map(|item| item.map(|n| Number { value: n.value * 2 }).map_err(|_| Refusal))
-    }
-}
+use ulo_grpc::tonic::Status;
+use ulo_grpc::{CallError, ErrorKind, Grpc, GrpcCx, Message, Streaming};
 ```
 
-`examples/29-grpc-service` has the unary and server-streaming forms with a guard and error details.
+Then add two methods to the `#[handlers]` impl, after `list_items`:
+
+```rust title="src/lib.rs"
+    #[ulo_grpc::method(pb::catalog::ImportItems)]
+    async fn import_items(&self, mut items: Streaming<pb::Item>) -> Result<pb::ImportSummary, Status> {
+        let mut received = 0;
+        while let Some(item) = items.next().await {
+            let _item = item?;
+            received += 1;
+        }
+        Ok(pb::ImportSummary { received })
+    }
+
+    #[ulo_grpc::method(pb::catalog::FindItems)]
+    fn find_items(&self, requests: Streaming<pb::GetItemRequest>) -> impl Stream<Item = Result<pb::Item, CallError>> {
+        requests.map(|request| -> Result<pb::Item, CallError> {
+            let request = request.map_err(ulo_grpc::from_status)?;
+            let item = find(&request.id)?;
+            Ok(item)
+        })
+    }
+```
+
+Append to `main` in `examples/client.rs`, before the final `Ok(())`. `Request::new` accepts a stream, so `authorized` wraps one unchanged:
+
+```rust title="examples/client.rs"
+    let drill = catalog::pb::Item { id: "d4".into(), name: "drill".into() };
+    let sent = futures_util::stream::iter([drill.clone(), drill]);
+    let summary = client.import_items(authorized(sent)).await?.into_inner();
+    println!("ImportItems: {}", summary.received);
+
+    let ids = futures_util::stream::iter(["a1", "c3"].map(|id| GetItemRequest { id: id.into() }));
+    let mut found = client.find_items(authorized(ids)).await?.into_inner();
+    while let Some(item) = found.message().await? {
+        println!("FindItems: {}", item.name);
+    }
+```
+
+Restart the server and run the client. The last three lines are:
+
+```text
+ImportItems: 2
+FindItems: anvil
+FindItems: crucible
+```
+
+A `Streaming<T>` yields `Result<T, tonic::Status>`. In `import_items`, `item?` returns the status as the handler's error, with its code. A handler's `Result` accepts a `tonic::Status` as its error. A stream item's error does not: it must convert into a `CallError`, which is why `find_items` maps the status through `from_status`. A reply stream that borrows the controller's fields takes `self: Arc<Self>`.
+
+A handler reading a `Streaming<T>` stops at the first `Err`. Only a `CANCELLED` status ends the stream on its own.
 
 ## Request parameters
 
@@ -75,9 +98,9 @@ impl CounterService {
 | `ExecutionRef` | the call's execution, including its deadline |
 | `Dep<T>` | an injected dependency |
 
-`Message`, `Request` and `Streaming` are `ulo_grpc` types, and `Request` is not `tonic::Request`. Each consumes the request body, so a handler taking two of them fails to compile with both named. A handler that reads no message is accepted and leaves the request unread. `GrpcCx`, `ExecutionRef` and `Dep` may appear in any number and order.
+`Message`, `Request` and `Streaming` are `ulo_grpc` types, and `Request` is not `tonic::Request`. Each consumes the request body, so a handler taking two of them fails to compile with both named. A handler that reads no message is accepted and leaves the request unread. `GrpcCx`, `ExecutionRef` and `Dep` may appear in any number and order. A validating wrapper such as `Valid<Message<T>>` does not compile; validate in the body.
 
-A message over 4 MiB, as it arrives or once inflated, fails extraction and is answered `RESOURCE_EXHAUSTED`; an item of a `Streaming` past the limit fails with the same code. A message that does not decode is answered `INTERNAL`.
+A message over 4 MiB, as it arrives or once inflated, fails extraction and is answered `RESOURCE_EXHAUSTED`; an item of a `Streaming` past the limit fails with the same code. A message that does not decode is answered `INTERNAL`, and a unary call that carries no message is answered `INVALID_ARGUMENT`.
 
 ## Returns
 
@@ -88,11 +111,7 @@ A handler may return:
 - a stream of `Result<M, E>` for a streaming reply, or `Response<S>` around one,
 - a `Result` of any of those.
 
-The error implements `Classify`, or is a `tonic::Status`, which is sent with its code and metadata as built and its message and details redacted (an `OK` status is sent as `INTERNAL`). `ulo_grpc::from_status(status)` as a stream item's error ends the stream with that status and its metadata. A stream of bare items is not an answer. See [Errors and status](/docs/grpc/error-handling).
-
-`Response::uncompressed()` sends every message of that reply uncompressed even where the caller's `grpc-accept-encoding` and the server's `send_encodings` agree on an encoding, for a reply that mixes a secret with text the caller chose. On a stream it covers every item. `.metadata` writes the reply's headers and `.trailer` its trailers, written with `grpc-status` when the reply ends. A unary reply's trailers follow its message. A stream's are written when it ends on its own. A stream the server ends, at the deadline, at the drain's end or after a panic, ends with the status alone.
-
-`MetadataEntry::ascii(key, value)` and `MetadataEntry::binary(key, bytes)` build an entry checked where it is built, and `Response::metadata_entry` and `Response::trailer_entry` take one. A key ending `-bin` carries bytes, sent base64-encoded, and any other key carries printable ASCII. An entry is refused when its key is off gRPC's grammar, begins `grpc-`, is `te`, `content-type`, `content-length` or one of the connection-specific names HTTP/2 forbids, or when its value's form does not match the key's `-bin` suffix. `.metadata` and `.trailer` check their entry the same way. An entry they refuse fails the reply. The error handlers see a `CallError` of kind `Internal`, and if none claims it the call is answered `INTERNAL` with the message withheld.
+A handler's `Result` takes an error that implements `Classify`, or a `tonic::Status`, which is sent with its code and metadata as built and its message and details redacted (an `OK` status is sent as `INTERNAL`). A stream item's error must implement `Classify` or be a `CallError`. `ulo_grpc::from_status(status)` as a stream item's error ends the stream with that status and its metadata. A stream of bare items is not an answer, unless the crate defining the message implements `IntoGrpcItem` for it. See [Errors and status](/docs/grpc/error-handling).
 
 ```rust
 let reply = Response::new(())
@@ -101,6 +120,7 @@ let reply = Response::new(())
     .trailer_entry(MetadataEntry::binary("x-digest-bin", vec![0x00, 0xff])?);
 ```
 
+`.metadata` writes the reply's headers and `.trailer` its trailers, written with `grpc-status` when the reply ends. A unary reply's trailers follow its message. A stream's are written when it ends on its own. A stream the server ends, at the deadline, at the drain's end or after a panic, ends with the status alone.
 
 ## Streams in flight
 
@@ -108,6 +128,12 @@ An error item ends a reply stream: the status travels in the trailers, since dat
 
 A caller that abandons a call cancels the handler's execution with the reason `ClientCancelled`, whether the call's future was dropped before it answered or a reply body was dropped before its end. The drain's end cancels a reply stream that is still open and ends it with `UNAVAILABLE`. A deadline that passes while a stream is open ends it with `DEADLINE_EXCEEDED`.
 
+## Metadata entries
+
+`MetadataEntry::ascii(key, value)` and `MetadataEntry::binary(key, bytes)` build an entry checked where it is built, and `Response::metadata_entry` and `Response::trailer_entry` take one. A key ending `-bin` carries bytes, sent base64-encoded, and any other key carries printable ASCII. An entry is refused when its key is off gRPC's grammar, begins `grpc-`, is `te`, `content-type`, `content-length` or one of the connection-specific names HTTP/2 forbids, or when its value's form does not match the key's `-bin` suffix. `.metadata` and `.trailer` check their entry the same way. An entry they refuse fails the reply. The error handlers see a `CallError` of kind `Internal`, and if none claims it the call is answered `INTERNAL` with the message withheld.
+
+`Response::uncompressed()` sends every message of that reply uncompressed; see [Operations](/docs/grpc/operations#messages-and-compression).
+
 ## Without the attribute
 
-A controller written without `#[ulo_grpc::method]` mounts `ulo_grpc::GrpcHandler::new::<Marker, _, _>(call).spec(name)`, taking the path and shape from the marker. `crates/ulo-codegen-tests/tests/grpc_hand_written.rs` serves one beside its attribute-written twin. A hand-written handler gets none of the attribute's compile-time checks against the marker.
+A controller written without `#[ulo_grpc::method]` mounts `ulo_grpc::GrpcHandler::new::<Marker, _, _>(call).spec(name)`, taking the path and shape from the marker. A hand-written handler gets none of the attribute's compile-time checks against the marker.

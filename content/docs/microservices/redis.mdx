@@ -5,9 +5,29 @@ description: The Redis link, Pub/Sub per pattern with the whole frame as the mes
 
 The Redis link subscribes to a Pub/Sub channel per pattern. Every message is one whole frame in the link's codec, and replies arrive on a per-client reply channel.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_redis::Redis::url("redis://cache:6379")));
+This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-redis` replaces `ulo-rpc-tcp`:
+
+```toml
+ulo-rpc-redis = "=0.1.0-alpha.4"
 ```
+
+In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
+
+```rust title="src/lib.rs"
+use ulo_rpc_redis::Redis;
+
+pub fn link() -> Redis {
+    Redis::url("redis://127.0.0.1:6379")
+}
+```
+
+Start a Redis server locally:
+
+```bash
+docker run --rm -p 6379:6379 redis:7-alpine
+```
+
+`cargo run` and `cargo run --bin client` are unchanged. Run one server instance; see [One server instance for requests](#one-server-instance-for-requests).
 
 ## Settings
 
@@ -18,10 +38,11 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_redis::Redis::url("redis://cache:6379")));
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
 
+TLS is a crate feature:
+
 ```toml
 ulo-rpc-redis = { version = "=0.1.0-alpha.4", features = ["tls"] }
 ```
-
 
 ## One server instance for requests
 
@@ -37,4 +58,3 @@ Pub/Sub has no competing mode. Every server instance subscribed to a pattern run
 - **In-flight limit.** A server's inbound queue is unbounded. A request over `max_inflight` (1,024 unset) is refused `unavailable` with a `RetryAfter` detail rather than left in Redis.
 - **Wire.** A `req` or `open` frame carries the caller's reply channel in its headers as `ulo-reply`, which the server removes before a handler reads them. `in`, `in_end` and `cancel` travel on `ulo:rpc:control`, which every server subscribes to. A caller's frame ids start at a random offset so two callers never name the same call.
 - **Drain.** The server unsubscribes and waits for Redis's reply.
-- **Abandoned startup.** A subscription queued or joined before a `listen` or `connect` is abandoned, a startup that failed or was cancelled, can still reach the broker after the drop. A serving app does not abandon one. The driver task that carries the SUBSCRIBE is aborted when the Pub/Sub stream drops, which closes the connection.

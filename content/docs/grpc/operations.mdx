@@ -3,7 +3,7 @@ title: Operations
 description: Server settings, TLS, reflection, health checks, deadlines on the wire and graceful shutdown for gRPC.
 ---
 
-`ulo_grpc::Server::new(endpoint)` is an HTTP/2 server on tokio. The endpoint is text, a `SocketAddr` or an `Endpoint`, and can be an inherited socket. TLS and socket activation work as they do for HTTP.
+`ulo_grpc::Server::new(endpoint)` is an HTTP/2 server on tokio. The endpoint is text, a `SocketAddr` or an `Endpoint`, and can be an inherited socket. TLS and socket activation work as they do for HTTP. An inherited socket is held by one listener at a time and returns to the activation table when that listener drops.
 
 ## Settings
 
@@ -14,7 +14,7 @@ description: Server settings, TLS, reflection, health checks, deadlines on the w
 | `max_inflight(Count)` | 1,024 | calls in flight across the server. Over it a call gets `UNAVAILABLE` |
 | `max_per_connection(Count)` | none of its own | calls in flight per connection |
 | `shed_retry_after(Duration)` | 1 second | the wait a call refused over `max_inflight` or `max_per_connection` is asked to observe, sent as `grpc-retry-pushback-ms` in whole milliseconds rounded up |
-| `max_concurrent_streams(Count)` | hyper's | `SETTINGS_MAX_CONCURRENT_STREAMS`. Excess streams get `REFUSED_STREAM` |
+| `max_concurrent_streams(Count)` | 200 | `SETTINGS_MAX_CONCURRENT_STREAMS`. Excess streams get `REFUSED_STREAM` |
 | `handshake_timeout(Bound)` | 30 seconds | how long a TLS handshake may take |
 | `timeout_grace(Bound)` | 1 second | how long error handlers may take with a passed deadline's `Timeout` before `DEADLINE_EXCEEDED` is sent |
 | `accept_encodings(impl IntoIterator<Item = Encoding>)` | `[Encoding::Gzip]` | the encodings a request's messages may be compressed in, beside `identity`, which is always accepted. `[]` accepts `identity` alone |
@@ -30,44 +30,113 @@ Over a limit, a call gets `UNAVAILABLE` ("the server is at its in-flight limit")
 
 ## TLS
 
-```rust
-ulo_grpc::Server::new("127.0.0.1:0").reflection(false).tls(Tls::from_pem(cert.cert_pem(), cert.key_pem()))
+This section and the next two edit the crate from [Quick start](/docs/grpc/quick-start). Put a certificate and key in `certs/` and change `src/main.rs`:
+
+```rust title="src/main.rs"
+use catalog::AppModule;
+use ulo_grpc::Server;
+use ulo_grpc::config::Tls;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::new("127.0.0.1:50051").tls(Tls::from_pem_files("certs/server.pem", "certs/server.key"));
+    ulo_runtime_tokio::run(AppModule, server)?;
+    Ok(())
+}
 ```
 
-This is from `crates/ulo-codegen-tests/tests/grpc_tls.rs`. `Tls::from_pem_files(cert, key)` reads files instead. The bound address is marked secure and a plaintext client does not reach a handler. A certificate or key that does not load is a startup error that keeps its `TlsError` cause. An inherited socket is held by one listener at a time and returns to the activation table when that listener drops. `Tls::from_pem` builds a server config that asks no client for a certificate. A config built with `Tls::from_config(Arc<ServerConfig>)` and a client certificate verifier makes the verified chain reach the call: a guard reads it with `cx.tls().and_then(|tls| tls.peer_certificates.as_ref())`, where `GrpcCx::tls()` returns `Option<&TlsInfo>` (ALPN protocol, SNI name and the chain, `None` over plaintext) and `PeerCertificates` has `leaf()` and `iter()`. A pre-dispatch entry reads the same `TlsInfo` in its request's `conn.tls`. The chain is read off the TLS session and never off the call's metadata, which any client can write. A client's side is [`ClientTls`](/docs/grpc/client).
+`Tls::from_pem(cert, key)` takes the PEM text instead of paths. The bound address is marked secure, speaks ALPN `h2`, and a plaintext client does not reach a handler. A certificate or key that does not load is a startup error that keeps its `TlsError` cause:
+
+```text
+Error: error: configuration failed with 1 error
+
+  × transport `Grpc`: cannot read `certs/server.key`: No such file or directory (os error 2)
+```
+
+A client's side is [`ClientTls`](/docs/grpc/client).
+
+### Client certificates
+
+`Tls::from_pem` builds a server config that asks no client for a certificate. A config built with `Tls::from_config(Arc<ServerConfig>)` and a client certificate verifier makes the verified chain reach the call: a guard reads it with `cx.tls().and_then(|tls| tls.peer_certificates.as_ref())`, where `GrpcCx::tls()` returns `Option<&TlsInfo>` (ALPN protocol, SNI name and the chain, `None` over plaintext) and `PeerCertificates` has `leaf()` and `iter()`. A pre-dispatch entry reads the same `TlsInfo` in its request's `conn.tls`. The chain is read off the TLS session and never off the call's metadata, which any client can write.
 
 ## Reflection
 
-`grpc.reflection.v1` and `v1alpha` serve the descriptor set, so `grpcurl` can list services without the proto. Ask `ulo-build` to write the set, and hand it to the server:
+`grpc.reflection.v1` and `v1alpha` serve the descriptor set, so `grpcurl` can list services without the proto. Ask `ulo-build` to write the set into `OUT_DIR`, and hand it to the server. `file_descriptor_set_path` resolves a relative path against the package root, so a path under `OUT_DIR` keeps the build artefact out of the source tree.
 
 ```rust title="build.rs"
-ulo_build::configure().file_descriptor_set_path("users.bin").compile(&["proto/users.proto"], &["proto"])?;
+use std::path::PathBuf;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR")?);
+    ulo_build::configure()
+        .file_descriptor_set_path(out_dir.join("catalog.bin"))
+        .compile(&["proto/catalog.proto"], &["proto"])?;
+    println!("cargo::rerun-if-changed=proto");
+    Ok(())
+}
 ```
 
+```rust title="src/main.rs"
+use catalog::{AppModule, pb};
+use ulo_grpc::Server;
 
-```rust
-ulo_grpc::Server::new(addr).file_descriptor_set(pb::FILE_DESCRIPTOR_SET).reflection(true)
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::new("127.0.0.1:50051").file_descriptor_set(pb::FILE_DESCRIPTOR_SET);
+    ulo_runtime_tokio::run(AppModule, server)?;
+    Ok(())
+}
 ```
 
+`include_proto!` exposes the set as `FILE_DESCRIPTOR_SET` when the build wrote one. Reflection is on in debug builds and behind `reflection(true)` in release builds. With reflection on and no set, the reflection service describes only itself, so a listing shows `grpc.reflection.v1.ServerReflection` and none of the application's services, and the server logs nothing about it. A set that does not decode fails startup.
 
-`include_proto!` exposes the set as `FILE_DESCRIPTOR_SET` when the build wrote one. Reflection is on in debug builds and behind `reflection(true)` in release builds. With reflection on and no set, the two services describe only themselves. A set that does not decode fails startup.
+With the set in place, a reflection client lists `catalog.v1.Catalog` beside the reflection service. Reflection needs no token: guards belong to the controller, and reflection is not a handler.
 
-Reflection lists every service and method. Scoped pre-dispatch entries whose scope matches its path run before it, so `apply_for::<ApiKeyAuth>(["/*"])` refuses an anonymous listing.
+```bash
+grpcurl -plaintext 127.0.0.1:50051 list
+```
+
+Reflection lists every service and method. Scoped pre-dispatch entries whose scope matches its path run before it, so `apply_for::<ApiKey>(["/*"])`, with the middleware from [Enhancers](/docs/grpc/enhancers#pre-dispatch-middleware), refuses an anonymous listing.
 
 ## Health
 
 `grpc.health.v1` answers without any setup. The overall status `""` reads `SERVING` from the start, and the server never writes it at bind. The server writes `SERVING` for every service its handlers name once it has bound, to a service nothing has written yet, so a status the application set before `listen()` stands. From the start of the drain, before the GOAWAY, the server writes `NOT_SERVING` for each of them and for `""`, so a client polling health stops sending first. A service no handler names and nothing has written answers `NOT_FOUND` to `Check`.
 
-To set a status per service, import `GrpcHealth::module()` and inject `Dep<GrpcHealth>`:
+To set a status per service, import `GrpcHealth::module()` and inject `Dep<GrpcHealth>` into a provider. This one holds `catalog.v1.Catalog` at `NOT_SERVING` from startup until the application calls `set_ready(true)`. In `src/lib.rs`, change the imports, add the provider and replace the module:
 
-```rust
-let health = app.handle.get::<GrpcHealth>().await?;
-health.set_named(VAULT, ServingStatus::NotServing).await;
+```rust title="src/lib.rs"
+use ulo::{BoxError, Dep, Guard, OnModuleInit, controller, handlers, injectable, module};
+use ulo_grpc::{CallError, ErrorKind, Grpc, GrpcCx, GrpcHealth, Message, ServingStatus};
+
+/// Holds `catalog.v1.Catalog` at NOT_SERVING until the application says otherwise.
+#[injectable]
+pub struct Readiness {
+    health: Dep<GrpcHealth>,
+}
+
+impl Readiness {
+    pub async fn set_ready(&self, ready: bool) {
+        let status = if ready { ServingStatus::Serving } else { ServingStatus::NotServing };
+        self.health.set_named("catalog.v1.Catalog", status).await;
+    }
+}
+
+impl OnModuleInit for Readiness {
+    async fn on_module_init(&self) -> Result<(), BoxError> {
+        self.set_ready(false).await;
+        Ok(())
+    }
+}
+
+#[module(
+    imports = [GrpcHealth::module()],
+    controllers = [CatalogService],
+    providers = [TokenGuard, Readiness],
+)]
+pub struct AppModule;
 ```
 
-From `crates/ulo-codegen-tests/tests/builtins.rs`. `set_named` takes the service's fully qualified proto name, `users.v1.UserService`, or `""` for the overall status. A write before `listen()`, from an init hook, stands through bind, so a service can start `NOT_SERVING` and turn `SERVING` when the application says so. After that the last write to a name wins, and the drain's `NOT_SERVING` is written over whatever the application wrote. A write that leaves a status unchanged sends nothing, so a `Watch` subscriber receives one message per change. `status(name)` reads a status back.
+A health client then reads the overall status `""` as `SERVING` and `catalog.v1.Catalog` as `NOT_SERVING`. `set_named` takes the service's fully qualified proto name or `""` for the overall status. A write before `listen()`, from an init hook, stands through bind, so a service can start `NOT_SERVING` and turn `SERVING` when the application says so. After that the last write to a name wins, and the drain's `NOT_SERVING` is written over whatever the application wrote. A write that leaves a status unchanged sends nothing, so a `Watch` subscriber receives one message per change. `status(name)` reads a status back.
 
-`ulo-health-grpc` writes the overall status `""` from the application's readiness: `NOT_SERVING` at shutdown and whenever a health check is down, `SERVING` otherwise. Until its first evaluation answers, `""` reads `SERVING`. The server writes `""` only at the drain, so the bridge's writes are not overwritten at bind.
+`ulo-health-grpc` writes the overall status `""` from the application's readiness: `NOT_SERVING` at shutdown and whenever a health check is down, `SERVING` otherwise. Until its first evaluation answers, `""` reads `SERVING`. The server writes `""` only at the drain, so the bridge's writes are not overwritten at bind. It needs `ulo-health` and `ulo-health-grpc` in `[dependencies]`, and a hand-written module imports both:
 
 ```rust
 m.import(ulo_health::HealthModule::new());
@@ -88,14 +157,10 @@ Requests decode under a 4 MiB limit, and the server has no setting for it. A mes
 
 Message compression is gzip (`ulo_grpc::Encoding::Gzip`). The server inflates a gzip request unless `accept_encodings` says otherwise, and the limit applies to the inflated size, so a small message that inflates to gigabytes costs the limit and no more. A request whose `grpc-encoding` names an encoding outside `accept_encodings` is answered `UNIMPLEMENTED` before dispatch, and every response carries `grpc-accept-encoding` listing the accepted encodings and `identity` last. A compressed flag on a call whose `grpc-encoding` names no compression is `INTERNAL`.
 
-Replies are uncompressed unless `send_encodings` lists an encoding. Then a call whose `grpc-accept-encoding` lists one has every message of its reply compressed in the first it lists. Compression costs CPU on every reply, and a compressed length can disclose a secret mixed with text the caller chose (CRIME), so it is off unless set. `Response::uncompressed()` sends one reply uncompressed whatever was agreed. A trailers-only reply carries no message to compress.
+Replies are uncompressed unless `send_encodings` lists an encoding. Then a call whose `grpc-accept-encoding` lists one has every message of its reply compressed in the first it lists. Compression costs CPU on every reply, and a compressed length can disclose a secret mixed with text the caller chose (CRIME), so it is off unless set. `Response::uncompressed()` sends every message of one reply uncompressed whatever was agreed, including on a stream. A trailers-only reply carries no message to compress.
 
 ## Shutdown
 
 On shutdown the server sends GOAWAY, and calls in flight finish within the drain window. A call that arrives after the drain begins gets `UNAVAILABLE`, "the server is shutting down". A call or reply stream still running when the window ends is cancelled with the reason `Drain` and ends `UNAVAILABLE` with the same phrase in its trailers. `close` then gives the connections up to 500 ms to finish writing before it aborts them.
 
 Wiring the shutdown signal is covered in [Deployment](/docs/deployment).
-
-## Interoperability
-
-CI's `grpc interop` job serves the gRPC project's interop `TestService` from `ulo-grpc` and calls it with grpc-go's standard interop client: 16 cases over plaintext and again over TLS. Four compression cases, which grpc-go's client does not implement, run through `ulo-grpc-interop-client`, a tonic client with gzip enabled, over the same two passes. `server_compressed_streaming` is an allowed failure there: it asks for one message of a reply stream uncompressed, and the server has a per-reply opt-out and no per-message one. The server, the two binaries, the runner and the case lists are in `crates/ulo-grpc-interop`.

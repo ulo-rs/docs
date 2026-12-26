@@ -58,7 +58,7 @@ Two `WsModule` imports that differ in any of these settings are refused at `wire
 | --- | --- |
 | 1001 | the server is shutting down (`the server is shutting down`), and `Cancelled` at connect |
 | 1002 | a protocol violation |
-| 1003 | a binary frame on a text-only gateway |
+| 1003 | a data frame of the kind the gateway's codec does not read: binary on a JSON gateway, text on a MessagePack one |
 | 1007 | a text frame that is not UTF-8 |
 | 1008 | `BadRequest`, `NotFound`, `Conflict` or `Unprocessable` at connect, and a slow consumer |
 | 1009 | a message over `max_message` |
@@ -87,6 +87,6 @@ The transport then closes. On a TLS connection (`wss`, or a gateway on an HTTPS 
 
 An upgrade request arriving once the drain has begun is refused 503. A connection admitted during the 101 but caught by the drain before its connect phase opened is refused with the drain's own 1001 and runs no hook.
 
-`examples/23-ws-gateway` pins the close frame: a drain delivers `(1001, "the server is shutting down")` to an idle connection, and the journal then reads `disconnected ada: Drain`.
+With the client from [Gateways](/docs/websocket/gateways#run-it) connected, press Ctrl-C in the server's terminal. The client prints `closed 1001: the server is shutting down`, and the server prints `ada disconnected: Drain` before it exits.
 
 Both servers (the HTTP hand-off and `ulo-ws-hyper`) run the same drain, through the gateway table's `drain` and `close`. Every server of an app shares one broadcast delivery, which runs until the last of the servers that started it has closed, so closing one server leaves broadcasts reaching the gateways of another. On the HTTP port the hand-off's drain and close are driven by the HTTP server's, since an upgraded connection has left the HTTP engine.

@@ -5,9 +5,29 @@ description: The MQTT v5 link, a topic per pattern with shared subscriptions, Re
 
 The MQTT link needs an MQTT v5 broker. Each pattern is a topic, the payload is the body, headers are user properties, and replies use the Response Topic and Correlation Data properties.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_mqtt::Mqtt::url("mqtt://broker:1883")));
+This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-mqtt` replaces `ulo-rpc-tcp`:
+
+```toml
+ulo-rpc-mqtt = "=0.1.0-alpha.4"
 ```
+
+In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
+
+```rust title="src/lib.rs"
+use ulo_rpc_mqtt::Mqtt;
+
+pub fn link() -> Mqtt {
+    Mqtt::url("mqtt://127.0.0.1:1883")
+}
+```
+
+Start an MQTT v5 broker locally:
+
+```bash
+docker run --rm -p 1883:1883 eclipse-mosquitto:2.0.18 mosquitto -c /mosquitto-no-auth.conf
+```
+
+`cargo run` and `cargo run --bin client` are unchanged.
 
 ## Settings
 
@@ -22,7 +42,7 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_mqtt::Mqtt::url("mqtt://broker:1883")));
 
 ## Behaviour
 
-- **Competing consumers.** A server subscribes through `$share/<group>/<topic>`. A CONNACK that announces no shared-subscription support fails the server's start, naming the setting, when a pattern reaches one instance, as every request and every event left at the default does. A server whose patterns are all events declared `every_instance` starts. The refusal is tested against a scripted broker whose CONNACK announces no shared subscriptions. Mosquitto 2.0.18, the conformance suite's broker, supports them.
+- **Competing consumers.** A server subscribes through `$share/<group>/<topic>`. A CONNACK that announces no shared-subscription support fails the server's start, naming the setting, when a pattern reaches one instance, as every request and every event left at the default does. A server whose patterns are all events declared `every_instance` starts. Mosquitto 2.0 supports them.
 - **Events.** An event left at the default goes through the shared subscription and is handled by one instance. An event declared `#[ulo_rpc::event("pattern", every_instance)]` is subscribed through the plain topic filter and reaches every instance.
 - **Misses.** A PUBACK or PUBREC with reason code 0x10 ("No matching subscribers") maps to `unavailable` with the reason `no_destination`, at QoS 1 and 2. At QoS 0 nothing is acknowledged, so the caller sees its own `Timeout`.
 - **Frame limit.** The maximum packet size from the broker's CONNACK. The client refuses a larger request, event or streamed item before publishing it, as `BadRequest` with the reason `payload_too_large`.
@@ -41,8 +61,4 @@ MQTT 5, and shared subscriptions for a server with any pattern that reaches one 
 
 ## Mosquitto and held work
 
-The link does not hold work at the broker, because MQTT 5 section 4.8.2 only recommends that a broker pass an unacknowledged shared-subscription message to another member when its holder's session ends. Mosquitto 2.0.18 does not: in a probe of 60 runs, no unacknowledged QoS 1 message reached another member once its holder was gone. Another broker may behave differently.
-
-## Abandoned startup
-
-A subscription queued or joined before a `listen` or `connect` is abandoned, a startup that failed or was cancelled, can still reach the broker after the drop. A serving app does not abandon one. A SUBSCRIBE queued before the drop is written in the poll that was running, so a request the broker hands to a `$share` member in that window is lost and its caller sees its own `Timeout`.
+The link does not hold work at the broker, because MQTT 5 section 4.8.2 only recommends that a broker pass an unacknowledged shared-subscription message to another member when its holder's session ends. Mosquitto 2.0.18 does not redeliver an unacknowledged QoS 1 message to another member when its holder is gone. Another broker may behave differently.

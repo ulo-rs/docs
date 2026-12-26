@@ -7,31 +7,61 @@ description: RpcClient and RpcClientModule, the five call builders, headers, tim
 
 ## In an application
 
-`RpcClientModule::for_root(link)` binds an `RpcClient` and exports it. Keying it with a marker type lets two clients coexist. This is `examples/27-rpc-deadlines`:
+`RpcClientModule::for_root(link)` binds an `RpcClient` and exports it. Keying it with a marker type lets two clients coexist.
 
-```rust title="src/lib.rs"
-use ulo::{Dep, Timer, controller, module};
-use ulo_rpc::{RpcClient, RpcClientModule};
-use ulo_rpc_tcp::Tcp;
+This page adds to the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). The gateway below is an HTTP service that answers `GET /divide/{dividend}/{divisor}` by calling the calculator. It needs the HTTP crates, added under `[dependencies]` in `Cargo.toml`:
 
-/// Names the pricing service's client where more than one is injected.
-pub struct Pricing;
+```toml title="Cargo.toml, added under [dependencies]"
+ulo-http = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+```
+
+```rust title="src/bin/gateway.rs"
+use calc::{Divide, link};
+use ulo::{Dep, ExecutionRef, controller, handlers, module};
+use ulo_http::{Json, Path};
+use ulo_http_hyper::Server;
+use ulo_rpc::{RpcClient, RpcClientModule, RpcError};
+
+/// Names the calculator's client, so a client of another service can sit beside it.
+pub struct Calc;
 
 #[controller]
 pub struct Gateway {
-    pricing: Dep<RpcClient, Pricing>,
-    timer: Dep<dyn Timer>,
+    calc: Dep<RpcClient, Calc>,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-#[module(
-    imports = [RpcClientModule::for_root(Tcp::new(self.callee)).keyed::<Pricing>()],
-    controllers = [Gateway],
-)]
-pub struct GatewayModule {
-    pub callee: SocketAddr,
+#[handlers]
+impl Gateway {
+    #[ulo_http::get("/divide/{dividend}/{divisor}")]
+    async fn divide(&self, Path((dividend, divisor)): Path<(u64, u64)>, exec: ExecutionRef) -> Result<Json<u64>, RpcError> {
+        let quotient: u64 = self.calc.request("calc.divide", &Divide { dividend, divisor }).within(&exec).await?;
+        Ok(Json(quotient))
+    }
+}
+
+#[module(imports = [RpcClientModule::for_root(link()).keyed::<Calc>()], controllers = [Gateway])]
+pub struct GatewayModule;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(GatewayModule, Server::new("127.0.0.1:3000"))?;
+    Ok(())
 }
 ```
+
+Start the calculator in one terminal with `cargo run` and the gateway in another with `cargo run --bin gateway`:
+
+```bash
+curl http://127.0.0.1:3000/divide/84/2
+# 42
+curl -i http://127.0.0.1:3000/divide/1/0
+# HTTP/1.1 422 Unprocessable Entity
+# content-type: application/problem+json
+# ...
+# {"type":"about:blank","title":"Unprocessable Content","status":422,"detail":"Unprocessable: the divisor is zero"}
+```
+
+`RpcError` implements `Classify`, so an HTTP handler returns it and the caller's kind becomes the status. `run` is correct here, unlike for an RPC server: the link is built when the module registers, inside `run`'s runtime. The gateway starts with the calculator down, since the client connects on its first call, and a call made then answers `503`. Once the calculator runs, the next call connects.
 
 The app must have a runtime: the client spawns its tasks on the app's runtime and times its calls with the app's timer. The module's destroy hook closes the link when the app closes. A link that can never connect, such as a tokio link built outside a tokio runtime or one whose URL does not parse, fails `connect` with `UnusableLink`, which names `.with_handle(..)` for the runtime case.
 
@@ -44,19 +74,27 @@ Module settings:
 | `max_queued_items(Count)` | 1,024 | unread reply items held per stream |
 | `max_queued_bytes(u64)` | 4 MiB | the encoded bytes of the unread reply items held per stream |
 
-`Bound` and `Count` are re-exported from `ulo_rpc::config`. `Bound::After(Duration::ZERO)`, `Count::Max(0)` and `max_queued_bytes(0)` are refused when the app wires.
+`Bound` and `Count` come from `ulo_rpc::config`, and a module takes them as `RpcClientModule::for_root(link()).timeout(Bound::After(Duration::from_secs(2)))`. `Bound::After(Duration::ZERO)`, `Count::Max(0)` and `max_queued_bytes(0)` are refused when the app wires.
 
 ## Outside an application
 
-`RpcClient::new(link, runtime)` takes the link by value and the runtime as `Arc<dyn Runtime>`. From `examples/25-rpc-basics/tests/rpc.rs`:
+`RpcClient::new(link, runtime)` takes the link by value and the runtime as `Arc<dyn Runtime>`. `src/bin/client.rs` in the overview builds one this way:
 
 ```rust
-fn client(addr: SocketAddr) -> RpcClient {
-    RpcClient::new(Tcp::new(addr), Arc::new(Tokio::current())).expect("the link is usable")
-}
+let client = RpcClient::new(link(), Arc::new(Tokio::current()))?;
 ```
 
-`RpcClient::timeout(Bound)`, `idle_timeout(Bound)`, `max_queued_items(Count)` and `max_queued_bytes(u64)` on the handle return a `Result` and mirror the module's settings. `max_queued_bytes(0)` is `Err(ZeroBytes)`.
+`RpcClient::timeout(Bound)`, `idle_timeout(Bound)`, `max_queued_items(Count)` and `max_queued_bytes(u64)` on the handle return a `Result` and mirror the module's settings. `max_queued_bytes(0)` is `Err(ZeroBytes)`:
+
+```rust
+use std::time::Duration;
+
+use ulo_rpc::config::{Bound, Count};
+
+let client = RpcClient::new(link(), Arc::new(Tokio::current()))?
+    .timeout(Bound::After(Duration::from_secs(2)))?
+    .max_queued_items(Count::Max(64))?;
+```
 
 ## Calls
 
@@ -70,7 +108,7 @@ fn client(addr: SocketAddr) -> RpcClient {
 
 Each is a builder that sends when awaited. `request::<Req, Res>` takes the reply type as its second parameter. Calls are described in [Streaming](/docs/microservices/streaming) and [Deadlines](/docs/microservices/deadlines).
 
-Headers travel with the call, in the frame on TCP, UDP and Redis and as the broker's own headers on NATS, RabbitMQ, MQTT and Kafka. The handler reads them through `CallHeaders` or `RpcCx::headers()`. From `examples/25-rpc-basics/tests/rpc.rs`:
+Headers travel with the call, in the frame on TCP, UDP and Redis and as the broker's own headers on NATS, RabbitMQ, MQTT and Kafka. The handler reads them through `CallHeaders` or `RpcCx::headers()`. The guard in [RPC controllers](/docs/microservices/rpc-controllers#a-guarded-handler) reads one:
 
 ```rust
 client.request::<_, usize>("calc.clear", &()).header("x-role", "admin").await
@@ -106,7 +144,7 @@ Every failure is an `RpcError` with `kind()`, `message()`, `details()` and `reas
 | a link misconfiguration found at connect, such as `mqtts://` with no usable root certificates | `Internal` | `misconfigured_link` |
 | the app's runtime has shut down | `Unavailable` | `runtime_shut_down` |
 
-Any other failed connect is `Unavailable`. The next call tries again. A closed client (`RpcClient::close`, or the destroy hook of `RpcClientModule`) stays closed: every later call fails `Unavailable` with the message "client closed" and opens no connection. A new client is built over a new link.
+Any other failed connect is `Unavailable`, a TCP server that is not listening included, and the next call connects again. A closed client (`RpcClient::close`, or the destroy hook of `RpcClientModule`) stays closed: every later call fails `Unavailable` with the message "client closed" and opens no connection. A new client is built over a new link.
 
 On TCP and UDP the client resolves a host name at every connect, and an empty label in the name is refused where the client takes the link (see [TCP](/docs/microservices/tcp)).
 

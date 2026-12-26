@@ -3,11 +3,21 @@ title: TCP
 description: The TCP link, frames multiplexed over one connection, with a tokio and a smol implementation.
 ---
 
-The TCP link needs no broker. A server binds an address and a client connects to it. Examples 25, 26 and 27 use it.
+The TCP link needs no broker. A server binds an address and a client connects to it. The overview's `calc` crate uses it.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_tcp::Tcp::new("0.0.0.0:7000")));
+This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client) where the server and its clients name different addresses: the server binds `0.0.0.0:7070`, and a client reaches it as `billing:7070`. Two functions replace one:
+
+```rust title="src/lib.rs"
+pub fn server_link() -> Tcp {
+    Tcp::new("0.0.0.0:7070")
+}
+
+pub fn client_link() -> Tcp {
+    Tcp::new("billing:7070")
+}
 ```
+
+`src/main.rs` imports `server_link` and passes it to `Server::new`. Each client binary imports `client_link` and passes it to `RpcClient::new` or `RpcClientModule::for_root`.
 
 Each frame is a 4-byte big-endian length followed by the frame. Calls are multiplexed by `id` over one connection, so one client connection carries any number of concurrent calls. Frames are ordered per connection. Every call shape is supported.
 
@@ -15,7 +25,7 @@ Each frame is a 4-byte big-endian length followed by the frame. Calls are multip
 
 | Method | Effect |
 | --- | --- |
-| `Tcp::new(endpoint)` | text (`10.0.0.5:7000`, `[::1]:7000` or a host name and port such as `billing:7000`), a `SocketAddr` or an `Endpoint`. A server may listen on an inherited socket, which one listener holds at a time and which returns to the activation table when that listener drops, so a server bound again in the same process takes the same socket |
+| `Tcp::new(endpoint)` | text (`10.0.0.5:7070`, `[::1]:7070` or a host name and port such as `billing:7070`), a `SocketAddr` or an `Endpoint`. A server may listen on an inherited socket, which one listener holds at a time and which returns to the activation table when that listener drops, so a server bound again in the same process takes the same socket |
 | `tls(Tls)` | TLS on the server's endpoint, loaded when the server prepares, with no ALPN. `Tls` is `ulo_net::Tls`. A client is refused a link with it set |
 | `client_tls(ClientTls)` | TLS on every connection a client opens, trusting the roots named: `ClientTls::system_roots()`, `ClientTls::ca_pem(pem)` for a private CA, or `ClientTls::from_config(Arc<ClientConfig>)`, taken as given. `ClientTls` is `ulo_net::ClientTls`. The roots are loaded where the client takes the link, and roots that do not load are refused there. The server's certificate is checked against the host name in the endpoint, which is sent as SNI, or against its IP address. A handshake that fails fails the connect and the call `unavailable`, and the next call connects again. A client is refused a host name that is no DNS name when `client_tls` is set, and a server's `prepare` refuses a link with it set |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
@@ -38,14 +48,16 @@ At the idle expiry the server sends `goaway`, shuts its half once what was queue
 
 ## Client limits
 
-A client connects to an IP address and port, or to a host name and port. The link resolves a host name through the system resolver, so `/etc/hosts`, nsswitch and the search list apply, on the runtime's blocking pool. A client resolves at every connect and tries each address in the resolver's order until one connects, so a reconnect follows the name to new addresses. A name resolving to no address fails that connect, and the call fails `Unavailable` with the name and the resolver's error. A server resolves its host name once, when it prepares, binds the first address that binds and logs the address bound at `info`. A host name with an empty label (`a..b` or a leading dot) is refused where a client takes the link and by a server's `listen`; one trailing dot is accepted. A lost connection fails every call waiting on it `unavailable`, a call the server was running included, whose handler may have run, and the server cancels that call `Disconnected`. The next call connects again and no call is retried. A server that cannot be reached fails each call `unavailable` carrying the connect's error. A client is plain TCP unless `client_tls` is set, and a client built over a link with `tls` set is refused.
+A client connects to an IP address and port, or to a host name and port. The link resolves a host name through the system resolver, so `/etc/hosts`, nsswitch and the search list apply, on the runtime's blocking pool. A client resolves at every connect and tries each address in the resolver's order until one connects, so a reconnect follows the name to new addresses. A name resolving to no address fails that connect, and the call fails `Unavailable` with the name and the resolver's error. A server resolves its host name once, when it prepares, binds the first address that binds and logs the address bound at `info`. A host name with an empty label (`a..b` or a leading dot) is refused where a client takes the link and by a server's `listen`; one trailing dot is accepted. A lost connection fails every call waiting on it `unavailable`, a call the server was running included, whose handler may have run, and the server cancels that call `Disconnected`. The next call connects again and no call is retried. A client whose server refuses the connection fails the call `Unavailable` at once, and an address that never answers fails it with `Timeout` once its timeout passes; see [Client](/docs/microservices/client#errors). A client is plain TCP unless `client_tls` is set, and a client built over a link with `tls` set is refused.
 
 ## Unhandled patterns
 
-The server receives every frame, so it answers a pattern with no handler itself: `unavailable`, reason `pattern_unhandled`, message "no handler for pattern `x`". From `examples/25-rpc-basics/tests/rpc.rs`:
+The server receives every frame, so it answers a pattern with no handler itself: `unavailable`, reason `pattern_unhandled`, message "no handler for pattern `x`". With the `client` from the overview:
 
 ```rust
-let error = client.request::<_, i64>("calc.nobody", &()).await.expect_err("refused");
+use ulo_rpc::ErrorKind;
+
+let error = client.request::<_, u64>("calc.nobody", &()).await.expect_err("refused");
 assert_eq!((error.kind(), error.reason()), (ErrorKind::Unavailable, Some("pattern_unhandled")));
 ```
 
@@ -57,8 +69,6 @@ At the drain the listener closes and every connection, including one registered 
 
 `ulo_rpc_tcp_smol::Tcp` is the same wire over `async-net` sockets, with `futures-rustls` for TLS, for apps on `ulo_runtime_smol::Smol`. No tokio is involved. A client of either link talks to a server of the other. `with_runtime(runtime)` puts the link's tasks on another runtime. The smol link has `new`, `tls`, `client_tls`, `codec`, `max_frame`, `idle_timeout` and `max_connections`.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_tcp_smol::Tcp::new("0.0.0.0:7000")));
-```
+A server binds it as `ulo_rpc::Server::new(ulo_rpc_tcp_smol::Tcp::new("0.0.0.0:7070"))`.
 
 `ulo-rpc-tcp-core` implements the wire both crates share. It is for link authors; an application depends on one of the two links.

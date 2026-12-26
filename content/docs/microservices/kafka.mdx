@@ -5,9 +5,44 @@ description: The Kafka link, a topic per pattern with consumer groups, a reply t
 
 The Kafka link needs a Kafka broker and a C toolchain at build time: `ulo-rpc-kafka` depends on `rdkafka`, which compiles the librdkafka that `rdkafka-sys` bundles. Each pattern is a topic, headers are Kafka headers, and replies arrive on a reply topic with a correlation header.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_kafka::Kafka::brokers("kafka:9092")));
+This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-kafka` replaces `ulo-rpc-tcp`:
+
+```toml
+ulo-rpc-kafka = "=0.1.0-alpha.4"
 ```
+
+In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
+
+```rust title="src/lib.rs"
+use ulo_rpc_kafka::Kafka;
+
+pub fn link() -> Kafka {
+    Kafka::brokers("127.0.0.1:9092")
+}
+```
+
+Start a Kafka broker locally:
+
+```bash
+docker run --rm -p 9092:9092 \
+  -e CLUSTER_ID=ulo-local-kafka \
+  -e KAFKA_NODE_ID=1 \
+  -e KAFKA_PROCESS_ROLES=broker,controller \
+  -e KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093 \
+  -e KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER \
+  -e KAFKA_LISTENERS=CLIENT://:9092,CONTROLLER://:9093,BROKER://:9094 \
+  -e KAFKA_ADVERTISED_LISTENERS=CLIENT://127.0.0.1:9092,BROKER://localhost:9094 \
+  -e KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CLIENT:PLAINTEXT,CONTROLLER:PLAINTEXT,BROKER:PLAINTEXT \
+  -e KAFKA_INTER_BROKER_LISTENER_NAME=BROKER \
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1 \
+  -e KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS=1 \
+  -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1 \
+  -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 \
+  -e KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0 \
+  apache/kafka-native:3.8.0
+```
+
+`cargo run` and `cargo run --bin client` are unchanged. The address is written without a scheme; `kafka://` is not accepted. The first build compiles librdkafka.
 
 Kafka suits events and work that tolerates latency. A request-reply call crosses the broker twice, once on the pattern's topic and once on the reply topic, and the partition key is the client instance's id.
 
@@ -35,7 +70,7 @@ ulo-rpc-kafka = { version = "=0.1.0-alpha.4", features = ["tls"] }
 
 - **Topic names.** A pattern is its topic's name, so one Kafka cannot name is refused: over 249 bytes, a character other than an ASCII letter, a digit, `.`, `_` or `-`, or `.` or `..` alone. Two patterns that differ only by `.` against `_`, and a pattern colliding so with `ulo.rpc.control`, are refused too, because Kafka reads the two characters as one. A server refuses them when it prepares, naming every such pattern. A client refuses a call on a pattern Kafka cannot name before it produces the frame, as `BadRequest` with the reason `name_too_long` or `name_invalid`, and checks no collision.
 - **Topics are created at `listen`.** A stopped server's topics therefore exist. With the broker's `auto.create.topics.enable` on, the default, a request for an unhandled pattern creates the topic and the caller waits out its own `Timeout`. On a broker that does not create topics, librdkafka holds the record for up to its `topic.metadata.propagation.max.ms`, 30 seconds, then fails it as an unknown topic, which the client answers `unavailable` with the reason `no_destination`. The producer's `message.timeout.ms` is 45 seconds, past that, so the unknown topic is what fails the record. A call whose timeout, five seconds unset, ends first sees its own `Timeout`.
-- **Requests wait for an owner.** At `listen` the group's offsets are committed at the topics' end where the group has none, so a request produced while no instance consumes, or while a rebalance moves its partition, waits for the next owner. The link holds unserved requests (the `unserved_hold` capability).
+- **Requests wait for an owner.** At `listen` the group's offsets are committed at the topics' end where the group has none, so a request produced while no instance consumes, or while a rebalance moves its partition, waits for the next owner. The link holds requests that arrive while no instance consumes.
 - **Events reach one instance.** An event left at the default is consumed through the group and handled by one instance. An event declared `#[ulo_rpc::event("pattern", every_instance)]` is read by a consumer of each instance's own. That consumer is outside any group, commits nothing, and is assigned every partition of its topic at the topic's end when `listen` runs. A partition added to such a topic afterwards is not read by an instance already running. Each instance reads the partition counts every five minutes, one topic at a time, and logs a warning naming the topic and both counts when one changed. A topic deleted since reads as 0 partitions, and a count that cannot be read is logged at `debug` and read again at the next refresh.
 - **`listen` waits for assignment.** The server's `listen` returns once its two consumers of its own, the control topic's and the every-instance events', are assigned. A record produced to those topics afterwards is read. It fails with `ConnectTimedOut` when that takes longer than `connect_within`.
 - **Rolling out a new handler.** Kafka accepts that first commit only while the group has no member. The link therefore anchors a topic only when the group's first instance listens. A handler added by a deployment that rolls out while the group runs gets a topic with no committed offset. A request produced to it before its first assignment, or during a rebalance, is skipped and its caller sees its own `Timeout`. Stopping every instance before starting the new version anchors it.
@@ -47,4 +82,4 @@ ulo-rpc-kafka = { version = "=0.1.0-alpha.4", features = ["tls"] }
 - **Reconnects.** librdkafka reconnects to the brokers on its own. Neither side's consumers end when a broker is lost: a failed read is logged at `warn` and retried every half second. A call waiting meanwhile is answered when its reply is read, or ends at its own timeout.
 - **Reserved headers.** `ulo-reply-to` and `ulo-correlation-id` carry the reply address and correlation. A streamed request uses `ulo-t: open` and `ulo-t: opened`, and its items, end and `cancel` travel on the topic `ulo.rpc.control`, which every instance reads in full.
 - **Drain.** The server pauses its partitions and commits.
-- **Shutdown threads.** A librdkafka consumer's drop polls until the broker confirms, so the link drops each consumer on a thread of its own. The server's `close` does not wait for its group and control consumers, and commits the stored offsets again synchronously on a thread of its own. A client's `close` waits for its reply consumer's drop, about a tenth of a second with the broker up, and then for its producer's. Once the broker is gone, the drop can block a thread without bound, never the tokio runtime and never the process's exit.
+- **Shutdown threads.** After the broker is lost, a consumer's drop can block a thread, never the runtime or the process's exit.

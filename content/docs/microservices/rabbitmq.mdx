@@ -5,9 +5,29 @@ description: The RabbitMQ link, a queue per pattern with reply_to, correlation_i
 
 The RabbitMQ link speaks AMQP 0-9-1. Each pattern is a queue. A request reaches it through the default exchange and an event through the pattern's fanout exchange `ulo.rpc.event.<pattern>`. The payload is the body with AMQP headers, and replies come back through RabbitMQ's direct reply-to using `reply_to` and `correlation_id`.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_rabbitmq::RabbitMq::url("amqp://guest:guest@mq:5672/%2f")));
+This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-rabbitmq` replaces `ulo-rpc-tcp`:
+
+```toml
+ulo-rpc-rabbitmq = "=0.1.0-alpha.4"
 ```
+
+In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
+
+```rust title="src/lib.rs"
+use ulo_rpc_rabbitmq::RabbitMq;
+
+pub fn link() -> RabbitMq {
+    RabbitMq::url("amqp://guest:guest@127.0.0.1:5672/%2f")
+}
+```
+
+Start a RabbitMQ broker locally:
+
+```bash
+docker run --rm -p 5672:5672 rabbitmq:4.1-alpine
+```
+
+`cargo run` and `cargo run --bin client` are unchanged. Start the server before the client: an event published before a server declared the pattern is dropped.
 
 ## Settings
 
@@ -26,14 +46,14 @@ A server's `listen` needs the app's `Timer`.
 - **Durability.** Pattern queues and event exchanges are declared durable, and requests and events are published persistent, so a broker restart keeps them. A server's `listen` is refused, naming the queue or exchange and the fix, where the broker holds one of those names declared non-durable, and with the broker's own text where it holds one declared otherwise, such as a quorum queue or an argument the link does not send. A client publishes an event to an exchange the broker holds non-durable and logs the first at `warn` naming it. Its connection is unaffected.
 - **In-flight limit.** One prefetch window serves every pattern and follows the server's `max_inflight` (1,024 unset, capped at 65,535, and 64 under `Count::Unlimited`). A request over the bound waits in its queue instead of being refused.
 - **Misses.** The client publishes in confirm mode, a request with `mandatory`. A pattern whose queue no server ever declared is returned by the broker and maps to `unavailable` with the reason `no_destination`.
-- **Queues outlive servers.** A queue is neither auto-delete nor exclusive. A request sent while no instance is consuming waits in the queue for the next one, and its caller sees its own `Timeout`. The link holds unserved requests (the `unserved_hold` capability).
+- **Queues outlive servers.** A queue is neither auto-delete nor exclusive. A request sent while no instance is consuming waits in the queue for the next one, and its caller sees its own `Timeout`. The link holds requests that arrive while no instance consumes.
 - **Events.** An event is published to the fanout exchange `ulo.rpc.event.<pattern>`, which is bound to the pattern's shared queue, so one instance handles it. An event declared `#[ulo_rpc::event("pattern", every_instance)]` goes instead to an exclusive auto-delete queue of each instance's own, `ulo.rpc.event.<pattern>.<uuid>`, bound to the same exchange. Every running instance handles it, and an event emitted while none runs reaches none.
-- **Headers.** A header value an AMQP publisher writes as text, a boolean, a number, a timestamp or UTF-8 bytes reaches a handler as text, and an array of them as the name repeated once per element. A table, a decimal or bytes that are not UTF-8 does not reach a handler. A header name repeated in a call is published as an AMQP field array, which a server of an earlier release drops. A request carrying a `reply_to` and no `correlation_id` is answered to its `reply_to`.
+- **Headers.** A header value an AMQP publisher writes as text, a boolean, a number, a timestamp or UTF-8 bytes reaches a handler as text, and an array of them as the name repeated once per element. A table, a decimal or bytes that are not UTF-8 does not reach a handler. A header name repeated in a call is published as an AMQP field array. A request carrying a `reply_to` and no `correlation_id` is answered to its `reply_to`.
 - **Name limits.** AMQP caps an exchange name, a queue name, a routing key and a header name at 255 bytes. The link serves a pattern of at most 241 bytes, whose event exchange is then 255, and an `every_instance` event on a pattern of at most 208. A server refuses a longer pattern when it prepares, with one configuration failure naming each pattern, its length and the limit. A client fails a call before publishing when an exchange name, routing key or header name would pass the limit, with `BadRequest` and the reason `name_too_long`. The connection carries the frames after it.
-- **Servers before clients.** A client declares the pattern's exchange and publishes each event to it, and a queue is bound to the exchange once a server has declared the pattern. Until then the broker drops the client's events with no error at the client. Start the servers first. A server of `ulo-rpc-rabbitmq` 0.1.0-alpha.2 or earlier binds no queue to that exchange.
+- **Servers before clients.** A client declares the pattern's exchange and publishes each event to it, and a queue is bound to the exchange once a server has declared the pattern. Until then the broker drops the client's events with no error at the client. Start the servers first.
 - **Ordering.** Per queue, with a single consumer.
 - **Lost connection.** A call waiting when the client's connection drops fails `Unavailable`, since a direct reply-to address dies with its channel, and the next call connects again. A client runs one connect at a time, which every call waits on. A server's serving connection runs lapin's auto-recovery: a dropped connection is reconnected, its consumers are set up again, and a `warn` is logged while it recovers.
 - **Streams.** A streamed request opens with `ulo-t: open` and is answered `ulo-t: opened`. Items, end and `cancel` travel through the fanout exchange `ulo.rpc.control`, which binds one queue per server instance.
 - **Drain.** The server cancels its consumers (`basic.cancel`) and waits for each acknowledgement.
 - **Close.** A server's `close` answers each call it still holds `unavailable` and closes its connection once those answers and every reply queued before them are published. A task the close does not hold lets go of the connection at the latest two seconds after the close began, so a close cut short by a spent shutdown cap still delivers them. Such a call's request is acknowledged once its `unavailable` is published, so it runs at most once. A request whose `unavailable` could not be published stays unacknowledged and is redelivered. A request refused over the in-flight limit or during the drain is acknowledged once the refusal is sent.
-- **Connect limit.** lapin cannot stop a connection that has not finished connecting. A `listen` that runs out against a broker that accepts the socket and never answers the handshake leaves one I/O thread and one socket until the process exits, so a supervisor retrying the start in-process against a silent broker leaks one of each per attempt.
+- **Connect limit.** A supervisor that retries a failed start in-process against a broker that accepts the socket and never answers the handshake leaks one I/O thread and one socket per attempt.

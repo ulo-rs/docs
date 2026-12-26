@@ -1,45 +1,279 @@
 ---
 title: Gateways
-description: Declaring a gateway, the message envelope, guards, sessions and the connect and disconnect hooks.
+description: A complete WebSocket gateway with its client, then the message envelope, guards, sessions and the connect and disconnect hooks.
 ---
 
-`examples/23-ws-gateway` is the complete program for this page. `Visitor`, `Speaker`, `Badge`, `Journal` and `Stamp` in the snippets are types that example defines, and an execution is the unit of work one call runs in ([Scopes](/docs/core-concepts/scopes)).
+This page builds a chat gateway, a client for it and the commands to run both. The gateway shares the HTTP server's port. A client connects with `?name=<you>`, sends `say` messages and gets each one back with its sender and a count. The pages after this one add to the same program.
+
+An execution is the unit of work one call runs in ([Scopes](/docs/core-concepts/scopes)): one message, for a gateway.
+
+## Create the project
+
+```bash
+cargo new chat
+cd chat
+mkdir examples
+```
+
+## Add the dependencies
+
+```toml title="Cargo.toml"
+[package]
+name = "chat"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ulo = "=0.1.0-alpha.4"
+ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-runtime-tokio = "=0.1.0-alpha.4"
+ulo-ws = "=0.1.0-alpha.4"
+serde = { version = "1", features = ["derive"] }
+
+# For the client in `examples/client.rs`.
+[dev-dependencies]
+futures-util = { version = "0.3", features = ["sink"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+tokio-tungstenite = "0.28"
+```
+
+`ulo` and `ulo-ws` must both be direct dependencies, since the attributes expand to `::ulo` and `::ulo_ws` paths. The `[dev-dependencies]` serve the client alone.
+
+## Write the gateway
+
+```rust title="src/main.rs"
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use serde::Deserialize;
+use ulo::{BoxError, Dep, Ext, Guard, controller, handlers, module};
+use ulo_http_hyper::Server;
+use ulo_ws::{
+    CallError, ConnectCx, ConnectRefused, Connection, DisconnectReason, ErrorKind, OnConnect,
+    OnDisconnect, Payload, Session, UpgradeHead, Ws, WsConnect, WsCx, WsModule,
+};
+
+/// The query string of the handshake: `/chat?name=ada`.
+#[derive(Deserialize)]
+struct Hello {
+    name: String,
+}
+
+/// The connection's session: built once per connection, read by every message on it.
+struct Visitor {
+    name: String,
+    sent: AtomicU32,
+}
+
+impl Visitor {
+    fn from_head(head: &UpgradeHead) -> Self {
+        // No `name` in the query leaves an empty one, which `Named` refuses.
+        let name = head.query::<Hello>().map(|hello| hello.name).unwrap_or_default();
+        Visitor { name, sent: AtomicU32::new(0) }
+    }
+}
+
+fn name_of(conn: &Connection) -> String {
+    conn.session().get::<Visitor>().map(|visitor| visitor.name.clone()).unwrap_or_default()
+}
+
+/// Runs once per connection and refuses one that gave no name.
+struct Named;
+
+impl Guard<WsConnect> for Named {
+    async fn can_activate(&self, cx: &ConnectCx) -> Result<bool, BoxError> {
+        if name_of(cx.conn()).is_empty() {
+            return Err(CallError::new(ErrorKind::Unauthorized, "connect with ?name=<you>").into());
+        }
+        Ok(true)
+    }
+}
+
+/// The message's number on its connection, written by `Quota` and read by the handler.
+struct Sent(u32);
+
+/// Runs before every `say` and refuses the sixth on one connection.
+struct Quota;
+
+impl Guard<Ws> for Quota {
+    async fn can_activate(&self, cx: &WsCx) -> Result<bool, BoxError> {
+        let Some(visitor) = cx.conn().session().get::<Visitor>() else {
+            return Ok(false);
+        };
+        let sent = visitor.sent.fetch_add(1, Ordering::Relaxed) + 1;
+        if sent > 5 {
+            return Err(CallError::new(ErrorKind::TooManyRequests, "five messages per connection").into());
+        }
+        cx.extensions().insert(Sent(sent));
+        Ok(true)
+    }
+}
+
+#[controller]
+pub struct Chat;
+
+#[handlers]
+#[ulo_ws::gateway(
+    path = "/chat",
+    session_with = |head: Dep<UpgradeHead>| Visitor::from_head(&head),
+    connect_guards(value = Named),
+)]
+impl Chat {
+    #[ulo_ws::message("say")]
+    #[guards(value = Quota)]
+    fn say(&self, text: Payload<String>, visitor: Session<Visitor>, sent: Ext<Sent>) -> String {
+        format!("{} #{}: {}", visitor.name, sent.0, text.0)
+    }
+}
+
+impl OnConnect for Chat {
+    async fn on_connect(&self, cx: &ConnectCx) -> Result<(), ConnectRefused> {
+        println!("{} connected", name_of(cx.conn()));
+        Ok(())
+    }
+}
+
+impl OnDisconnect for Chat {
+    async fn on_disconnect(&self, conn: &Connection, why: DisconnectReason) {
+        println!("{} disconnected: {why:?}", name_of(conn));
+    }
+}
+
+#[module(imports = [WsModule::for_root()], controllers = [Chat])]
+pub struct AppModule;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ulo_runtime_tokio::run(AppModule, Server::new("127.0.0.1:3000"))?;
+    Ok(())
+}
+```
+
+## Write a client
+
+A browser can open a gateway, and so can any WebSocket library. This client is a program in the same crate that sends each line typed as one text frame and prints every frame the server sends. The later pages reuse it.
+
+```rust title="examples/client.rs"
+//! Sends each line typed as one text frame and prints each frame the server sends.
+
+use futures_util::{SinkExt, StreamExt};
+use tokio::sync::mpsc;
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let url = std::env::args().nth(1).ok_or("usage: client <ws://host:port/path>")?;
+    let (mut socket, _) = connect_async(url).await?;
+
+    // Reading stdin blocks, and a plain thread does not hold the process open once `main` returns.
+    let (lines, mut typed) = mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if lines.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut open = true;
+    loop {
+        tokio::select! {
+            line = typed.recv(), if open => match line {
+                Some(line) => socket.send(Message::text(line)).await?,
+                None => {
+                    open = false;
+                    socket.close(None).await?;
+                }
+            },
+            frame = socket.next() => match frame.transpose()? {
+                Some(Message::Text(text)) => println!("{text}"),
+                Some(Message::Close(Some(close))) => {
+                    println!("closed {}: {}", u16::from(close.code), close.reason);
+                }
+                Some(_) => {}
+                None => return Ok(()),
+            },
+        }
+    }
+}
+```
+
+`websocat "ws://127.0.0.1:3000/chat?name=ada"` does the same job. The client keeps reading after a Close frame: the next read flushes its own Close, and the stream then ends.
+
+## Run it
+
+In terminal 1:
+
+```bash
+cargo run
+```
+
+```text
+listening on 127.0.0.1:3000 (http)
+```
+
+In terminal 2, with the URL quoted so a shell does not expand the `?`:
+
+```bash
+cargo run --example client -- "ws://127.0.0.1:3000/chat?name=ada"
+```
+
+Type each `→` line below, without the arrow, and press Enter. The server answers with the `←` lines, which the client prints without the arrow:
+
+```text
+→ {"event":"say","id":1,"data":"hello"}
+← {"id":1,"data":"ada #1: hello"}
+→ {"event":"say","id":2,"data":"again"}
+← {"id":2,"data":"ada #2: again"}
+→ {"event":"wave","id":3}
+← {"id":3,"error":{"kind":"unimplemented","message":"no handler for event `wave`","details":[]}}
+→ {"event":"say","id":4}
+← {"id":4,"error":{"kind":"bad_request","message":"`data` is missing","details":[]}}
+```
+
+Messages sent in quick succession run concurrently, so their replies can arrive in either order. Match them by `id`.
+
+Press Ctrl-D in terminal 2 to end the client. Terminal 1 then shows the connect and disconnect hooks:
+
+```text
+ada connected
+ada disconnected: ClientClose { code: 1005, reason: "" }
+```
+
+Without a name, the connection is refused and neither hook prints:
+
+```bash
+cargo run --example client -- "ws://127.0.0.1:3000/chat"
+```
+
+```text
+closed 3000: unauthorized: connect with ?name=<you>
+```
+
+A sixth `say` on one connection is refused and the connection stays open:
+
+```text
+← {"id":6,"error":{"kind":"too_many_requests","message":"five messages per connection","details":[]}}
+```
+
+With a client connected, press Ctrl-C in terminal 1. The client prints `closed 1001: the server is shutting down`, and the server prints `ada disconnected: Drain` before it exits.
+
+A browser page can open the same gateway with `new WebSocket(url)`. A browser cannot set headers on that call, which is why the name travels in the query string. [Origin](#origin) covers which pages the server admits.
 
 ## Declaring a gateway
 
 A gateway is a `#[controller]` with a `#[handlers]` impl. `#[ulo_ws::gateway(..)]` on the impl names the path and settings, and each `#[ulo_ws::message("event")]` method handles one event.
 
 ```rust
-use ulo::{Dep, Ext, controller, handlers};
-use ulo_ws::{Payload, Session};
-
-#[controller]
-pub struct Chat {
-    journal: Dep<Journal>,
-}
-
 #[handlers]
 #[ulo_ws::gateway(
     path = "/chat",
-    port = own,
-    session_with = |head: Dep<UpgradeHead>| Visitor {
-        name: head.headers().get(NAME).and_then(|name| name.to_str().ok()).unwrap_or("anonymous").to_owned(),
-        badge: OnceLock::new(),
-    },
-    connect_guards(value = Admit),
+    session_with = |head: Dep<UpgradeHead>| Visitor::from_head(&head),
+    connect_guards(value = Named),
 )]
-#[guards(value = Stamp)]
 impl Chat {
-    /// Answers the message that carried the same `id`.
     #[ulo_ws::message("say")]
-    fn say(&self, text: Payload<String>, speaker: Ext<Speaker>) -> String {
-        format!("{}: {}", speaker.0, text.0)
-    }
-
-    /// The badge the connect guard found, as `on_connect` kept it.
-    #[ulo_ws::message("badge")]
-    fn badge(&self, visitor: Session<Visitor>) -> String {
-        visitor.badge.get().cloned().unwrap_or_else(|| "unset".to_owned())
+    #[guards(value = Quota)]
+    fn say(&self, text: Payload<String>, visitor: Session<Visitor>, sent: Ext<Sent>) -> String {
+        format!("{} #{}: {}", visitor.name, sent.0, text.0)
     }
 }
 ```
@@ -62,89 +296,113 @@ The attribute accepts these keys, all optional except `path`:
 
 ## The message envelope
 
-Text frames carry JSON. With `codec = msgpack`, binary frames carry MessagePack and the shapes below are the same.
+Text frames carry JSON. With `codec = msgpack`, binary frames carry MessagePack and the shapes below are the same. The transcript under [Run it](#run-it) shows each shape.
 
-```
-→ {"event":"say","id":1,"data":"hello"}
-← {"id":1,"data":"ada: hello"}
-```
-
-- `id` is any JSON scalar. It is echoed back byte for byte and matched by equality.
+- `id` is a JSON string, number or boolean. It is echoed back byte for byte and matched by equality; with `codec = msgpack` it is echoed as the same value. `null` counts as no `id`, and an object or array is refused `bad_request`.
 - A message without an `id` is fire-and-forget: success sends no reply, and a failure answers the error envelope without an `id`. A handler that answers with a stream has nothing to carry the frames under, so a message without an `id` to one is refused `bad_request`, without an `id`, before the handler runs.
 - A streamed answer sends one frame per item under the `id` and ends with `{"id":7,"complete":true}`. An error item ends the stream with the error frame instead. A handler returning nothing is answered with that same `complete` frame when the message carried an `id`.
 - A failure of any kind, an extraction error, a guard, a handler error, a panic or an event nothing handles, answers `{"id":7,"error":{"kind":"..","message":"..","details":[]}}`. A frame naming no event answers `bad_request`, an unknown event `unimplemented`.
-- `{"event":"cancel","id":7}` cancels the message with that id. `cancel` is reserved: `#[ulo_ws::message("cancel")]` is a compile error.
+- `{"event":"cancel","id":7}` cancels the execution of the message with that id. A streamed answer stops there and sends no `complete`. A handler with a single answer runs on and still answers, unless it watches `cx.exec().cancelled()`. A `cancel` read before its message has begun to run has no effect, as when a client sends the two back to back. `cancel` is reserved: `#[ulo_ws::message("cancel")]` is a compile error.
 - Ping, pong and close frames are answered by the protocol layer and never reach a handler.
 
 A request without a `data` key fails a `Payload<T>` extractor.
 
 ## Guards on messages
 
-`#[guards(..)]` on the impl or on one method adds guards that run before each message. Each message is its own execution, so a guard writes into the message's extensions and the handler reads that value with `Ext<T>`:
+`#[guards(..)]` on the impl covers every message of the gateway, and on one method covers that method. A guard runs before each message. Each message is its own execution, so a guard writes into the message's extensions and the handler reads that value with `Ext<T>`. `Quota` numbers the messages of a connection and refuses the sixth:
 
 ```rust
-use ulo::{BoxError, Guard};
-use ulo_ws::{Ws, WsCx};
+/// The message's number on its connection, written by `Quota` and read by the handler.
+struct Sent(u32);
 
-/// Runs before every message and names who sent it.
-struct Stamp;
+/// Runs before every `say` and refuses the sixth on one connection.
+struct Quota;
 
-impl Guard<Ws> for Stamp {
+impl Guard<Ws> for Quota {
     async fn can_activate(&self, cx: &WsCx) -> Result<bool, BoxError> {
-        let name = cx.conn().session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());
-        cx.extensions().insert(Speaker(name));
+        let Some(visitor) = cx.conn().session().get::<Visitor>() else {
+            return Ok(false);
+        };
+        let sent = visitor.sent.fetch_add(1, Ordering::Relaxed) + 1;
+        if sent > 5 {
+            return Err(CallError::new(ErrorKind::TooManyRequests, "five messages per connection").into());
+        }
+        cx.extensions().insert(Sent(sent));
         Ok(true)
     }
 }
 ```
 
-A guard that returns `Ok(false)` or an error answers the error envelope. The connection stays open.
+A guard that returns `Ok(false)` or an error answers the error envelope, and the connection stays open. Here the error is a `CallError`, whose `ErrorKind` becomes the envelope's `kind`.
 
-## Connect guards, `OnConnect` and the session
+## The session
 
-The connect phase is one execution per connection. `connect_guards(..)` entries are `Guard<WsConnect>` implementations, and they run before `OnConnect`.
+A session is a typed store that lives as long as the connection. `session_with = |head: Dep<UpgradeHead>| ..` builds it from the upgrade request, and `session = T` builds it from `T::default()`. This gateway reads the name from the handshake's query string:
 
 ```rust
-use ulo::{BoxError, Guard};
-use ulo_ws::{ConnectCx, WsConnect};
+/// The query string of the handshake: `/chat?name=ada`.
+#[derive(Deserialize)]
+struct Hello {
+    name: String,
+}
 
-pub struct Admit;
+/// The connection's session: built once per connection, read by every message on it.
+struct Visitor {
+    name: String,
+    sent: AtomicU32,
+}
 
-impl Guard<WsConnect> for Admit {
+impl Visitor {
+    fn from_head(head: &UpgradeHead) -> Self {
+        // No `name` in the query leaves an empty one, which `Named` refuses.
+        let name = head.query::<Hello>().map(|hello| hello.name).unwrap_or_default();
+        Visitor { name, sent: AtomicU32::new(0) }
+    }
+}
+```
+
+The session is built before any connect guard runs. A field that changes afterwards, as `sent` does, needs interior mutability, here an `AtomicU32`. A session factory has no way to refuse a connection: it returns the session. A name or token it cannot read is stored as absent, and a connect guard refuses.
+
+A handler reads the session by taking `Session<Visitor>`, a hook by calling `session().get::<Visitor>()` on the `Connection`. The session is dropped with the connection and is empty on a reconnect.
+
+`UpgradeHead::query::<T>()` reads the handshake's query string as `T` by the rules of HTTP's `Query<T>`: percent-decoded, a name written more than once filling a `Vec` field and refused into any other type. A required field the query lacks is `ExtractError::Missing` naming it. The head's `Debug` output leaves out header values and the query.
+
+## Connect guards and `OnConnect`
+
+The connect phase is one execution per connection. `connect_guards(..)` entries are `Guard<WsConnect>` implementations, and they run before `OnConnect`. `Named` refuses a connection that gave no name:
+
+```rust
+fn name_of(conn: &Connection) -> String {
+    conn.session().get::<Visitor>().map(|visitor| visitor.name.clone()).unwrap_or_default()
+}
+
+/// Runs once per connection and refuses one that gave no name.
+struct Named;
+
+impl Guard<WsConnect> for Named {
     async fn can_activate(&self, cx: &ConnectCx) -> Result<bool, BoxError> {
-        let badge = cx.head().headers().get(BADGE).and_then(|badge| badge.to_str().ok()).unwrap_or("guest");
-        cx.extensions().insert(Badge(badge.to_owned()));
+        if name_of(cx.conn()).is_empty() {
+            return Err(CallError::new(ErrorKind::Unauthorized, "connect with ?name=<you>").into());
+        }
         Ok(true)
     }
 }
 ```
+
+`Unauthorized` closes the connection with code 3000 and the reason `unauthorized: connect with ?name=<you>`. The refusal comes after the 101, so a client connects and then reads a Close frame. A connection refused by a guard runs no `OnConnect` and no `OnDisconnect`.
 
 `OnConnect` runs after the connect guards admit and may refuse. It is implemented on the gateway type:
 
 ```rust
-use ulo_ws::{ConnectCx, ConnectRefused, OnConnect};
-
 impl OnConnect for Chat {
     async fn on_connect(&self, cx: &ConnectCx) -> Result<(), ConnectRefused> {
-        let name = cx.conn().session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());
-        self.journal.record(format!("connected {name}"));
-        let badge = cx.ext::<Badge>().map_or_else(|_| "missing".to_owned(), |badge| badge.0.clone());
-        if let Some(visitor) = cx.conn().session().get::<Visitor>() {
-            let _ = visitor.badge.set(badge);
-        }
+        println!("{} connected", name_of(cx.conn()));
         Ok(())
     }
 }
 ```
 
-Two rules this example demonstrates:
-
-- **The connect phase's extensions reach `OnConnect` only.** A message is a separate execution, so a value the connect guard produced is not in a later message's extensions. `on_connect` copies it into the session, which every message of the connection can read.
-- **The session is built from the upgrade head before any guard runs.** A field written afterwards, by a guard or by `on_connect`, needs interior mutability. The example uses a `OnceLock`.
-
-`session = T` builds a session from `T::default()`. `session_with = |head: Dep<UpgradeHead>| ..` builds it from the upgrade request, as above. A session is a typed store (`session().get::<T>()`), is dropped with the connection and is empty on a reconnect.
-
-`UpgradeHead::query::<T>()` reads the handshake's query string as `T` by the rules of HTTP's `Query<T>`: percent-decoded, a name written more than once filling a `Vec` field and refused into any other type. A required field the query lacks is `ExtractError::Missing` naming it. The head's `Debug` output leaves out header values and the query.
+What a connect guard inserts into `cx.extensions()` reaches `on_connect` through `cx.ext::<T>()` and no message, since each message is its own execution. `on_connect` copies it into the session when messages need it.
 
 ### Refusing a connection
 
@@ -165,7 +423,7 @@ Some handshakes are refused before the 101 whatever the gateway's `refuse` setti
 | 405, with `Allow: GET` | A method other than GET. |
 | 400 | HTTP/1.0, or a missing `Connection: Upgrade` or `Upgrade: websocket`. |
 | 426, with `Sec-WebSocket-Version: 13` | A version other than 13. |
-| 400 | A missing or malformed `Sec-WebSocket-Key`. |
+| 400 | A missing or empty `Sec-WebSocket-Key`. Any other value is accepted, its 16-byte length unchecked. |
 | 403 | An `Origin` the `origins` setting refuses. |
 | 503, with `Retry-After` | The drain has begun. |
 
@@ -182,12 +440,9 @@ On the HTTP server's port, a server set with `behind_proxy(..)` compares the hos
 ## `OnDisconnect` and `AfterInit`
 
 ```rust
-use ulo_ws::{Connection, DisconnectReason, OnDisconnect};
-
 impl OnDisconnect for Chat {
     async fn on_disconnect(&self, conn: &Connection, why: DisconnectReason) {
-        let name = conn.session().get::<Visitor>().map_or_else(|| "nobody".to_owned(), |visitor| visitor.name.clone());
-        self.journal.record(format!("disconnected {name}: {why:?}"));
+        println!("{} disconnected: {why:?}", name_of(conn));
     }
 }
 ```

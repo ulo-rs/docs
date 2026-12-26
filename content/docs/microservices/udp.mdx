@@ -5,9 +5,23 @@ description: The UDP link, one frame per datagram, for unary calls and events.
 
 The UDP link sends one frame per datagram and replies to the sender's address.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_udp::Udp::new("0.0.0.0:7001")));
+This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-udp` replaces `ulo-rpc-tcp`:
+
+```toml
+ulo-rpc-udp = "=0.1.0-alpha.4"
 ```
+
+In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
+
+```rust title="src/lib.rs"
+use ulo_rpc_udp::Udp;
+
+pub fn link() -> Udp {
+    Udp::new("127.0.0.1:7070")
+}
+```
+
+`cargo run` and `cargo run --bin client` are unchanged. The overview's output is the same over UDP. With the `Streams` controller from [Streaming](/docs/microservices/streaming) mounted, `listen` is refused, naming each handler.
 
 ## What it does not do
 
@@ -21,7 +35,7 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_udp::Udp::new("0.0.0.0:7001")));
 
 | Method | Effect |
 | --- | --- |
-| `Udp::new(endpoint)` | text (an IP address and port, or a host name and port such as `billing:7000`), a `SocketAddr` or an `Endpoint` |
+| `Udp::new(endpoint)` | text (an IP address and port, or a host name and port such as `billing:7070`), a `SocketAddr` or an `Endpoint` |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `with_handle(Handle)` | the tokio runtime for the link's sockets and tasks, when it is built outside one |
 
@@ -29,7 +43,7 @@ app.bind(ulo_rpc::Server::new(ulo_rpc_udp::Udp::new("0.0.0.0:7001")));
 
 The link resolves a host name through the system resolver, so `/etc/hosts`, nsswitch and the search list apply, on the runtime's blocking pool. A server resolves it once when it prepares, binds the first of its addresses that binds and logs the address bound at `info`. A client resolves it at every connect, and each connect binds a new socket and connects it to the first address the OS accepts, in the resolver's order. A name resolving to no address fails that connect, and the call fails `Unavailable` with the name and the resolver's error. A host name with an empty label (`a..b` or a leading dot) is refused where a client takes the link and by a server's `listen`.
 
-UDP has no handshake, so the OS accepts the first address whatever listens there, and the client sends every datagram to it. `localhost` commonly resolves to `::1` before `127.0.0.1`, so a client on `localhost:7000` never reaches a server bound on `127.0.0.1:7000` alone. Where the host answers port unreachable, each call fails `Unavailable` naming the address it sent to and how many addresses the name resolved to, and where nothing answers, the call times out. The client does not move to the next address after a refusal. Name the address the server is bound on, `127.0.0.1:7000`, or bind a server on each of the name's addresses, `127.0.0.1:7000` and `[::1]:7000`.
+UDP has no handshake, so the OS accepts the first address whatever listens there, and the client sends every datagram to it. `localhost` commonly resolves to `::1` before `127.0.0.1`, so a client on `localhost:7070` never reaches a server bound on `127.0.0.1:7070` alone. Where the host answers port unreachable, each call fails `Unavailable` naming the address it sent to and how many addresses the name resolved to, and where nothing answers, the call times out. The client does not move to the next address after a refusal. Name the address the server is bound on, `127.0.0.1:7070`, or bind a server on each of the name's addresses, `127.0.0.1:7070` and `[::1]:7070`.
 
 ## Behaviour shared with TCP
 

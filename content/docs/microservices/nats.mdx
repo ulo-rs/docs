@@ -5,9 +5,29 @@ description: The NATS link, queue-group subscriptions, inbox replies and no-resp
 
 The NATS link publishes each request on a subject named by the pattern, with a reply subject in the `_INBOX`, and answers on that inbox.
 
-```rust
-app.bind(ulo_rpc::Server::new(ulo_rpc_nats::Nats::url("nats://bus:4222")));
+This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-nats` replaces `ulo-rpc-tcp`:
+
+```toml
+ulo-rpc-nats = "=0.1.0-alpha.4"
 ```
+
+In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
+
+```rust title="src/lib.rs"
+use ulo_rpc_nats::Nats;
+
+pub fn link() -> Nats {
+    Nats::url("nats://127.0.0.1:4222")
+}
+```
+
+Start a NATS server locally:
+
+```bash
+docker run --rm -p 4222:4222 nats:2.10.14
+```
+
+`cargo run` and `cargo run --bin client` are unchanged.
 
 Because the payload is the message body and headers are NATS headers, a request made by hand reaches a handler: `nats req invoices.create '{..}'`. A body arriving with no reply subject is an event.
 

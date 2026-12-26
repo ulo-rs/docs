@@ -5,77 +5,120 @@ description: Guards, interceptors, error handlers and pre-dispatch middleware on
 
 Enhancers are the same roles as on every transport, written over the gRPC context: `Guard<Grpc>`, `Interceptor<Grpc>` and `ErrorHandler<Grpc>`. Their order and scoping rules are shared with the other transports; see [Request lifecycle](/docs/request-lifecycle).
 
-## Where they attach
+This page adds to the crate from [Quick start](/docs/grpc/quick-start), which already has a guard.
 
-The attributes go on the `#[handlers]` impl, which covers every method of the service, or on one method. The `grpc` selector names the transport on an impl that mixes transports. From `crates/ulo-codegen-tests/tests/enhancers.rs`:
+## Interceptor and error handler
 
-```rust
-use ulo::handlers;
-use ulo_grpc::Message;
+An interceptor wraps the handler and reads or writes the reply's headers. It cannot read the message, which is what lets one interceptor list serve every method of a service. An error handler sees every error and claims one by returning `Ok(reply)`.
 
-#[handlers]
-#[guards(grpc = TokenGuard)]
-#[interceptors(grpc(value = Header("x-served-by", "vault")))]
-impl Vault {
-    #[ulo_grpc::method(probe::vault::Open)]
-    fn open(&self, req: Message<Ticks>) -> Tick { /* .. */ }
+Create `src/enhancers.rs`:
 
-    #[ulo_grpc::method(probe::vault::Sealed)]
-    #[guards(value = Deny)]
-    fn sealed(&self, req: Message<Ticks>) -> Tick { /* .. */ }
+```rust title="src/enhancers.rs"
+use ulo::{BoxError, ErrorHandler, Interceptor, Next, injectable};
+use ulo_grpc::http::HeaderValue;
+use ulo_grpc::tonic::Status;
+use ulo_grpc::{CallError, ErrorKind, Grpc, GrpcCx, Reply};
 
-    #[ulo_grpc::method(probe::vault::Fragile)]
-    #[interceptors(value = Header("x-stamped", "yes"))]
-    #[error_handlers(value = Mend)]
-    fn fragile(&self, req: Message<Ticks>) -> Result<Tick, Refusal> { /* .. */ }
+/// Adds `x-served-by` to every reply's metadata.
+#[injectable]
+pub struct ServedBy;
+
+impl Interceptor<Grpc> for ServedBy {
+    async fn intercept(&self, _cx: &GrpcCx, next: Next<'_, Grpc>) -> Result<Reply, BoxError> {
+        let mut reply = next.run().await?;
+        reply.headers_mut().insert("x-served-by", HeaderValue::from_static("catalog"));
+        Ok(reply)
+    }
 }
-```
 
-`value = expr` builds the enhancer once and shares it. A type name resolves it from the container. Enhancers attached to the impl run for every method; those on a method add to them.
+/// Answers any `NotFound` with one fixed message, and passes every other error on.
+#[injectable]
+pub struct PlainNotFound;
 
-## Guards
-
-A guard reads the call through `GrpcCx`: `cx.metadata().get("authorization")`, `cx.path()`, `cx.peer()`, `cx.exec()`. It runs before the request message is decoded.
-
-`Ok(false)` refuses the call with `PERMISSION_DENIED`. Returning a `CallError` chooses the kind: `examples/29-grpc-service` returns `CallError::unauthorized("Bearer")`, which is `UNAUTHENTICATED`.
-
-```rust
-use ulo::{BoxError, Guard};
-use ulo_grpc::{CallError, Grpc, GrpcCx};
-
-impl Guard<Grpc> for TokenGuard {
-    async fn can_activate(&self, cx: &GrpcCx) -> Result<bool, BoxError> {
-        match cx.metadata().get("authorization") {
-            Some(TOKEN) => Ok(true),
-            _ => Err(CallError::unauthorized("Bearer").into()),
+impl ErrorHandler<Grpc> for PlainNotFound {
+    async fn handle(&self, err: BoxError, cx: &GrpcCx) -> Result<Reply, BoxError> {
+        match err.downcast_ref::<CallError>() {
+            Some(call) if call.kind() == ErrorKind::NotFound => {
+                Ok(cx.reply_status(Status::not_found("the catalog has no such item")))
+            }
+            _ => Err(err),
         }
     }
 }
 ```
 
-## Interceptors
+In `src/lib.rs`, add these lines below the imports:
 
-An interceptor wraps the handler. It reads and writes reply metadata through the reply's headers and cannot read the message. That is what lets one interceptor list serve every method of a service. From `tests/enhancers.rs`:
+```rust title="src/lib.rs"
+mod enhancers;
+
+use enhancers::{PlainNotFound, ServedBy};
+```
+
+Add the two attributes to the `#[handlers]` impl, and the two types to the module's `providers`:
+
+```rust title="src/lib.rs"
+#[handlers]
+#[guards(TokenGuard)]
+#[interceptors(ServedBy)]
+#[error_handlers(PlainNotFound)]
+impl CatalogService { /* the methods as before */ }
+
+#[module(controllers = [CatalogService], providers = [TokenGuard, ServedBy, PlainNotFound])]
+pub struct AppModule;
+```
+
+A type named in an attribute and missing from `providers` fails at startup with `missing dependency` naming the type and the method that needs it.
+
+With the handler attached, the client's `NotFound` line carries its message, and the refusal of another kind passes through unchanged:
+
+```text
+GetItem zz: NotFound, the catalog has no such item
+no token: Unauthenticated, unauthorized
+```
+
+To see the interceptor's header, print it in `examples/client.rs` from a call's `Response` before `into_inner`:
+
+```rust title="examples/client.rs"
+    let response = client.get_item(authorized(GetItemRequest { id: "a1".into() })).await?;
+    println!("x-served-by: {:?}", response.metadata().get("x-served-by"));
+    let item = response.into_inner();
+```
+
+which prints `x-served-by: Some("catalog")`.
+
+## Where they attach
+
+The attributes go on the `#[handlers]` impl, which covers every method of the service, or on one method. A method's entries add to the impl's. The order is global, then impl, then method, and within a tier the order written; each guard is built after the one before it admits.
+
+| Entry | Meaning |
+| --- | --- |
+| `Type` | resolved from the container, so `Type` must be a provider |
+| `value = expr` | built once and shared |
+| `with = ..` | a closure, built once, or per execution when a parameter it reads needs one |
+| `grpc = Type` | the same, on an impl that mixes transports, for gRPC handlers only |
 
 ```rust
-use http::HeaderValue;
-use ulo::{BoxError, Interceptor, Next};
-use ulo_grpc::{Grpc, GrpcCx, Reply};
-
-impl Interceptor<Grpc> for Header {
-    async fn intercept(&self, _cx: &GrpcCx, next: Next<'_, Grpc>) -> Result<Reply, BoxError> {
-        let mut reply = next.run().await?;
-        reply.headers_mut().insert(self.0, HeaderValue::from_static(self.1));
-        Ok(reply)
+#[handlers]
+#[guards(grpc = TokenGuard)]
+impl CatalogService {
+    #[ulo_grpc::method(pb::catalog::GetItem)]
+    #[interceptors(value = ServedBy)]
+    async fn get_item(&self, req: Message<pb::GetItemRequest>) -> Result<pb::Item, CallError> {
+        find(&req.0.id)
     }
 }
 ```
 
-An interceptor cannot forge a status. Every reply the framework builds records its `grpc-` headers before an interceptor sees it. Afterwards a `grpc-` name the interceptor added is dropped, and one it changed or removed is written back as the framework wrote it. Each name is logged at warn the first time it is screened.
+## Guards
+
+A guard reads the call through `GrpcCx`: `cx.metadata().get("authorization")`, `cx.path()`, `cx.peer()`, `cx.exec()`. It runs before the request message is decoded.
+
+`Ok(false)` refuses the call with `PERMISSION_DENIED`. Returning a `CallError` chooses the kind: the quick start's `CallError::unauthorized("Bearer")` is `UNAUTHENTICATED`.
 
 ## Error handlers
 
-An error handler sees every error: a handler's own error, a guard's refusal, an interceptor's failure and a panic. It claims an error by returning `Ok(reply)` and passes it on by returning `Err`. A handler claims through the context, which builds the reply:
+An error handler sees every error: a handler's own error, a guard's refusal, an interceptor's failure and a panic. It passes an error on by returning `Err`. A handler builds its reply through the context:
 
 | Method | Builds |
 | --- | --- |
@@ -85,35 +128,59 @@ An error handler sees every error: a handler's own error, a guard's refusal, an 
 
 `reply` and `reply_stream` return `Result<Reply, IntoReplyError>`, which fails when a `Response` contains a metadata entry its builder refused. An error handler writes `Ok(cx.reply(..)?)`, since its error type is `BoxError`.
 
-From `crates/ulo-codegen-tests/tests/grpc_interceptor_headers.rs`:
+A handler's own error reaches the error handler as a boxed `CallError`, so `err.downcast_ref::<CallError>()` reads its kind. An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent with its code and metadata as built in the trailers-only reply, its message and the text in its details passed through the app's redaction. Metadata is not redacted, so a value that must reach the caller verbatim goes there. An `OK` status is sent as `INTERNAL`.
 
-```rust
-use ulo::{BoxError, ErrorHandler};
-use ulo_grpc::tonic::Status;
+## Pre-dispatch middleware
 
-impl ErrorHandler<Grpc> for Mend {
-    async fn handle(&self, err: BoxError, cx: &GrpcCx) -> Result<Reply, BoxError> {
-        let refused = err.downcast_ref::<ulo_transport::CallError>().and_then(|error| error.source_as::<Refusal>()).is_some();
-        if refused { Ok(cx.reply_status(Status::failed_precondition("mended"))) } else { Err(err) }
+gRPC is HTTP/2, so `http::Request` and `http::Response` are its types. `ulo_grpc::PreDispatch` takes `apply`, `apply_value`, `apply_for` and `exclude` as HTTP does, scoped by method path such as `/catalog.v1.Catalog/*`. The entry is an HTTP `Middleware`, so writing one needs `ulo-http` in `[dependencies]`:
+
+```toml title="Cargo.toml"
+ulo-http = "=0.1.0-alpha.4"
+```
+
+`m.meta::<ulo_grpc::PreDispatch>()` is written in a hand-written module, which replaces the `#[module]` on `AppModule`:
+
+```rust title="src/lib.rs"
+use ulo::{BoxError, Guard, Module, ModuleDef, ModuleIdentity, controller, handlers, injectable};
+
+pub struct AppModule;
+
+impl Module for AppModule {
+    fn identity(&self) -> ModuleIdentity {
+        ModuleIdentity::of_type::<Self>()
+    }
+
+    fn register(&self, m: &mut ModuleDef<'_>) {
+        m.provide::<TokenGuard>();
+        m.provide::<ServedBy>();
+        m.provide::<PlainNotFound>();
+        m.provide::<ApiKey>();
+        m.controller::<CatalogService>();
+        m.meta::<ulo_grpc::PreDispatch>().apply_for::<ApiKey>(["/catalog.v1.Catalog/*"]);
+    }
+}
+
+#[injectable]
+pub struct ApiKey;
+
+impl ulo_http::middleware::Middleware for ApiKey {
+    async fn handle(&self, req: ulo_http::Request, next: ulo_http::middleware::Next<'_>) -> Result<ulo_http::Response, BoxError> {
+        if req.headers().contains_key("x-api-key") {
+            return next.run(req).await;
+        }
+        Err(CallError::new(ErrorKind::Forbidden, "an API key is required").into())
     }
 }
 ```
 
-An error returned as a `tonic::Status` reaches the next handler and, if none claims it, is sent with its code and metadata as built in the trailers-only reply, its message and the text in its details passed through the app's redaction (metadata is not redacted, so a value that must reach the caller verbatim goes there). An `OK` status is sent as `INTERNAL`.
+A call without an `x-api-key` header is refused with `PERMISSION_DENIED`, "an API key is required", before any guard runs.
 
-A trailers-only reply that an interceptor, an error handler or a pre-dispatch entry builds by hand, through `tonic::Status::into_http` or header by header, has its `grpc-message` and `grpc-status-details-bin` redacted the same way, so a registered `Secret` in either is sent as `[redacted]`. A `grpc-status-details-bin` that is not base64 and holds a registered secret as text is dropped. A status in the trailers of a body built by hand is sent as built.
+A scope is matched against the call's path, including a path no handler answers, so an anonymous caller is refused the same way whether or not the method exists. Scoped entries run before reflection. They never run before health, which Kubernetes probes and load balancers call without credentials; unscoped entries run for health too. A layer that answers a non-200 HTTP status is translated by the specification's table: 400 `INTERNAL`, 401 `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `UNIMPLEMENTED`, 429, 502, 503 and 504 `UNAVAILABLE`, anything else `UNKNOWN`.
 
-## Pre-dispatch middleware
+The middleware API is shared with HTTP; see [Middleware](/docs/request-lifecycle/middleware).
 
-gRPC is HTTP/2, so `http::Request` and `http::Response` are its types. `ulo_grpc::PreDispatch` takes `apply`, `apply_value`, `apply_for` and `exclude` as HTTP does, scoped by method path such as `/codegen.probe.v1.Known/*`. From `tests/grpc_scope_by_path.rs`:
+## What an enhancer cannot change
 
-```rust
-m.meta::<ulo_grpc::PreDispatch>()
-    .apply_value(Mark)
-    .apply_for::<RequireKey>(["/codegen.probe.v1.Known/*"])
-    .exclude(["/codegen.probe.v1.Known/Ping"]);
-```
+An interceptor cannot forge a status. Every reply the framework builds records its `grpc-` headers before an interceptor sees it. Afterwards a `grpc-` name the interceptor added is dropped, and one it changed or removed is written back as the framework wrote it. Each name is logged at warn the first time it is screened, for the first 64 names.
 
-A scope is matched against the call's path, including a path no handler answers, so an anonymous caller is refused the same way whether or not the method exists. Scoped entries run before reflection. They never run before health, which Kubernetes probes and load balancers call without credentials. A layer that answers a non-200 HTTP status is translated by the specification's table: 400 `INTERNAL`, 401 `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `UNIMPLEMENTED`, 429, 502, 503 and 504 `UNAVAILABLE`, anything else `UNKNOWN`.
-
-The middleware API is shared with HTTP; see [Request lifecycle](/docs/request-lifecycle).
+A trailers-only reply that an interceptor, an error handler or a pre-dispatch entry builds by hand, through `tonic::Status::into_http` or header by header, has its `grpc-message` and `grpc-status-details-bin` redacted the same way as a handler's status, so a registered `Secret` in either is sent as `[redacted]`. A `grpc-status-details-bin` that is not base64 and holds a registered secret as text is dropped. A status in the trailers of a body built by hand is sent as built.

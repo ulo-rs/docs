@@ -7,11 +7,26 @@ description: RPC between services over TCP, UDP, NATS, Redis, MQTT, RabbitMQ or 
 
 For contract-first services with `.proto` files, see [gRPC](/docs/grpc).
 
-## A first server
+## A first server and client
 
-A controller with one message and one event, served over TCP. This shows the parts of `examples/25-rpc-basics`, which holds the complete listing. `ulo new <name> --transport rpc-tcp` writes a runnable project; see [CLI commands](/docs/cli/commands).
+The pages in this section build one package, `calc`, a server and the programs that call it. The library holds the handlers, the message types and the link, so every binary compiles against one definition. Two services are normally two packages; the wire is JSON by default, so a client may also declare its own types.
+
+```bash
+cargo new calc
+cd calc
+mkdir src/bin
+```
+
+Replace `Cargo.toml`. `default-run` is needed: with `src/main.rs` and `src/bin/client.rs`, a bare `cargo run` is refused as ambiguous.
 
 ```toml title="Cargo.toml"
+[package]
+name = "calc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+default-run = "calc"
+
 [dependencies]
 ulo = "=0.1.0-alpha.4"
 ulo-rpc = "=0.1.0-alpha.4"
@@ -21,10 +36,56 @@ serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
+The library holds the link, the message type, an error, a provider and the controller.
 
 ```rust title="src/lib.rs"
-use ulo::{Dep, controller, handlers, module};
+use std::fmt;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use ulo::{Dep, controller, handlers, injectable, module};
 use ulo_rpc::{Classify, Payload};
+use ulo_rpc_tcp::Tcp;
+
+/// The link the server listens on and the client calls over.
+pub fn link() -> Tcp {
+    Tcp::new("127.0.0.1:7070")
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Divide {
+    pub dividend: u64,
+    pub divisor: u64,
+}
+
+#[derive(Debug, Classify)]
+pub enum CalcError {
+    #[classify(unprocessable)]
+    DivideByZero,
+}
+
+impl fmt::Display for CalcError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the divisor is zero")
+    }
+}
+
+impl std::error::Error for CalcError {}
+
+/// The notes the server has received.
+#[injectable]
+pub struct Journal {
+    #[construct(default)]
+    entries: Mutex<Vec<String>>,
+}
+
+impl Journal {
+    pub fn record(&self, text: String) {
+        let mut entries = self.entries.lock().expect("the journal is not poisoned");
+        println!("note {}: {text}", entries.len() + 1);
+        entries.push(text);
+    }
+}
 
 #[controller]
 pub struct Calculator {
@@ -34,49 +95,107 @@ pub struct Calculator {
 #[handlers]
 impl Calculator {
     #[ulo_rpc::message("calc.divide")]
-    async fn divide(&self, req: Payload<Divide>) -> Result<i64, CalcError> {
+    async fn divide(&self, req: Payload<Divide>) -> Result<u64, CalcError> {
         req.0.dividend.checked_div(req.0.divisor).ok_or(CalcError::DivideByZero)
     }
 
     #[ulo_rpc::event("calc.note")]
-    async fn note(&self, text: Payload<String>) -> Result<(), CalcError> {
-        self.journal.0.lock().expect("the journal is not poisoned").push(text.0);
-        Ok(())
+    async fn note(&self, text: Payload<String>) {
+        self.journal.record(text.0);
     }
+}
+
+#[module(providers = [Journal], controllers = [Calculator])]
+pub struct AppModule;
+```
+
+`u64` is the reply type because `i64::checked_div` is also `None` for `i64::MIN / -1`, which would be reported as a zero divisor.
+
+The server builds the application and serves it until Ctrl-C or SIGTERM.
+
+```rust title="src/main.rs"
+use calc::{AppModule, link};
+use ulo::App;
+use ulo_rpc::Server;
+use ulo_runtime_tokio::{Tokio, shutdown_signal};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let app = App::builder(AppModule)
+        .runtime(Tokio::current())
+        .wire()?
+        .connect()
+        .await?
+        .bind(Server::new(link()))
+        .listen()
+        .await?;
+    println!("serving calc.divide and calc.note");
+    app.serve(shutdown_signal()).await?;
+    Ok(())
 }
 ```
 
-```rust title="src/main.rs"
-use ulo_rpc::Server;
-use ulo_rpc_tcp::Tcp;
-use ulo_runtime_tokio::{Tokio, shutdown_signal};
+The printed line is fixed text rather than an address because broker links report none, and this file stays unchanged when `link()` changes. [Server](/docs/microservices/server) shows how to print the address TCP and UDP report.
 
-let app = ex_25_rpc_basics::builder()
-    .runtime(Tokio::current())
-    .wire()?
-    .connect()
-    .await?
-    .bind(Server::new(Tcp::new(format!("127.0.0.1:{port}"))))
-    .listen()
-    .await?;
-app.serve(shutdown_signal()).await?;
+The client is a separate program built over the same link.
+
+```rust title="src/bin/client.rs"
+use std::sync::Arc;
+
+use calc::{Divide, link};
+use ulo_rpc::{ErrorKind, RpcClient};
+use ulo_runtime_tokio::Tokio;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let client = RpcClient::new(link(), Arc::new(Tokio::current()))?;
+
+    let quotient: u64 = client.request("calc.divide", &Divide { dividend: 84, divisor: 2 }).await?;
+    println!("84 / 2 = {quotient}");
+
+    match client.request::<_, u64>("calc.divide", &Divide { dividend: 1, divisor: 0 }).await {
+        Ok(quotient) => println!("1 / 0 = {quotient}"),
+        Err(error) if error.kind() == ErrorKind::Unprocessable => println!("1 / 0 refused: {}", error.message()),
+        Err(error) => return Err(error.into()),
+    }
+
+    client.emit("calc.note", "carry the one").await?;
+    println!("note sent");
+
+    client.close().await?;
+    Ok(())
+}
 ```
 
-`runtime` names the runtime, `wire` builds the container, `connect` runs the init hooks, `bind` attaches a transport and `listen` acquires the sockets. See [Getting started](/docs/getting-started) for the sequence and [Core concepts](/docs/core-concepts) for modules and injection.
+The error type is `Box<dyn Error + Send + Sync>` because `RpcClient::close` returns `BoxError`, which `?` does not convert into `Box<dyn Error>`. `close()` waits until queued frames are written; `emit` returns when the link has accepted the frame, so a process that returns straight after it is not guaranteed to have sent it.
 
-## A first call
+Run the server in one terminal and the client in another:
 
-The client is a separate handle built over the same kind of link. From `examples/25-rpc-basics/tests/rpc.rs`:
-
-```rust
-use ulo_rpc::RpcClient;
-
-let client = RpcClient::new(Tcp::new(addr), Arc::new(Tokio::current()))?;
-let answer = client.request::<_, i64>("calc.divide", &Divide { dividend: 84, divisor: 2 }).await?;
-client.emit("calc.note", "carry the one").await?;
+```bash
+# terminal 1
+cargo run
+# serving calc.divide and calc.note
 ```
 
-An application usually receives its client through `RpcClientModule`; see [Client](/docs/microservices/client).
+```bash
+# terminal 2
+cargo run --bin client
+# 84 / 2 = 42
+# 1 / 0 refused: the divisor is zero
+# note sent
+```
+
+Terminal 1 then prints `note 1: carry the one`, and `note 2: carry the one` on a second client run. Ctrl-C stops the server with status 0.
+
+With no server running, the connection is refused and the client exits 1 with an `RpcError` of kind `Unavailable`.
+
+### What the listing shows
+
+- `#[controller]` marks the struct and `#[handlers]` the impl whose methods carry a pattern attribute. `#[module]` lists the controller under `controllers` and what it injects under `providers`.
+- A message answers its caller; an event answers nobody. `emit` completes when the link has accepted the frame, which does not say the handler ran.
+- `CalcError` reaches the client as an `RpcError` with its kind and its `Display` text. `ErrorKind` is imported from `ulo_rpc`; `ulo` does not export it.
+- The server starts in five steps: `runtime` names the runtime, `wire` builds the container, `connect` runs the init hooks, `bind` attaches a transport and `listen` acquires the sockets. See [Application phases](/docs/core-concepts/application-phases).
+- A link is built inside a tokio runtime (`#[tokio::main]` here) or given one with `.with_handle(..)`. `ulo_runtime_tokio::run(AppModule, Server::new(link()))` from a plain `fn main` builds the link before `run` starts its runtime, and `listen` refuses it with ``the TCP link has no tokio runtime: build it inside one, or give it one with `.with_handle(..)` ``. The quick start's `run` form fits an HTTP server, which carries no link built ahead of it.
 
 ## Choosing a link
 
@@ -95,8 +214,8 @@ All links except `ulo-rpc-tcp-smol` run on tokio. [Links](/docs/microservices/li
 ## In this section
 
 - [RPC controllers](/docs/microservices/rpc-controllers): messages, events, payloads, errors and guards.
-- [Streaming](/docs/microservices/streaming): streamed requests, streamed replies and duplex calls.
-- [Client](/docs/microservices/client): `RpcClient`, `RpcClientModule`, headers and call options.
-- [Deadlines](/docs/microservices/deadlines): how a caller's remaining time travels with a call.
+- [Client](/docs/microservices/client): `RpcClient`, `RpcClientModule`, an HTTP gateway, headers and call options.
 - [Server](/docs/microservices/server): in-flight limits, queue limits and shutdown.
+- [Streaming](/docs/microservices/streaming): streamed requests, streamed replies and duplex calls.
+- [Deadlines](/docs/microservices/deadlines): how a caller's remaining time travels with a call.
 - [Links](/docs/microservices/links), then one page per link.
