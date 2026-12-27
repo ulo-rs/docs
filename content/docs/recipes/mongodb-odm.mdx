@@ -5,7 +5,7 @@ description: Models with oximod that read and write through the mongodb::Client 
 
 `ulo-db-mongodb` binds `mongodb::Client` and `oximod` is an ODM over the same driver. Both can share one client: the module connects, pings and closes it, and the models use it through the `_from` methods, which take a `&Client`. This recipe wires them and serves two routes.
 
-Built with `ulo` 0.1.0-alpha.4, `oximod` 1.0.1 and `mongodb` 3.11.0 (through `ulo-db-mongodb`).
+Tested with `ulo` 0.1.0-alpha.5, `oximod` 1.0.1 and `mongodb` 3.11.0 (through `ulo-db-mongodb`).
 
 ```toml title="Cargo.toml"
 [dependencies]
@@ -13,6 +13,7 @@ ulo = "=0.1.0-alpha.5"
 ulo-http = "=0.1.0-alpha.5"
 ulo-http-hyper = "=0.1.0-alpha.5"
 ulo-runtime-tokio = "=0.1.0-alpha.5"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ulo-db-mongodb = "=0.1.0-alpha.5"
 oximod = "1.0.1"
 # The model derive and the `ObjectId` come from the driver; the version unifies with the store's.
@@ -146,6 +147,8 @@ pub fn builder(uri: &str) -> AppBuilder {
     App::builder(ShopModule { uri: uri.to_owned() })
 }
 ```
+
+The listing has no `main`. A `#[tokio::main]` function that calls `builder(..)` and runs the phases in [Application phases](/docs/core-concepts/application-phases) starts it, and `ulo-runtime-tokio` is the runtime it names.
 
 ## What each seam does
 
