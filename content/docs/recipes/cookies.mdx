@@ -5,7 +5,7 @@ description: Read, set and sign cookies from a handler with the tower-cookies la
 
 A handler reads and writes cookies through a `Cookies` handle that `CookieManagerLayer` places in the request's extensions. The layer collects the changes and writes the `set-cookie` headers when the handler returns.
 
-Tested with `ulo` 0.1.0-alpha.4 and `tower-cookies` 0.11.0.
+Tested with `ulo` 0.1.0-alpha.5 and `tower-cookies` 0.11.0.
 
 ```toml
 tower-cookies = { version = "0.11", features = ["signed"] }
@@ -105,4 +105,4 @@ With `curl -c jar -b jar`:
 - [Built-in extractors](/docs/extractors/built-in): `Host`, `Header` and the typed `headers` crate extractors.
 - [Secrets](/docs/configuration/secrets): where a signing key comes from.
 
-Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/17-http-pre-dispatch).

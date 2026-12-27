@@ -5,7 +5,7 @@ description: Server-side sessions from tower-sessions, read in a handler as Ext<
 
 A cookie-keyed server-side session store for HTTP routes. `SessionManagerLayer` loads the session for each request and puts a `Session` in the request's extensions. `.adopt::<Session>()` copies it into the execution, where a handler, guard or execution-scoped service reads it as `Ext<Session>`.
 
-Tested with `ulo` 0.1.0-alpha.4 and `tower-sessions` 0.15.0.
+Tested with `ulo` 0.1.0-alpha.5 and `tower-sessions` 0.15.0.
 
 ```toml
 tower-sessions = "0.15"
@@ -86,4 +86,4 @@ With `curl -c jar -b jar` against `GET /visits`:
 - [Core types](/docs/api-reference/core-types): `Ext<T>` and the execution's extensions.
 - [Guards](/docs/request-lifecycle/guards): where a session check belongs.
 
-Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/17-http-pre-dispatch).

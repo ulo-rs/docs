@@ -5,7 +5,7 @@ description: Report server faults to Sentry with the sentry-tracing error layer,
 
 A request that fails with a server fault produces one Sentry event, and a deliberate 4xx produces none. The global `ErrorHandler` sees each error before it renders, logs the faults at `error` level, and returns `Err(err)` so the response is unchanged. `sentry-tracing`'s `ErrorLayer` turns an `error` event into a Sentry event.
 
-Tested with `ulo` 0.1.0-alpha.4, `sentry` 0.49.6 and `sentry-tracing` 0.49.6.
+Tested with `ulo` 0.1.0-alpha.5, `sentry` 0.49.6 and `sentry-tracing` 0.49.6.
 
 ```toml
 sentry = "0.49"
@@ -124,4 +124,4 @@ With `GET /charge` (handler `Err`) and `GET /missing` (`NotFound`), and Sentry's
 - [Error handling](/docs/request-lifecycle/error-handling): `ErrorHandler`, `CallError::from_boxed` and what each failure arrives as.
 - [Logging and tracing](/docs/techniques/logging): the call span the error event is recorded in.
 
-Related example: [`16-http-enhancers`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/16-http-enhancers), whose `order::Shape` handler is a global error handler.
+Related example: [`16-http-enhancers`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/16-http-enhancers), whose `order::Shape` handler is a global error handler.
