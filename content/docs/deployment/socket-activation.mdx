@@ -83,14 +83,14 @@ Under `ulo dev --listen ADDR`, an application that never names an inherited sock
 
 Adoption is checked in `listen()` before any socket is used, and a failure stops startup with an error that names the cause:
 
-- The inherited descriptor an endpoint names is not a listening TCP socket (a UDP socket at descriptor 3, for instance): `NotListening`, naming the descriptor and the endpoint. The descriptor is left open, and a server whose endpoint does not name it is unaffected.
+- The inherited descriptor an endpoint names is not a listening TCP socket (a UDP socket at descriptor 3, for instance): `NotListening`, naming the endpoint and the socket's position among `LISTEN_FDS`, counted from 0, so `#0` is file descriptor 3. The descriptor is left open, and a server whose endpoint does not name it is unaffected.
 - `LISTEN_PID` names another process: `PidMismatch`. An application whose servers all use plain addresses is not affected by a stale value.
 - The index or name nobody handed over: `StartupError::Configure` naming it.
 
 A refusal reads:
 
 ```text
-endpoint `web`: inherited descriptor #3 is not a listening TCP socket
+endpoint `web`: inherited descriptor #0 is not a listening TCP socket
 no inherited socket #0
 no inherited socket is named `web`
 ```

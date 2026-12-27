@@ -5,7 +5,7 @@ description: Gzip response bodies for every route with the tower-http Compressio
 
 Large text responses leave the server gzipped when the client sends `accept-encoding: gzip`. `CompressionLayer` is a `tower::Layer`, so `PreDispatch::layer` takes it as it is.
 
-Tested with `ulo` 0.1.0-alpha.4 and `tower-http` 0.7.1.
+Tested with `ulo` 0.1.0-alpha.5 and `tower-http` 0.7.1.
 
 ```toml
 tower-http = { version = "0.7", features = ["compression-gzip"] }
@@ -82,4 +82,4 @@ With `curl` against `GET /report`, a 5000-byte body:
 - [Middleware](/docs/request-lifecycle/middleware): `PreDispatch::layer` and layer order.
 - [Responses](/docs/techniques/responses): what a handler returns.
 
-Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/17-http-pre-dispatch).

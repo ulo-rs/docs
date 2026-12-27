@@ -37,7 +37,7 @@ pub fn config(dir: &Path, env: Env, explicit: Values) -> Config {
 let config = ex_33_config::config(&dir, Env::process(), Values::new().set("http.host", "127.0.0.1").set("http.port", port));
 ```
 
-`ex_33_config` is the name of the application's library crate, `dir` the directory holding the files and `port` a port `main` chose. The rest of `main` builds the root module from `config` and serves it; [Project Structure](/docs/getting-started/project-structure#the-entry-point) shows a complete one. A test passes `Env::from_map([...])` in place of `Env::process()`.
+The listings here are excerpts of [`33-config`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/33-config) in the ulo repository, which holds the section types, the controller and `main` in full. `ex_33_config` is the name of the application's library crate, `dir` the directory holding the files and `port` a port `main` chose. The rest of `main` builds the root module from `config` and serves it; [Project Structure](/docs/getting-started/project-structure#the-entry-point) shows a complete one. A test passes `Env::from_map([...])` in place of `Env::process()`.
 
 ## Reading the configuration
 

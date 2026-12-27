@@ -77,7 +77,7 @@ Take an HTTP edge that calls an RPC service, which calls a gRPC service, as thre
 
 ## Exporting with OpenTelemetry
 
-`ulo-otel` exports the spans the transports already open and adds none. `ulo-otel-otlp` sends them to a collector over HTTP. Install the exporter in `main`:
+`ulo-otel` exports the spans the transports already open and adds none. `ulo-otel-otlp` sends them to a collector over HTTP. Install the exporter in a `main` that returns `Result<(), ulo::BoxError>`:
 
 ```rust
 use tracing_subscriber::filter::LevelFilter;

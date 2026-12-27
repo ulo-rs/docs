@@ -79,7 +79,7 @@ Extractors are handler parameters, matched by type. See [Extractors](/docs/extra
 | `OnApplicationShutdown` | `OnApplicationShutdown`, receiving `&Signal` |
 | `app.enableShutdownHooks()` | `ulo_runtime_tokio::run(AppModule, server)` serves until SIGINT or SIGTERM and then runs the shutdown sequence. An application that writes the phases itself passes a signal future to `serve`: `app.serve(shutdown_signal())` |
 
-A hook is a trait implemented on a singleton provider, and `#[injectable]` registers whichever are implemented. A readiness check with retries is written against `ModuleDef` (see [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks#readiness-checks)). A hook on an `execution` or `transient` type is a compile error. The shutdown order is on [Shutdown](/docs/core-concepts/shutdown).
+A hook is a trait implemented on a singleton provider, and `#[injectable]` registers whichever are implemented. A readiness check with retries is written against `ModuleDef` (see [Lifecycle hooks](/docs/core-concepts/lifecycle-hooks#readiness-checks)). A hook on an `execution` or `transient` type is a compile error, and `wire()` refuses one on an `Auto` type that inference made per-execution (`HooksOnPerExecution`). The shutdown order is on [Shutdown](/docs/core-concepts/shutdown).
 
 ### Platforms, transports and integrations
 

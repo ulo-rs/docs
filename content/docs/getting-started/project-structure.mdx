@@ -3,7 +3,7 @@ title: Project Structure
 description: The files ulo new writes, how its main wires an application, and where new modules go.
 ---
 
-`ulo new` writes a project from templates compiled into the binary. It fetches nothing, and the tests it writes run offline. Created below a Cargo workspace, the project is added to that workspace's `members` (as `cargo new` does) and the command prints one line naming the manifest. When that manifest cannot take it, the project carries an empty `[workspace]` table of its own and the command says so. The default project serves HTTP; `--transport` and `--db` change the transport and add a database layer (see [CLI Commands](/docs/cli/commands#ulo-new)). An `rpc-*` project builds and passes its tests, and `cargo run` refuses it until its `main` is changed: the fix is in [CLI Commands](/docs/cli/commands#transports).
+`ulo new` writes a project from templates compiled into the binary. It fetches nothing, and the tests it writes run offline. Created below a Cargo workspace, the project is added to that workspace's `members` (as `cargo new` does) and the command prints one line naming the manifest. When that manifest cannot take it, the project carries an empty `[workspace]` table of its own and the command says so. The default project serves HTTP; `--transport` and `--db` change the transport and add a database layer (see [CLI Commands](/docs/cli/commands#ulo-new)).
 
 ## What `ulo new my-app` writes
 

@@ -13,7 +13,7 @@ An engine adapter implements `ulo_graphql::Engine` for a schema and a context ty
 | Context type | A parameter of the adapter, inserted into the request as `Dep<Context>` | `Q::Context`, the type the schema's root types name |
 | Reading a provider in a resolver | `ulo_graphql_async_graphql::dep::<T>(ctx)` | `ulo_graphql_juniper::dep::<T>(&context)` |
 | Playground | GraphiQL | juniper's `graphiql_source` |
-| Wrong-typed variable | An executed result whose error carries the field's `path` | A request error with no `data` |
+| Out-of-range `Int` variable | An executed result whose error carries the field's `path` | A request error with no `data` |
 
 ## async-graphql
 
@@ -44,12 +44,12 @@ The adapter checks the request against the schema before it resolves the context
 
 ## Where the two disagree
 
-A required variable that is absent or `null` is a request error in both engines, answered before any field runs. A variable of the wrong type, an `Int` given a string, is not the same:
+A required variable that is absent or `null`, and a variable of the wrong type such as an `Int` given a string, are request errors in both engines, 422 with no `data`. A value that passes validation and does not fit the Rust type, `99999999999` for an `i32`, is not the same:
 
-- async-graphql coerces a variable when the field reading it resolves. The request executes and the response is an executed result, 200, whose error carries the `path` of that field.
+- async-graphql parses it when the field reading it resolves. The response is an executed result, 200, whose error carries the `path` of that field.
 - juniper answers a request error with no `data`, 422.
 
-A client that branches on a request error sees the fault from juniper only. The difference is async-graphql's, and the adapter does not close it.
+A client that branches on a request error sees this fault from juniper only. The difference is async-graphql's, and the adapter does not close it.
 
 How a request error is classified for the HTTP status also differs in detail. async-graphql's adapter names `Syntax`, `Operation`, `Coercion` and `Validation`, and a document that fails both validation and operation selection answers the selection error under `Operation`. juniper's maps parse errors to `Syntax`, validation errors to `Validation` and the operation errors to `Operation`, and reports a missing required variable as `Validation` because juniper raises it as one. The HTTP binding answers 422 for `Validation` and `Coercion` alike.
 

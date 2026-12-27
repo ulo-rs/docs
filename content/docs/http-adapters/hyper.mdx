@@ -70,10 +70,12 @@ The same setting decides which host a WebSocket handshake's `Origin` is compared
 The server answers these itself. The first three are refused before any pre-dispatch entry or error handler sees them:
 
 - An HTTP/1.1 request with no `Host` field: 400 with `Connection: close`. An empty `Host` passes, HTTP/1.0 needs none and HTTP/2 carries `:authority`.
-- An HTTP/1.x request with two `Host` lines, with `Content-Length` beside `Transfer-Encoding`, or a WebSocket handshake carrying `Transfer-Encoding`: 400 with `Connection: close`.
+- An HTTP/1.x request with two `Host` lines, or a WebSocket handshake carrying `Transfer-Encoding`: 400 with `Connection: close`.
 - A path holding a `.` or `..` segment (raw or percent-encoded) or a `\`: 400.
 - A handler, pre-dispatch entry or error handler that answers with a final 1xx status: a 500 problem document in its place, logged at `error`. Only an upgrade handler's own 101 passes.
 - A 204, 205 or 304 is written with no body whatever the handler gave it, and a 205 loses any length it was given.
+
+A request carrying `Content-Length` beside `Transfer-Encoding` is not refused: hyper drops the `Content-Length`, reads the body by its `Transfer-Encoding` and closes the connection after the answer.
 
 ## Load shedding log
 

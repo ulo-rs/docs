@@ -37,7 +37,7 @@ A check that writes no bound takes the app's `construct_timeout` as its attempt 
 
 A SOAP service is a POST of an XML envelope. The client below builds the envelope with `quick-xml`'s `Writer` and parses the reply with its `Reader`. It takes a session at start with a `Login` call and ends it with `Logout`. No WSDL is read: each operation is written by hand.
 
-Tested with `ulo` 0.1.0-alpha.4, `reqwest` 0.13.5 and `quick-xml` 0.42.0.
+Tested with `ulo` 0.1.0-alpha.5, `reqwest` 0.13.5 and `quick-xml` 0.42.0.
 
 ```toml title="Cargo.toml"
 [dependencies]

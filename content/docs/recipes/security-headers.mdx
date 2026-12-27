@@ -5,7 +5,7 @@ description: A helmet-style header set from SetResponseHeaderLayer, and a Fetch 
 
 Every response carries a fixed set of browser-hardening headers, and a state-changing request a browser marks as cross-site is refused before routing. The headers are `SetResponseHeaderLayer` entries and the CSRF check is a small hand-written `Middleware`, both declared in one `PreDispatch`.
 
-Tested with `ulo` 0.1.0-alpha.4 and `tower-http` 0.7.1.
+Tested with `ulo` 0.1.0-alpha.5 and `tower-http` 0.7.1.
 
 ```toml
 tower-http = { version = "0.7", features = ["set-header"] }
@@ -156,4 +156,4 @@ Because the header layers are declared before the middleware, they wrap it, and 
 - [CORS](/docs/techniques/cors): the shipped `Cors` middleware, which answers preflights.
 - [Error handling](/docs/request-lifecycle/error-handling): how a middleware's `Err` becomes a response.
 
-Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.4/examples/17-http-pre-dispatch).
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/17-http-pre-dispatch).
