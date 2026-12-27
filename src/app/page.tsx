@@ -193,7 +193,7 @@ export default function Home() {
             Coming from NestJS
           </Link>
           <code className="rounded-lg border bg-fd-card px-3 py-2 font-mono text-sm text-fd-muted-foreground">
-            {'ulo = "=0.1.0-alpha.4"'}
+            {'ulo = "=0.1.0-alpha.5"'}
           </code>
         </div>
       </section>

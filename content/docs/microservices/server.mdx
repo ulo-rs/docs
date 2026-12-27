@@ -9,7 +9,7 @@ The overview's `main` serves without printing an address. TCP and UDP report the
 
 ```rust
 for bound in app.addresses() {
-    println!("listening on tcp://{}", bound.addr);
+    println!("listening on {}", bound.addr);
 }
 ```
 
@@ -63,7 +63,7 @@ A server on Redis, whose link delivers every request and every event left at one
 | Step | What happens |
 | --- | --- |
 | drain | the link stops taking new calls: TCP sends `goaway` on every connection, NATS drains, RabbitMQ cancels its consumers, Redis and MQTT unsubscribe and wait for the broker's acknowledgement, Kafka pauses its partitions |
-| drain window | calls in flight finish and streams end. A call arriving now is answered `unavailable` with the phrase "the server is shutting down" |
+| drain window | calls in flight finish and streams end. A request that reaches the server is answered `unavailable` with the phrase "the server is shutting down". A call the link no longer takes fails as the link reports it: `unavailable` on TCP, NATS, Redis and MQTT, the caller's `Timeout` on RabbitMQ and Kafka |
 | window ends | calls still running are cancelled with the reason `Drain` and answered `unavailable` |
 | close | the link closes. The server logs, at warn, how many refusals or deliveries were left unanswered |
 

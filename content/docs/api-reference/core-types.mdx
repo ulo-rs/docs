@@ -3,7 +3,7 @@ title: Core types
 description: The types of the ulo crate an application names, with their signatures and when to use each.
 ---
 
-Signatures are copied from the `ulo` crate's source. Each type is re-exported at the crate root, so `use ulo::{App, Dep, Many}` is the import. Nothing here needs a runtime crate: the core uses `std::future`, a `BoxFuture` alias and the pluggable `Timer`, `Spawn` and `Runtime` traits.
+Signatures are copied from the `ulo` crate's source. Each type is re-exported at the crate root, so `use ulo::{App, Dep, Many}` is the import. The exception is the `Bound` typestate of `App`, which is `ulo::app::Bound`; `ulo::Bound` is the [bound of a hook or construction](#bound). Nothing here needs a runtime crate: the core uses `std::future`, a `BoxFuture` alias and the pluggable `Timer`, `Spawn` and `Runtime` traits.
 
 ## The application
 

@@ -125,4 +125,4 @@ struct WithBanner;
 
 A global module is a way to share configuration and cross-cutting services. Prefer ordinary imports where a dependency is specific to a few modules, because an import documents who depends on whom.
 
-The core itself binds `dyn Timer` and `dyn Runtime` in a global module, so any provider can read them as `Dep<dyn Timer>`. A module that binds `dyn Timer` itself is refused as two sources for one key.
+The core itself binds `dyn Timer` and `dyn Runtime` in a global module, so any provider can read them as `Dep<dyn Timer>`. A module that binds `dyn Timer` itself sees two sources for the key. Reading it there fails `wire()`, and in the root module the binding alone does.

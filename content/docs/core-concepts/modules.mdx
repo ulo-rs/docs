@@ -42,25 +42,26 @@ Imports are not transitive. `AppModule` imports `BillingModule` and does not see
 A module passes an import's export onward with `reexport`. In `#[module]` an export entry is `Type` or `reexport Type`, and a qualified one is `reexport Type @ Q`. In the value API it is `m.reexport::<T>()`. The module below re-exports `Svc` through `B`, and only that key passes:
 
 ```rust
-Mod::<A>::new(|m| {
-    m.import(Mod::<B>::new(|m| {
-        m.import(Mod::<C>::new(|m| {
-            m.singleton(|| async { Svc(3) });
-            m.singleton(|| async { Other });
-            m.export::<Svc>();
-            m.export::<Other>();
-        }));
-        m.reexport::<Svc>();
-    }));
-    m.singleton(|svc: Dep<Svc>| async move { Pool(svc.0) });
-})
+pub struct Svc(pub u32);
+#[injectable]
+pub struct Other;
+pub struct Pool(pub u32);
+
+#[module(providers = [Svc(3), Other], exports = [Svc, Other])]
+struct C;
+
+#[module(imports = [C], exports = [reexport Svc])]
+struct B;
+
+#[module(imports = [B], providers = [with = |svc: Dep<Svc>| Pool(svc.0)])]
+struct A;
 ```
 
 `A` reads `Svc` and gets the instance `C` built. `Other` stops at `B`, because `B` re-exported `Svc` alone. A re-export is allowed only for a key the module can see without ambiguity.
 
 ### No shadowing
 
-A key a module binds and also sees through an import or a global export is ambiguous: the module's own binding does not shadow it. One binding reached by two routes is one source. Two different bindings under one key visible to the same module are an `Ambiguous` error that names every source module and the line where each exported it.
+A key a module binds and also sees through an import or a global export is ambiguous: the module's own binding does not shadow it. One binding reached by two routes is one source. Two different bindings under one key visible to the same module are ambiguous. A read of the key from that module fails `wire()` with an `Ambiguous` error that names each source module and the line where its binding was registered. In the root module the error is reported even when nothing reads the key. In any other module an unread clash passes `wire()`, and a later `ModuleRef::get` answers `LookupError::Ambiguous`.
 
 ### Lookups outside a module
 

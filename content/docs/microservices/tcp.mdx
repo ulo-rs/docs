@@ -63,7 +63,7 @@ assert_eq!((error.kind(), error.reason()), (ErrorKind::Unavailable, Some("patter
 
 ## Shutdown
 
-At the drain the listener closes and every connection, including one registered late, receives `goaway`. Calls in flight finish. A request that arrives afterwards on a connection the caller kept open is answered `unavailable`. A connection that closes cancels its calls in flight with the reason `Disconnected`. After `close`, connections read and discard what the peer still sends for up to two seconds, so a peer that is still writing receives the server's FIN rather than a reset. A client's connections end the same way at the link's drop.
+At the drain the listener closes and `goaway` is queued on every connection, behind the replies already queued, and on one registered late. Nothing waits for a peer to read it. Calls in flight finish. A request that arrives afterwards on a connection the caller kept open is answered `unavailable`. A connection that closes cancels its calls in flight with the reason `Disconnected`. After `close`, connections read and discard what the peer still sends for up to two seconds, so a peer that is still writing receives the server's FIN rather than a reset. A client's connections end the same way at the link's drop.
 
 ## `ulo-rpc-tcp-smol`
 

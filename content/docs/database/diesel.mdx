@@ -90,6 +90,6 @@ m.import(DieselModule::<Postgres>::from_config(&config, "database")
 
 ## Errors
 
-The server's `lock_timeout` expiring while the store takes the migration lock is `ulo_db::LockTimedOut`, a retryable failure.
+A migration lock not obtained within its bound is `ulo_db::LockTimedOut`, a retryable failure, on all three engines: Postgres's `lock_timeout` expiring, MySQL's `GET_LOCK` answering 0, or the SQLite sidecar lock still held.
 
 diesel-async's errors lose the SQLSTATE, so wrong credentials and an unknown database arrive alike as `DatabaseError(Unknown, message)`. The store matches the message against fragments of the servers' English refusals to call a failure permanent. A server whose messages are not in English has bad credentials retried to the connect bound.
