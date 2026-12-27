@@ -8,7 +8,7 @@ The NATS link publishes each request on a subject named by the pattern, with a r
 This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-nats` replaces `ulo-rpc-tcp`:
 
 ```toml
-ulo-rpc-nats = "=0.1.0-alpha.4"
+ulo-rpc-nats = "=0.1.0-alpha.5"
 ```
 
 In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
@@ -41,7 +41,7 @@ Because the payload is the message body and headers are NATS headers, a request 
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `connect_within(Duration)` | how long a server's `listen` and a client's connect wait for the server's `INFO`. 30 seconds unset. A wait that runs out fails with `ConnectTimedOut`, re-exported as `ulo_rpc_nats::ConnectTimedOut` |
 | `roots_timeout(Bound)` | how long to wait for the platform's root certificates to load. 30 seconds unset |
-| `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
+| `with_handle(Handle)` | the tokio runtime, in place of the one current where the link is built or first used |
 
 ## Behaviour
 

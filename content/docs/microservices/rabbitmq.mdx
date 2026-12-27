@@ -8,7 +8,7 @@ The RabbitMQ link speaks AMQP 0-9-1. Each pattern is a queue. A request reaches 
 This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-rabbitmq` replaces `ulo-rpc-tcp`:
 
 ```toml
-ulo-rpc-rabbitmq = "=0.1.0-alpha.4"
+ulo-rpc-rabbitmq = "=0.1.0-alpha.5"
 ```
 
 In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
@@ -36,7 +36,7 @@ docker run --rm -p 5672:5672 rabbitmq:4.1-alpine
 | `RabbitMq::url(url)` | `amqp://` or `amqps://` |
 | `codec(Codec)` | JSON by default; `Codec::Cbor` carries raw bytes |
 | `connect_within(Duration)` | how long a server's `listen` and a client's connect wait for the broker. 30 seconds unset. A wait that runs out fails with `ConnectTimedOut`, re-exported as `ulo_rpc_rabbitmq::ConnectTimedOut`. A refused first connection fails at once. An IPv6 host in the URL is dialled as named |
-| `with_handle(Handle)` | the tokio runtime, when the link is built outside one |
+| `with_handle(Handle)` | the tokio runtime, in place of the one current where the link is built or first used |
 
 A server's `listen` needs the app's `Timer`.
 

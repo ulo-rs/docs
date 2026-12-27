@@ -32,7 +32,7 @@ Each frame is a 4-byte big-endian length followed by the frame. Calls are multip
 | `max_frame(bytes)` | the largest frame read or written. 1 MiB unset. A server holds the request frame of each call it admits, so its memory for frames is bounded by this times `max_inflight`, 1 GiB at the defaults. A payload larger than the limit needs `max_frame` raised on the server's link and the client's. Zero is refused, and so is a value below the size of the `payload_too_large` answer the server must be able to write (246 bytes in JSON, 198 in CBOR at a three-digit limit) |
 | `idle_timeout(Bound)` | how long a server connection stays open idle. 60 seconds at `Bound::Default`, no limit at `Bound::Unbounded`. A connection is idle while it holds no call in flight and no frame is read whole from it or written whole to it, and a TLS handshake is bounded the same way. `Bound::After(Duration::ZERO)` is refused. A client's connections have no idle timeout |
 | `max_connections(Count)` | the most connections a server holds open at once. No limit at `Count::Default` and `Count::Unlimited`. At the bound the server accepts no connection until one stops being read, and later arrivals wait in the listener's backlog. `Count::Max(0)` is refused |
-| `with_handle(Handle)` | the tokio runtime for the link's sockets and tasks, when it is built outside one |
+| `with_handle(Handle)` | the tokio runtime for the link's sockets and tasks, in place of the one current where it is built or first used |
 
 ## A frame over the limit
 

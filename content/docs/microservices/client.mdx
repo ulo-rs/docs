@@ -12,8 +12,8 @@ description: RpcClient and RpcClientModule, the five call builders, headers, tim
 This page adds to the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). The gateway below is an HTTP service that answers `GET /divide/{dividend}/{divisor}` by calling the calculator. It needs the HTTP crates, added under `[dependencies]` in `Cargo.toml`:
 
 ```toml title="Cargo.toml, added under [dependencies]"
-ulo-http = "=0.1.0-alpha.4"
-ulo-http-hyper = "=0.1.0-alpha.4"
+ulo-http = "=0.1.0-alpha.5"
+ulo-http-hyper = "=0.1.0-alpha.5"
 ```
 
 ```rust title="src/bin/gateway.rs"
@@ -63,7 +63,7 @@ curl -i http://127.0.0.1:3000/divide/1/0
 
 `RpcError` implements `Classify`, so an HTTP handler returns it and the caller's kind becomes the status. `run` is correct here, unlike for an RPC server: the link is built when the module registers, inside `run`'s runtime. The gateway starts with the calculator down, since the client connects on its first call, and a call made then answers `503`. Once the calculator runs, the next call connects.
 
-The app must have a runtime: the client spawns its tasks on the app's runtime and times its calls with the app's timer. The module's destroy hook closes the link when the app closes. A link that can never connect, such as a tokio link built outside a tokio runtime or one whose URL does not parse, fails `connect` with `UnusableLink`, which names `.with_handle(..)` for the runtime case.
+The app must have a runtime: the client spawns its tasks on the app's runtime and times its calls with the app's timer. The module's destroy hook closes the link when the app closes. A link that can never connect, such as a tokio link used outside every tokio runtime or one whose URL does not parse, fails `connect` with `UnusableLink`, which names `.with_handle(..)` for the runtime case.
 
 Module settings:
 

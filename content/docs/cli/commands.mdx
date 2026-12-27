@@ -25,7 +25,7 @@ curl http://127.0.0.1:3000/greetings/Ada
 # {"message":"Hello, Ada!"}
 ```
 
-The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.4"`, which resolves from crates.io.
+The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.5"`, which resolves from crates.io.
 
 The generated `main` is a plain `fn main` that loads the configuration and calls `ulo_runtime_tokio::run` with `AppModule::new(config)` and the transport's server, which wires, connects, binds and serves until Ctrl-C or SIGTERM. `tokio` is a dev-dependency of the project, used by its tests.
 
@@ -40,20 +40,6 @@ The generated `main` is a plain `fn main` that loads the configuration and calls
 | `grpc` | gRPC from `proto/greeter.proto` | `grpc.health.v1` |
 | `rpc-tcp`, `rpc-udp` | RPC over TCP or UDP | None |
 | `rpc-nats`, `rpc-redis`, `rpc-rabbitmq`, `rpc-mqtt`, `rpc-kafka` | RPC over a broker | None |
-
-An `rpc-*` project does not start: its `main` builds the link before `ulo_runtime_tokio::run` starts a runtime, and `listen` is refused with ``the TCP link has no tokio runtime: build it inside one, or give it one with `.with_handle(..)` `` (the link's name differs per transport). Moving `tokio` from `[dev-dependencies]` to `[dependencies]`, marking `main` `#[tokio::main] async` and replacing the `run` call with the written-out chain starts it. For `rpc-tcp`:
-
-```rust
-let app = ulo::App::builder(AppModule::new(config))
-    .runtime(ulo_runtime_tokio::Tokio::current())
-    .wire()?
-    .connect()
-    .await?
-    .bind(Server::new(Tcp::new(address)))
-    .listen()
-    .await?;
-app.serve(ulo_runtime_tokio::shutdown_signal()).await?;
-```
 
 [Microservices](/docs/microservices) builds an RPC project by hand.
 

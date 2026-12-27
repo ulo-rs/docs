@@ -28,10 +28,10 @@ rust-version = "1.88"
 default-run = "calc"
 
 [dependencies]
-ulo = "=0.1.0-alpha.4"
-ulo-rpc = "=0.1.0-alpha.4"
-ulo-rpc-tcp = "=0.1.0-alpha.4"
-ulo-runtime-tokio = "=0.1.0-alpha.4"
+ulo = "=0.1.0-alpha.5"
+ulo-rpc = "=0.1.0-alpha.5"
+ulo-rpc-tcp = "=0.1.0-alpha.5"
+ulo-runtime-tokio = "=0.1.0-alpha.5"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -195,7 +195,7 @@ With no server running, the connection is refused and the client exits 1 with an
 - A message answers its caller; an event answers nobody. `emit` completes when the link has accepted the frame, which does not say the handler ran.
 - `CalcError` reaches the client as an `RpcError` with its kind and its `Display` text. `ErrorKind` is imported from `ulo_rpc`; `ulo` does not export it.
 - The server starts in five steps: `runtime` names the runtime, `wire` builds the container, `connect` runs the init hooks, `bind` attaches a transport and `listen` acquires the sockets. See [Application phases](/docs/core-concepts/application-phases).
-- A link is built inside a tokio runtime (`#[tokio::main]` here) or given one with `.with_handle(..)`. `ulo_runtime_tokio::run(AppModule, Server::new(link()))` from a plain `fn main` builds the link before `run` starts its runtime, and `listen` refuses it with ``the TCP link has no tokio runtime: build it inside one, or give it one with `.with_handle(..)` ``. The quick start's `run` form fits an HTTP server, which carries no link built ahead of it.
+- A tokio link takes the runtime current where it is built or, built outside one, the one current at its first use, which is how `ulo_runtime_tokio::run(AppModule, Server::new(link()))` from a plain `fn main` works. A link used outside every runtime is given one with `.with_handle(..)`.
 
 ## Choosing a link
 
