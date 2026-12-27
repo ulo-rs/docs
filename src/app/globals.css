@@ -116,3 +116,27 @@ html[data-ulo-reveal='armed'] .ulo-reveal svg {
     opacity: 1;
   }
 }
+
+/* A table of three or more columns keeps its first column in view while the rest scrolls sideways.
+   The scroll container is the wrapper fumadocs puts around every table. Below 768px only: a wider
+   page fits the table, and a pinned column there would cover cells for nothing. */
+@media (max-width: 767px) {
+  /* The preset clips the table with overflow: hidden, which makes the table the scrollport a sticky
+     cell measures against; the wrapper's scroll would never move it. */
+  .prose table:has(thead th:nth-child(3)) {
+    overflow: visible;
+  }
+
+  .prose table:has(thead th:nth-child(3)) :is(th, td):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    max-width: 40vw;
+    background-color: var(--color-fd-card);
+    box-shadow: 1px 0 0 var(--color-fd-border);
+  }
+
+  .prose table:has(thead th:nth-child(3)) th:first-child {
+    background-color: var(--color-fd-muted);
+  }
+}
