@@ -140,7 +140,7 @@ const TRANSPORTS = [
 export default function Home() {
   return (
     <main className="mx-auto w-full max-w-4xl px-6 pb-24">
-      <header className="flex items-center justify-between py-6">
+      <header className="sticky top-0 z-10 -mx-6 flex items-center justify-between bg-fd-background/80 px-6 py-4 backdrop-blur">
         {/* The hero below is the logo; the header only needs the mark. */}
         <Mark title="ulo" className="h-6 w-6 text-fd-foreground" />
         <nav className="flex items-center gap-5 text-sm text-fd-muted-foreground">
