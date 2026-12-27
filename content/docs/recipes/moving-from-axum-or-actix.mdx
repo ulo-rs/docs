@@ -11,11 +11,11 @@ Tested with `ulo` 0.1.0-alpha.4, `axum` 0.8.9 and `actix-web` 4.24.2.
 
 ```toml
 [dependencies]
-ulo = "=0.1.0-alpha.4"
-ulo-http = "=0.1.0-alpha.4"
-ulo-http-axum = "=0.1.0-alpha.4"
-ulo-http-hyper = "=0.1.0-alpha.4"
-ulo-runtime-tokio = "=0.1.0-alpha.4"
+ulo = "=0.1.0-alpha.5"
+ulo-http = "=0.1.0-alpha.5"
+ulo-http-axum = "=0.1.0-alpha.5"
+ulo-http-hyper = "=0.1.0-alpha.5"
+ulo-runtime-tokio = "=0.1.0-alpha.5"
 axum = { version = "0.8", features = ["tokio", "http1", "json"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
 serde = { version = "1", features = ["derive"] }
@@ -420,7 +420,7 @@ axum 0.7 and earlier wrote `/:id` and `/*rest`, so a service on that line meets 
 The mount is `App::default_service(scope("", &embedded))`, which answers what no actix service matched. `scope` returns an `HttpServiceFactory`, and `run` takes the `HttpServer`. The controller and module are the ones above. The code goes into `src/actix_host.rs`, declared in `src/lib.rs` as `pub mod actix_host;`.
 
 ```toml
-ulo-http-actix = "=0.1.0-alpha.4"
+ulo-http-actix = "=0.1.0-alpha.5"
 actix-web = { version = "4", default-features = false, features = ["macros"] }
 ```
 

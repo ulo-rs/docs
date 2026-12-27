@@ -10,7 +10,7 @@ The in-memory adapter reaches the connections of one process. `ulo-ws-redis` car
 This page changes the rooms program from [Rooms and broadcast](/docs/websocket/rooms) in two places. Add the crate to `[dependencies]` in `Cargo.toml`:
 
 ```toml
-ulo-ws-redis = "=0.1.0-alpha.4"
+ulo-ws-redis = "=0.1.0-alpha.5"
 ```
 
 In `src/main.rs`, add the import, replace the `#[module]` item and replace `main` so that a `PORT` variable picks the port:
@@ -113,7 +113,7 @@ The frame travels between processes as JSON, `{"event","data"}`, whatever the ga
 
 A subscription Redis does not confirm within `Redis::connect_within(d)` (30 seconds unset) fails `listen()` as `StartupError::Bind`, with the last connection error as the cause. A zero bound is refused in `prepare`.
 
-The adapter's connections and its subscription task run on a tokio runtime that the adapter holds. `Redis::url(..)` captures the tokio runtime current where it is built; `with_handle(handle)` names another. An adapter built outside a tokio runtime and given none fails `connect`, naming `.with_handle(..)`. The app itself may run on another runtime.
+The adapter's connections and its subscription task run on a tokio runtime that the adapter holds. `with_handle(handle)` names the runtime; otherwise the adapter holds the one current where `Redis::url(..)` builds it or, built outside one, the one current at its first use. An adapter that finds no runtime either way fails `connect`, naming `.with_handle(..)`. The app itself may run on another runtime.
 
 ## Messages from a newer or older build
 

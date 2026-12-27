@@ -47,7 +47,6 @@ Cargo reports ``failed to select a version for `ulo` `` when two `ulo-*` crates 
 | `` has `Http` handlers, and the app binds no `Http` server, so they would never run `` | A controller of a transport with no server bound | Bind the server, or write `AppBuilder::unserved::<Http>()` for a binary that serves none of it |
 | `` transport `Http` failed to bind: cannot listen on 127.0.0.1:3102: Address already in use `` | Another process listens on the port | Choose another port, or stop the other process. `Can't assign requested address` in its place means the address is not one of this machine's |
 | `` `A::a` in Two and `B::b` in Two both answer `GET /` `` | Two handlers with one method and path | Change one route |
-| `` the TCP link has no tokio runtime `` | An RPC link on tokio was built before a runtime started, as an argument of `ulo_runtime_tokio::run` | Write the startup chain under `#[tokio::main]`. See [CLI Commands](/docs/cli/commands#transports) |
 
 ## Runs, but
 
