@@ -59,6 +59,7 @@ WantedBy=sockets.target
 
 ```ini title="/etc/systemd/system/myapp.service"
 [Service]
+WorkingDirectory=/opt/myapp
 ExecStart=/opt/myapp/my-app
 User=api
 ```
