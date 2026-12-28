@@ -651,7 +651,7 @@ pub enum StreamOutcome {
 }
 ```
 
-The first reason written to an execution stays, and a cancelled execution always has one.
+The first reason written to an execution stays, and a cancelled execution always has one. Both enums are `#[non_exhaustive]`, so a `match` outside `ulo` needs a wildcard arm.
 
 | `CancelReason` | Written when |
 | --- | --- |
