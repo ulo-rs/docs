@@ -10,8 +10,8 @@ There is no Ulo client type for gRPC. `ulo-build` generates a tonic client per s
 This page adds to the crate from [Quick start](/docs/grpc/quick-start). The example is an HTTP service on port 3000 that calls the catalog on 50051 and forwards the caller's deadline. It lives in the same crate, so the generated client needs no second proto. Add the HTTP crates to `[dev-dependencies]`:
 
 ```toml title="Cargo.toml"
-ulo-http = "=0.1.0-alpha.5"
-ulo-http-hyper = "=0.1.0-alpha.5"
+ulo-http = "=0.1.0-alpha.6"
+ulo-http-hyper = "=0.1.0-alpha.6"
 ```
 
 ```rust title="examples/storefront.rs"

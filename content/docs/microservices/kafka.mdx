@@ -8,7 +8,7 @@ The Kafka link needs a Kafka broker and a C toolchain at build time: `ulo-rpc-ka
 This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-kafka` replaces `ulo-rpc-tcp`:
 
 ```toml
-ulo-rpc-kafka = "=0.1.0-alpha.5"
+ulo-rpc-kafka = "=0.1.0-alpha.6"
 ```
 
 In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
@@ -63,7 +63,7 @@ Kafka suits events and work that tolerates latency. A request-reply call crosses
 Under `sasl_plaintext` nothing is encrypted: a `Plain` password crosses the network in clear, and a SCRAM exchange exposes the material for offline guessing. Name the brokers `ssl://` where the network is not trusted. The user and the password print nowhere, and `m.secret(..)` registers the password so a message the application writes around it is redacted too. A broker that rejects the login fails a server's `listen` and a client's connect with `ulo_rpc_kafka::LoginRejected`, which holds neither the user nor the password nor librdkafka's text for the refusal. The call waiting on that connect ends at its own timeout if that comes first. A broker whose listener takes no SASL fails both with `LoginRejected` too, since librdkafka reports the handshake that listener refuses as a rejected login.
 
 ```toml
-ulo-rpc-kafka = { version = "=0.1.0-alpha.5", features = ["tls"] }
+ulo-rpc-kafka = { version = "=0.1.0-alpha.6", features = ["tls"] }
 ```
 
 ## Behaviour

@@ -23,7 +23,7 @@ my-app/
         └── http.rs        its HTTP handlers
 ```
 
-A feature is a module file beside a folder of its service and handlers, one handler file per server: `http.rs`, `ws.rs`, `grpc.rs`, `rpc.rs` or `graphql.rs`. With GraphQL the project also has `src/graphql.rs`, the schema and the module that binds its engine. A gRPC project adds `build.rs` and `proto/greetings.proto`, and compiles every `.proto` under `proto/`. A database is a store module imported in `src/infra.rs` and a section in `config/app.toml`. [Example 42](https://github.com/ulo-rs/ulo/tree/master/examples/42-feature-folders) is an application laid out this way.
+A feature is a module file beside a folder of its service and handlers, one handler file per server: `http.rs`, `ws.rs`, `grpc.rs`, `rpc.rs` or `graphql.rs`. With GraphQL the project also has `src/graphql.rs`, the schema and the module that binds its engine. A gRPC project adds `build.rs` and `proto/greetings.proto`, and compiles every `.proto` under `proto/`. A database is a store module imported in `src/infra.rs` and a section in `config/app.toml`. [Example 42](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.6/examples/42-feature-folders) is an application laid out this way.
 
 The service and the handlers carry tests, and the test in `src/app.rs` wires the whole application with the values in `config/app.toml`. `cargo test` therefore checks the module graph without starting a server or a database.
 
@@ -187,7 +187,7 @@ The configuration is layered: `config/app.toml` first, then environment variable
 
 ## The manifest
 
-The generated `Cargo.toml` names every `ulo-*` crate at the CLI's exact version (`ulo = "=0.1.0-alpha.5"`), so a later release never meets templates written for an earlier one. The HTTP project depends on `ulo`, `ulo-config`, `ulo-runtime-tokio`, `ulo-health`, `ulo-health-http`, `ulo-http`, `ulo-http-hyper`, `serde` and `tracing-subscriber`, with `tokio` as a dev-dependency for the `#[tokio::test]` tests. Its `rust-version` is 1.88, or higher when what is named needs it (1.94 for sqlx and SeaORM, 1.89 for diesel and GraphQL).
+The generated `Cargo.toml` names every `ulo-*` crate at the CLI's exact version (`ulo = "=0.1.0-alpha.6"`), so a later release never meets templates written for an earlier one. The HTTP project depends on `ulo`, `ulo-config`, `ulo-runtime-tokio`, `ulo-health`, `ulo-health-http`, `ulo-http`, `ulo-http-hyper`, `serde` and `tracing-subscriber`, with `tokio` as a dev-dependency for the `#[tokio::test]` tests. Its `rust-version` is 1.88, or higher when what is named needs it (1.94 for sqlx and SeaORM, 1.89 for diesel and GraphQL).
 
 These resolve from crates.io, where every published `ulo-*` crate is at that version (see [Installation](/docs/getting-started/installation)).
 

@@ -23,7 +23,7 @@ curl http://127.0.0.1:3000/greetings/Ada
 # {"message":"Hello, Ada!"}
 ```
 
-The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.5"`, which resolves from crates.io. Its tests run offline, with no server and no database.
+The files are described on [Project Structure](/docs/getting-started/project-structure). The project's `ulo-*` dependencies are pinned to the CLI's exact version, as `ulo = "=0.1.0-alpha.6"`, which resolves from crates.io. Its tests run offline, with no server and no database.
 
 A project created below a Cargo workspace is added to the `workspace.members` of the nearest ancestor `Cargo.toml` that has a `[workspace]` table, as `cargo new` does, and the command prints one line naming that manifest. The manifest keeps its formatting. A project that `members` already matches or `exclude` covers is left alone. When that manifest does not parse, the workspace's `members` or `exclude` is not an array, or the manifest cannot be written, the project's own manifest carries an empty `[workspace]` table, so it builds as its own workspace, and the command says so.
 
@@ -110,8 +110,8 @@ ulo add nats
 ```
 
 ```text
-  Cargo.toml            + ulo-rpc = "=0.1.0-alpha.5"
-  Cargo.toml            + ulo-rpc-nats = "=0.1.0-alpha.5"
+  Cargo.toml            + ulo-rpc = "=0.1.0-alpha.6"
+  Cargo.toml            + ulo-rpc-nats = "=0.1.0-alpha.6"
   config/app.toml       + [rpc.nats] url = "nats://127.0.0.1:4222"
   src/infra.rs          + the setting `url: String` at `rpc.nats` in `AppConfig`
   src/main.rs           + the server ulo_rpc::Server::new(ulo_rpc_nats::Nats::url(settings.rpc.nats.url))

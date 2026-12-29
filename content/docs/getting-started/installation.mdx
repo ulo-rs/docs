@@ -5,10 +5,10 @@ description: Dependency lines for a tokio or smol application, Rust versions per
 
 ## Where the crates come from
 
-`0.1.0-alpha.5` is the current release, on crates.io. Every `ulo-*` crate in one application names the same version, since the crates pin each other to an exact version.
+`0.1.0-alpha.6` is the current release, on crates.io. Every `ulo-*` crate in one application names the same version, since the crates pin each other to an exact version.
 
 ```toml
-ulo = "=0.1.0-alpha.5"
+ulo = "=0.1.0-alpha.6"
 ```
 
 ## Rust versions
@@ -29,10 +29,10 @@ These are the four ulo crates a minimal HTTP application depends on, at the rele
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "=0.1.0-alpha.5"
-ulo-http = "=0.1.0-alpha.5"
-ulo-http-hyper = "=0.1.0-alpha.5"
-ulo-runtime-tokio = "=0.1.0-alpha.5"
+ulo = "=0.1.0-alpha.6"
+ulo-http = "=0.1.0-alpha.6"
+ulo-http-hyper = "=0.1.0-alpha.6"
+ulo-runtime-tokio = "=0.1.0-alpha.6"
 serde = { version = "1", features = ["derive"] }
 ```
 
@@ -53,11 +53,11 @@ A smol application turns the `tokio` feature off and adds the smol listener and 
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo = "=0.1.0-alpha.5"
-ulo-http = "=0.1.0-alpha.5"
-ulo-http-hyper = { version = "=0.1.0-alpha.5", default-features = false }
-ulo-listener-smol = "=0.1.0-alpha.5"
-ulo-runtime-smol = "=0.1.0-alpha.5"
+ulo = "=0.1.0-alpha.6"
+ulo-http = "=0.1.0-alpha.6"
+ulo-http-hyper = { version = "=0.1.0-alpha.6", default-features = false }
+ulo-listener-smol = "=0.1.0-alpha.6"
+ulo-runtime-smol = "=0.1.0-alpha.6"
 ```
 
 The Quick Start's `HelloController` and `AppModule` run unchanged with the runtime and the server type swapped. `main` differs from the tokio one in those two lines:
@@ -93,4 +93,4 @@ Each is a crate added beside `ulo`, and its page lists the crates. [Choosing Cra
 
 ## The examples
 
-The [repository](https://github.com/ulo-rs/ulo) holds 41 example applications under `examples/`; each directory's `README.md` says what it shows and what it needs.
+The [repository](https://github.com/ulo-rs/ulo) holds 42 example applications under `examples/`; each directory's `README.md` says what it shows and what it needs.

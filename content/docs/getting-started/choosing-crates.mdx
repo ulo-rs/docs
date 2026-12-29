@@ -6,10 +6,10 @@ description: Which ulo crates an application adds, by what it needs to do and wh
 An application that serves adds `ulo`, one runtime crate, and a transport crate with a server crate for each protocol. All `ulo-*` crates in one application carry the same version, pinned with `=`:
 
 ```toml
-ulo = "=0.1.0-alpha.5"
-ulo-runtime-tokio = "=0.1.0-alpha.5"
-ulo-http = "=0.1.0-alpha.5"
-ulo-http-hyper = "=0.1.0-alpha.5"
+ulo = "=0.1.0-alpha.6"
+ulo-runtime-tokio = "=0.1.0-alpha.6"
+ulo-http = "=0.1.0-alpha.6"
+ulo-http-hyper = "=0.1.0-alpha.6"
 ```
 
 The runtime is `ulo-runtime-tokio` or `ulo-runtime-smol`. A server crate opens a socket or joins a broker for one transport. The transport crate, such as `ulo-http`, holds the attributes and types handlers name, so it is a dependency of its own. On smol, `ulo-http-hyper` takes `default-features = false` and `ulo-listener-smol` is added: see [Installation](/docs/getting-started/installation#an-http-application-on-smol). [Installation](/docs/getting-started/installation) lists the Rust version each crate needs.
