@@ -84,7 +84,7 @@ The generated client's methods take `&mut self`, and the injected one is shared,
 
 `from_status` passes the upstream's status message on to the caller. To withhold it, answer `CallError::new(ErrorKind::Unavailable, "the catalog is unavailable").with_source(status)`.
 
-The URI is parsed when the app wires. A URI that does not parse is reported with the other wiring errors. A URI missing its scheme or host, with no `tls` set, passes `wire()` and `connect()` and fails every call with `UNKNOWN` and the message `transport error`, so write both, as in `http://127.0.0.1:50051`. The TLS roots are loaded and the channel is built when the app connects, and a failure there fails `connect()`. The channel opens its connection on the first call, so the app starts whether or not the callee is up. Two imports with the same client type and endpoint are one module, and two endpoints are two. A callee that is down fails the first call with `UNAVAILABLE`.
+The URI is parsed when the app wires. A URI that does not parse, or has no scheme or no host, is reported with the other wiring errors; write `http://host:port`, `https://host:port` or `unix:/path`. The TLS roots are loaded and the channel is built when the app connects, and a failure there fails `connect()`. The channel opens its connection on the first call, so the app starts whether or not the callee is up. Two imports with the same client type and endpoint are one module, and two endpoints are two. A callee that is down fails the first call with `UNAVAILABLE`.
 
 Two endpoints of one service coexist by keying the module with a marker type, as with RPC clients:
 

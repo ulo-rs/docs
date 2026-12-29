@@ -249,7 +249,7 @@ export default function Home() {
             ["Configuration", "defaults, files, the environment and explicit values layered into one typed value, checked by wire()"],
             ["Health checks", "liveness, readiness and startup probes over HTTP and gRPC, fed by checks any module contributes"],
             ["Testing", "TestApp with provider overrides, and a clock a test can replace for timeouts and retries"],
-            ["CLI", "ulo new, ulo generate and a watching ulo dev"],
+            ["CLI", "ulo new, ulo add, ulo generate and a watching ulo dev"],
             ["Lifecycle", "init, bootstrap and shutdown hooks, and a drain window for in-flight executions"],
           ].map(([name, detail]) => (
             <div key={name} className="flex flex-col gap-0.5 border-t pt-3">

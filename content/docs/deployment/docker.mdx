@@ -26,13 +26,14 @@ WORKDIR /app
 COPY --from=builder /app/target/release/my-app ./my-app
 COPY config ./config
 EXPOSE 8080
-ENV APP_SERVER__ADDRESS=0.0.0.0:8080
+ENV APP_HTTP__ADDRESS=0.0.0.0:8080
 CMD ["./my-app"]
 ```
 
 - The builder's Rust version has to meet the highest floor among the crates used: 1.88 for the workspace, more for `ulo-http-salvo` (1.92), sqlx and SeaORM (1.94), diesel, rocket and async-graphql (1.89). See [Installation](/docs/getting-started/installation).
 - `Cargo.lock` is copied so the image builds the versions the project was tested with.
-- `APP_SERVER__ADDRESS` overrides `server.address` from `config/app.toml`, which holds `127.0.0.1:3000`. Inside a container the server has to bind `0.0.0.0`.
+- `APP_HTTP__ADDRESS` overrides `http.address` from `config/app.toml`, which holds `127.0.0.1:3000`. Inside a container the server has to bind `0.0.0.0`.
+- A gRPC project also needs `COPY build.rs ./` and `COPY proto ./proto` before the first `cargo build`, since the build script reads them.
 - `ulo-rpc-kafka` builds librdkafka and needs a C toolchain in the builder; the `rust` image has one.
 
 ```bash
@@ -110,6 +111,6 @@ COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY config /config
 WORKDIR /
 EXPOSE 8080
-ENV APP_SERVER__ADDRESS=0.0.0.0:8080
+ENV APP_HTTP__ADDRESS=0.0.0.0:8080
 CMD ["/my-app"]
 ```
