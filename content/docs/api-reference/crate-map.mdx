@@ -3,7 +3,7 @@ title: Crate map
 description: Every crate in the workspace, grouped by role, with its features, MSRV, runtime level and the Ulo crates it depends on.
 ---
 
-The workspace has 73 member crates besides the examples. 61 are published and 12 are test-only (`publish = false`). Of the published crates, 17 release together as the core under one tag and 44 are leaves. Every published member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.5`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
+The workspace has 73 member crates besides the examples. 61 are published and 12 are test-only (`publish = false`). Of the published crates, 17 release together as the core under one tag and 44 are leaves. Every published member inherits its version from `[workspace.package]`, currently `0.1.0-alpha.6`, and every internal normal dependency names it exactly, so a published crate resolves no sibling from another release.
 
 The minimum supported Rust version is 1.88, set once in `[workspace.package]`. Six published crates carry a higher floor because a dependency does: `ulo-http-salvo` 1.92, `ulo-graphql-async-graphql` 1.89, `ulo-db-diesel` 1.89, `ulo-http-rocket` 1.89 (rocket 0.5.4), and `ulo-db-sqlx` and `ulo-db-seaorm` 1.94. Every other published crate keeps 1.88. Two test-only crates set their own: `ulo-capability-table` 1.92 and `ulo-db-sqlx-smol-probe` 1.94.
 
@@ -19,10 +19,10 @@ An application depends on the core, one or more transport crates, one server per
 
 ```toml
 [dependencies]
-ulo = "=0.1.0-alpha.5"
-ulo-http = "=0.1.0-alpha.5"
-ulo-http-hyper = "=0.1.0-alpha.5"
-ulo-runtime-tokio = "=0.1.0-alpha.5"
+ulo = "=0.1.0-alpha.6"
+ulo-http = "=0.1.0-alpha.6"
+ulo-http-hyper = "=0.1.0-alpha.6"
+ulo-runtime-tokio = "=0.1.0-alpha.6"
 ```
 
 The macros arrive through the crates that re-export them: `ulo` re-exports the core attributes, `ulo-http` the HTTP verbs, `ulo-rpc` `message` and `event`, `ulo-ws` `gateway` and `message`, and `ulo-grpc` `method`. A crate that derives `Classify` or `Validate` needs no dependency beyond the transport it already uses. An application never depends on a `-macros` crate directly.
@@ -149,7 +149,7 @@ Which server a transport runs on is chosen in `main`, by the value handed to `Ap
 
 | Crate | Role | Features | MSRV | Runtime level | Depends on (Ulo crates) |
 | --- | --- | --- | --- | --- | --- |
-| `ulo-cli` | The `ulo` binary: `new`, `generate` and `dev`. | `dev`; default = [`dev`] | 1.88 | tokio-bound | none |
+| `ulo-cli` | The `ulo` binary: `new`, `add`, `generate` and `dev`. | `dev`; default = [`dev`] | 1.88 | tokio-bound | none |
 
 ## Not published (`publish = false`)
 

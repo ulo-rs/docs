@@ -12,8 +12,8 @@ description: RpcClient and RpcClientModule, the five call builders, headers, tim
 This page adds to the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). The gateway below is an HTTP service that answers `GET /divide/{dividend}/{divisor}` by calling the calculator. It needs the HTTP crates, added under `[dependencies]` in `Cargo.toml`:
 
 ```toml title="Cargo.toml, added under [dependencies]"
-ulo-http = "=0.1.0-alpha.5"
-ulo-http-hyper = "=0.1.0-alpha.5"
+ulo-http = "=0.1.0-alpha.6"
+ulo-http-hyper = "=0.1.0-alpha.6"
 ```
 
 ```rust title="src/bin/gateway.rs"

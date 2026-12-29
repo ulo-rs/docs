@@ -68,7 +68,7 @@ pub fn config(env: Env, explicit: Values) -> Config {
 }
 ```
 
-`register` belongs to the `impl Module for AppModule` of a root declared as `pub struct AppModule { pub config: Config }`, both `pub` because `main` builds it. The impl's other method is `fn identity(&self) -> ModuleIdentity { ModuleIdentity::of_type::<Self>() }`. `Note` and `NotesController` are the application's own. `main` is the one from the [Quick Start](/docs/getting-started/quick-start) with `AppModule { config: config(Env::process(), Values::new()) }` as the root. `ulo new my-app --db sqlx-postgres` writes a project of this shape, without the migrations.
+`register` belongs to the `impl Module for AppModule` of a root declared as `pub struct AppModule { pub config: Config }`, both `pub` because `main` builds it. The impl's other method is `fn identity(&self) -> ModuleIdentity { ModuleIdentity::of_type::<Self>() }`. `Note` and `NotesController` are the application's own. `main` is the one from the [Quick Start](/docs/getting-started/quick-start) with `AppModule { config: config(Env::process(), Values::new()) }` as the root. `ulo new my-app postgres` writes the same store module in a global module, `Infra`, that every feature injects from, without the migrations.
 
 ```bash
 APP_DATABASE__URL=postgres://postgres:pw@127.0.0.1/postgres APP_DATABASE__MAX_CONNECTIONS=5 cargo run

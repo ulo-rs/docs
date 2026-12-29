@@ -62,9 +62,9 @@ smol.block_on(async {
 The manifest turns the tokio feature off:
 
 ```toml
-ulo-http-hyper = { version = "=0.1.0-alpha.5", default-features = false }
-ulo-listener-smol = "=0.1.0-alpha.5"
-ulo-runtime-smol = "=0.1.0-alpha.5"
+ulo-http-hyper = { version = "=0.1.0-alpha.6", default-features = false }
+ulo-listener-smol = "=0.1.0-alpha.6"
+ulo-runtime-smol = "=0.1.0-alpha.6"
 ```
 
 `ulo_runtime_smol::shutdown_signal()` resolves on the first SIGINT or SIGTERM (Ctrl-C on Windows) as a `ulo::Signal`, through `async-signal` on the `async-io` reactor, so it runs on any executor.

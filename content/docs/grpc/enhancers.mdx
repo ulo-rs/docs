@@ -135,7 +135,7 @@ A handler's own error reaches the error handler as a boxed `CallError`, so `err.
 gRPC is HTTP/2, so `http::Request` and `http::Response` are its types. `ulo_grpc::PreDispatch` takes `apply`, `apply_value`, `apply_for` and `exclude` as HTTP does, scoped by method path such as `/catalog.v1.Catalog/*`. The entry is an HTTP `Middleware`, so writing one needs `ulo-http` in `[dependencies]`:
 
 ```toml title="Cargo.toml"
-ulo-http = "=0.1.0-alpha.5"
+ulo-http = "=0.1.0-alpha.6"
 ```
 
 `m.meta::<ulo_grpc::PreDispatch>()` is written in a hand-written module, which replaces the `#[module]` on `AppModule`:

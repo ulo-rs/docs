@@ -5,18 +5,18 @@ description: The release, what an alpha promises, how to pin it, and where the l
 
 ## The release
 
-The current release is `0.1.0-alpha.5`. An alpha may break source compatibility in any release: a name, a signature or a behaviour documented here can change between two alphas.
+The current release is `0.1.0-alpha.6`. An alpha may break source compatibility in any release: a name, a signature or a behaviour documented here can change between two alphas.
 
 ## Pinning
 
 Pin every ulo crate with `=`:
 
 ```toml
-ulo = "=0.1.0-alpha.5"
-ulo-http = "=0.1.0-alpha.5"
+ulo = "=0.1.0-alpha.6"
+ulo-http = "=0.1.0-alpha.6"
 ```
 
-A caret requirement on a pre-release also accepts a later alpha, so `ulo = "0.1.0-alpha.5"` can move to `0.1.0-alpha.6` on the next `cargo update`. Every `ulo-*` crate carries one version, and the crates pin each other exactly. An application upgrades all of them together. A crate left at another version does not resolve: Cargo reports ``failed to select a version for `ulo` `` and names the crate that requires the other version.
+A caret requirement on a pre-release also accepts a later alpha, so `ulo = "0.1.0-alpha.6"` can move to `0.1.0-alpha.7` on the next `cargo update`. Every `ulo-*` crate carries one version, and the crates pin each other exactly. An application upgrades all of them together. A crate left at another version does not resolve: Cargo reports ``failed to select a version for `ulo` `` and names the crate that requires the other version.
 
 ## Rust version
 

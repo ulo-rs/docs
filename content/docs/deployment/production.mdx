@@ -16,7 +16,7 @@ The binary is `target/release/<package-name>`. The application's `main` chooses 
 A project made by `ulo new` reads `config/app.toml` from the working directory and layers environment variables named `APP_<SECTION>__<KEY>` over it. In a deployment the file holds defaults and the environment holds what differs:
 
 ```bash
-APP_SERVER__ADDRESS=0.0.0.0:8080 ./my-app
+APP_HTTP__ADDRESS=0.0.0.0:8080 ./my-app
 ```
 
 The `config/` directory has to be present in the working directory at run time. A source that cannot be read is reported by `wire()` with every other problem, and the process exits before any socket opens. See [Configuration](/docs/configuration) and [Project Structure](/docs/getting-started/project-structure).
@@ -89,7 +89,7 @@ Type=simple
 User=api
 WorkingDirectory=/opt/myapp
 ExecStart=/opt/myapp/my-app
-Environment=APP_SERVER__ADDRESS=0.0.0.0:8080
+Environment=APP_HTTP__ADDRESS=0.0.0.0:8080
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30

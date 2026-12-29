@@ -156,7 +156,7 @@ Each row is one topic from the NestJS documentation, grouped by NestJS's own sec
 | --- | --- | --- |
 | CLI overview and usages | supported | [CLI](/docs/cli) |
 | `nest new` | supported | [ulo new](/docs/cli/commands) |
-| `nest generate` | partly | [ulo generate](/docs/cli/commands) writes a module, provider, controller, gateway or resolver; absent: a CRUD `resource` |
+| `nest generate` | partly | [ulo generate](/docs/cli/commands#ulo-generate) writes a feature (a CRUD `resource` with `--crud`), module, provider, controller, gateway or resolver; absent: the other schematics, such as a guard or an interceptor |
 | Workspaces, libraries, scripts | different by design | cargo workspaces and crates |
 | Compiler options (SWC, Webpack) | different by design | cargo |
 | Devtools and module graph | partly | [Wiring Report](/docs/core-concepts/wiring-report); absent: a graph view |

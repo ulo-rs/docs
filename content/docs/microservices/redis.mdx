@@ -8,7 +8,7 @@ The Redis link subscribes to a Pub/Sub channel per pattern. Every message is one
 This page replaces `link()` in the `calc` crate from [Overview](/docs/microservices#a-first-server-and-client). In `Cargo.toml`, `ulo-rpc-redis` replaces `ulo-rpc-tcp`:
 
 ```toml
-ulo-rpc-redis = "=0.1.0-alpha.5"
+ulo-rpc-redis = "=0.1.0-alpha.6"
 ```
 
 In `src/lib.rs`, the `use ulo_rpc_tcp::Tcp;` line goes, and `link()` becomes:
@@ -41,7 +41,7 @@ docker run --rm -p 6379:6379 redis:7-alpine
 TLS is a crate feature:
 
 ```toml
-ulo-rpc-redis = { version = "=0.1.0-alpha.5", features = ["tls"] }
+ulo-rpc-redis = { version = "=0.1.0-alpha.6", features = ["tls"] }
 ```
 
 ## One server instance for requests

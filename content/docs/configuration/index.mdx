@@ -7,7 +7,7 @@ description: Layer defaults, files, the environment and explicit values into one
 
 ```toml title="Cargo.toml"
 [dependencies]
-ulo-config = "=0.1.0-alpha.5"
+ulo-config = "=0.1.0-alpha.6"
 ```
 
 ## Layers
@@ -15,10 +15,10 @@ ulo-config = "=0.1.0-alpha.5"
 The listings on this page make one program. It depends on these beside `ulo-config`:
 
 ```toml title="Cargo.toml"
-ulo = "=0.1.0-alpha.5"
-ulo-http = "=0.1.0-alpha.5"
-ulo-http-hyper = "=0.1.0-alpha.5"
-ulo-runtime-tokio = "=0.1.0-alpha.5"
+ulo = "=0.1.0-alpha.6"
+ulo-http = "=0.1.0-alpha.6"
+ulo-http-hyper = "=0.1.0-alpha.6"
+ulo-runtime-tokio = "=0.1.0-alpha.6"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -169,7 +169,7 @@ This `main` prints nothing once it is listening. `run` is what writes the `liste
 
 `curl http://127.0.0.1:3000/settings` answers the greeting from the file, over the one from the defaults, and the URL as `Secret([redacted])`. `APP_GREETING=hi cargo run` answers `hi`.
 
-[`33-config`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/33-config) in the ulo repository is a longer form of this program with tests. A test passes `Env::from_map([...])` in place of `Env::process()`.
+[`33-config`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.6/examples/33-config) in the ulo repository is a longer form of this program with tests. A test passes `Env::from_map([...])` in place of `Env::process()`.
 
 An integration reads its own section by path, without knowing the application's type. `SqlxModule::<Postgres>::from_config(&config, "database")` deserialises the `database` section at its own registration and records a failure through the same report. See [Databases](/docs/database).
 

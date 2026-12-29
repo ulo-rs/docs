@@ -193,7 +193,7 @@ export default function Home() {
             Coming from NestJS
           </Link>
           <code className="rounded-lg border bg-fd-card px-3 py-2 font-mono text-sm text-fd-muted-foreground">
-            {'ulo = "=0.1.0-alpha.5"'}
+            {'ulo = "=0.1.0-alpha.6"'}
           </code>
         </div>
       </section>
@@ -249,7 +249,7 @@ export default function Home() {
             ["Configuration", "defaults, files, the environment and explicit values layered into one typed value, checked by wire()"],
             ["Health checks", "liveness, readiness and startup probes over HTTP and gRPC, fed by checks any module contributes"],
             ["Testing", "TestApp with provider overrides, and a clock a test can replace for timeouts and retries"],
-            ["CLI", "ulo new, ulo generate and a watching ulo dev"],
+            ["CLI", "ulo new, ulo add, ulo generate and a watching ulo dev"],
             ["Lifecycle", "init, bootstrap and shutdown hooks, and a drain window for in-flight executions"],
           ].map(([name, detail]) => (
             <div key={name} className="flex flex-col gap-0.5 border-t pt-3">
