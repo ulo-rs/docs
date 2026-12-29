@@ -5,7 +5,7 @@ description: Models with oximod that read and write through the mongodb::Client 
 
 `ulo-db-mongodb` binds `mongodb::Client` and `oximod` is an ODM over the same driver. Both can share one client: the module connects, pings and closes it, and the models use it through the `_from` methods, which take a `&Client`. This recipe wires them and serves two routes.
 
-Tested with `ulo` 0.1.0-alpha.5, `oximod` 1.0.1 and `mongodb` 3.11.0 (through `ulo-db-mongodb`).
+Tested with `ulo` 0.1.0-alpha.6, `oximod` 1.0.1 and `mongodb` 3.11.0 (through `ulo-db-mongodb`).
 
 ```toml title="Cargo.toml"
 [dependencies]

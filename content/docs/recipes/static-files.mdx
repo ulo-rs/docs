@@ -5,7 +5,7 @@ description: Serve a directory beside the app's routes with tower-http ServeDir 
 
 A directory of files and the app's own routes answer from one port. `ServeDir` is a tower service rather than a layer, so it enters the pre-dispatch stage through `tower::layer::layer_fn`, with the rest of the stage as its fallback.
 
-Tested with `ulo` 0.1.0-alpha.5, `tower-http` 0.7.1 and `tower` 0.5.3.
+Tested with `ulo` 0.1.0-alpha.6, `tower-http` 0.7.1 and `tower` 0.5.3.
 
 ```toml
 tower = "0.5"
@@ -108,4 +108,4 @@ note: required by a bound in `ulo_http::PreDispatch::<T>::layer`
 - [Middleware](/docs/request-lifecycle/middleware): `PreDispatch`, `layer`, `layer_for`, and what a layer's own response skips.
 - [Modules](/docs/core-concepts/modules): `Module` and `ModuleDef`, the hand-written form that carries `m.meta::<PreDispatch>()`.
 
-Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/17-http-pre-dispatch).
+Related example: [`17-http-pre-dispatch`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.6/examples/17-http-pre-dispatch).

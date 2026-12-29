@@ -7,7 +7,7 @@ An existing axum or actix-web service does not have to be rewritten in one chang
 
 The contract test below drives real requests over TCP against the old handlers and the new controller.
 
-Tested with `ulo` 0.1.0-alpha.5, `axum` 0.8.9 and `actix-web` 4.25.0.
+Tested with `ulo` 0.1.0-alpha.6, `axum` 0.8.9 and `actix-web` 4.25.1.
 
 ```toml
 [dependencies]
@@ -520,7 +520,7 @@ What actix answers for a method mismatch or a malformed request differs from axu
 - A request the host receives before `listen()` finishes is answered 503. Build the router before `listen()` and serve it after.
 - `ulo_http_axum::run` attaches the host's graceful stop to the app's drain, and it takes the `axum::serve(..)` value without a `with_graceful_shutdown` of its own. A second SIGINT or SIGTERM during that shutdown does not end the process, because `shutdown_signal()` resolves on the first and keeps its handler installed.
 - A handler reading `Dep<ClientAddr>` on axum is refused at startup unless the router is served with `into_make_service_with_connect_info::<SocketAddr>()`, the app is wrapped in `HostLayer`, and the server says `.peer_addr(true)`. See [axum](/docs/http-adapters/axum).
-- With `nest_service("/api", ..)` the app also needs `Embedded::nested_at("/api")`. [`21-http-in-axum`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/21-http-in-axum) does both.
+- With `nest_service("/api", ..)` the app also needs `Embedded::nested_at("/api")`. [`21-http-in-axum`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.6/examples/21-http-in-axum) does both.
 - The host's own limits (TLS, HTTP/2 settings, header timeout) have no method on `Embedded`; they stay on the host until step 4, then move to the server. See [Limits](/docs/techniques/limits).
 
 ## References
@@ -532,4 +532,4 @@ What actix answers for a method mismatch or a malformed request differs from axu
 - [Limits](/docs/techniques/limits)
 - [Hyper](/docs/http-adapters/hyper)
 
-Related example: [`21-http-in-axum`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.5/examples/21-http-in-axum).
+Related example: [`21-http-in-axum`](https://github.com/ulo-rs/ulo/tree/v0.1.0-alpha.6/examples/21-http-in-axum).
